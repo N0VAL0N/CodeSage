@@ -13,11 +13,14 @@ import { formatSkeleton } from './skeleton/formatter';
 import { maskSource } from './masker/masker';
 import { detectInjection } from './injection/detector';
 import { buildContext } from './context/builder';
+import { isIgnoredPath } from './paths';
 
 export interface PipelineResult extends ProcessProjectOutput {
   skeletonText: string;
   blocked: boolean;
   blockReason?: string;
+  /** Файл, из-за которого проект заблокирован (для диагностики в UI). */
+  blockedPath?: string;
 }
 
 export function processProject(input: ProcessProjectInput): PipelineResult {
@@ -38,6 +41,12 @@ export function processProject(input: ProcessProjectInput): PipelineResult {
   const projectLang = (Object.keys(langCounts).sort((a, b) => langCounts[b] - langCounts[a])[0] || 'typescript') as 'javascript' | 'typescript' | 'tsx';
 
   for (const file of input.files) {
+    // Тесты, фикстуры, декларации и сборки в скелет не нужны, а их литералы
+    // (тестовые примеры инъекций) ложно блокировали бы весь проект.
+    if (isIgnoredPath(file.path)) {
+      continue;
+    }
+
     let parsed: ParsedSource;
     try {
       // Пока используем парсер JS/TS. Для других языков здесь будет выбор адаптера.
@@ -56,6 +65,7 @@ export function processProject(input: ProcessProjectInput): PipelineResult {
         skeletonText: '',
         blocked: true,
         blockReason: injResult.findings[0].reason,
+        blockedPath: parsed.filePath,
       };
     }
     injections.findings.push(...injResult.findings);

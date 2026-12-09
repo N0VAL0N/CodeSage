@@ -42,7 +42,9 @@ export function useProjectAnalyze(): UseProjectAnalyzeResult {
         if (!response.ok || !data.success) {
           if (data.blocked) {
             const reason = data.blockReason ?? "script_like";
-            throw new Error(BLOCK_MESSAGES[reason] ?? `Проект заблокирован: ${reason}`);
+            const message = BLOCK_MESSAGES[reason] ?? `Проект заблокирован: ${reason}`;
+            const file = data.blockedFile ? ` Файл: ${data.blockedFile}.` : "";
+            throw new Error(`${message}${file}`);
           }
           throw new Error(`Анализ не удался (HTTP ${response.status})`);
         }

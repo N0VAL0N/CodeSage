@@ -1,3 +1,5 @@
+import { isSupportedPath, normalizeProjectPath, SUPPORTED_EXTENSIONS } from "@/lib/core/paths";
+
 export interface PickedFile {
   path: string;
   file: File;
@@ -16,43 +18,14 @@ export interface ReadResult {
 }
 
 /** Расширения, которые понимает ядро (см. src/lib/core/parser/parser.ts). */
-export const SUPPORTED_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
-
-const IGNORED_SEGMENTS = [
-  "node_modules",
-  ".git",
-  ".next",
-  ".turbo",
-  ".vercel",
-  "dist",
-  "build",
-  "out",
-  "coverage",
-  "vendor",
-];
+export { isSupportedPath, SUPPORTED_EXTENSIONS };
 
 export const MAX_FILES = 250;
 export const MAX_FILE_BYTES = 160 * 1024;
 export const MAX_TOTAL_BYTES = 4 * 1024 * 1024;
 
 export function normalizePath(path: string): string {
-  return path.replace(/\\/g, "/").replace(/^\.?\//, "");
-}
-
-/** Пропускаем служебные папки, декларации, минифицированные бандлы и не наш язык. */
-export function isSupportedPath(path: string): boolean {
-  const lower = path.toLowerCase();
-
-  if (lower.endsWith(".d.ts") || lower.endsWith(".min.js") || lower.endsWith(".min.mjs")) {
-    return false;
-  }
-
-  const segments = lower.split("/");
-  if (segments.some((segment) => IGNORED_SEGMENTS.includes(segment))) {
-    return false;
-  }
-
-  return SUPPORTED_EXTENSIONS.some((extension) => lower.endsWith(extension));
+  return normalizeProjectPath(path);
 }
 
 /** Файлы из `<input type="file" multiple webkitdirectory>` или обычного выбора файлов. */

@@ -26,6 +26,8 @@ export interface AnalyzeProjectResponse {
   success: boolean;
   blocked: boolean;
   blockReason?: string;
+  /** Файл, который заблокировал проект (для диагностики). */
+  blockedFile?: string;
   skeletonText?: string;
   masks?: MaskResult[];
   estimatedTokens?: number;

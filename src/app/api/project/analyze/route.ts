@@ -21,6 +21,7 @@ export async function POST(req: Request) {
         success: false,
         blocked: true,
         blockReason: result.blockReason,
+        blockedFile: result.blockedPath,
       };
       return NextResponse.json(response, { status: 403 });
     }

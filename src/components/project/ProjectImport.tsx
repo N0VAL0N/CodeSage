@@ -132,6 +132,9 @@ export function ProjectImport({ onSession }: { onSession: (session: ProjectSessi
           .ts / .tsx / .js / .jsx · до {MAX_FILES} файлов · до {Math.round(MAX_FILE_BYTES / 1024)} КБ
           на файл
         </p>
+        <p className="mt-1 text-[11px] text-muted-foreground/80">
+          node_modules, сборки и тесты (__tests__, *.test.*, *.spec.*) пропускаются
+        </p>
 
         <div className="mt-5 flex flex-col items-center justify-center gap-3 sm:flex-row">
           <Button
@@ -190,6 +193,11 @@ export function ProjectImport({ onSession }: { onSession: (session: ProjectSessi
             <p className="mt-2 text-[11px] text-muted-foreground">и ещё {ready.length - 40}…</p>
           ) : null}
         </div>
+      ) : skipped > 0 ? (
+        <p className="mt-4 rounded-2xl border border-dashed border-border/60 p-4 text-xs leading-5 text-muted-foreground">
+          Поддерживаемых файлов не нашлось — пропущено {skipped}. Тесты (__tests__,
+          *.test.*, *.spec.*), декларации .d.ts, сборки и node_modules не анализируются.
+        </p>
       ) : null}
 
       <details className="mt-4 rounded-2xl border border-border/60 p-4">
