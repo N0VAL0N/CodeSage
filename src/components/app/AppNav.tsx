@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 
 const items = [
   { href: "/app", label: "Обзор" },
+  { href: "/project", label: "Свой проект" },
   { href: "/tasks", label: "Задачи" },
 ];
 

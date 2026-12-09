@@ -1,0 +1,110 @@
+"use client";
+
+import { useCallback } from "react";
+
+import { MentorChat } from "@/components/project/MentorChat";
+import { PlanPanel } from "@/components/project/PlanPanel";
+import { SkeletonPanel } from "@/components/project/SkeletonPanel";
+import { UsageMeter } from "@/components/project/UsageMeter";
+import { Button } from "@/components/ui/button";
+import { useMentorChat } from "@/hooks/use-mentor-chat";
+import { usePlan } from "@/hooks/use-plan";
+import { clearProjectSession, type ProjectSession } from "@/lib/client/session-storage";
+import type { PlanStep } from "@/lib/core/types";
+
+const SESSION_EXPIRED = /session not found/i;
+
+/**
+ * Активная сессия. Монтируется с key={sessionId}: новая сессия — чистый чат и чистый план.
+ */
+export function ProjectSessionView({ session }: { session: ProjectSession }) {
+  const chat = useMentorChat(session.sessionId);
+  const plan = usePlan(session.sessionId);
+
+  const { send } = chat;
+  const { complete } = plan;
+
+  const handleReset = useCallback(() => {
+    clearProjectSession();
+  }, []);
+
+  const handleAskStep = useCallback(
+    (target: PlanStep) => {
+      void send(`Разберём шаг «${target.title}». ${target.instruction}`, target.id);
+    },
+    [send],
+  );
+
+  const handleCompleteStep = useCallback(
+    (target: PlanStep) => {
+      void complete(target);
+    },
+    [complete],
+  );
+
+  const expired = SESSION_EXPIRED.test(chat.error ?? "") || SESSION_EXPIRED.test(plan.error ?? "");
+
+  return (
+    <div className="flex flex-1 flex-col">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0">
+          <p className="font-mono text-[11px] text-muted-foreground">
+            сессия {session.sessionId.slice(0, 8)}
+          </p>
+          <h1 className="mt-2 truncate text-2xl font-semibold tracking-tight">{session.name}</h1>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {session.files} файлов · префикс ~{session.estimatedTokens} токенов ·{" "}
+            {(session.totalBytes / 1024).toFixed(0)} КБ прочитано локально
+          </p>
+        </div>
+        <Button variant="outline" size="sm" onClick={handleReset}>
+          Другой проект
+        </Button>
+      </div>
+
+      {expired ? (
+        <div className="mt-4 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm leading-6 text-destructive">
+          Сессия не найдена: сервер держит её в памяти процесса, поэтому рестарт dev-сервера её
+          стирает. Загрузи проект заново — скелет соберётся из тех же файлов.
+        </div>
+      ) : null}
+
+      <div className="mt-6 grid flex-1 items-start gap-4 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
+        <div className="flex min-w-0 flex-col gap-4">
+          <PlanPanel
+            step={plan.step}
+            progress={plan.progress}
+            completed={plan.completed}
+            isLoading={plan.isLoading}
+            error={plan.error}
+            onRefresh={() => void plan.refresh()}
+            onComplete={handleCompleteStep}
+            onAsk={handleAskStep}
+          />
+          <SkeletonPanel
+            skeletonText={session.skeletonText}
+            masks={session.masks}
+            policyMd={session.policyMd}
+            estimatedTokens={session.estimatedTokens}
+          />
+        </div>
+
+        <div className="flex min-w-0 flex-col gap-4 lg:sticky lg:top-6">
+          <MentorChat
+            messages={chat.messages}
+            isStreaming={chat.isStreaming}
+            error={chat.error}
+            step={plan.step}
+            onSend={(message, stepId) => void send(message, stepId)}
+            onStop={chat.stop}
+          />
+          <UsageMeter
+            totals={chat.totals}
+            usageLog={chat.usageLog}
+            isStreaming={chat.isStreaming}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}

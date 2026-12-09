@@ -65,6 +65,22 @@ export default function AppHomePage() {
         </div>
       </section>
 
+      <section className="mt-4 rounded-2xl border border-border/60 p-5 sm:flex sm:items-center sm:justify-between sm:gap-6">
+        <div>
+          <p className="text-sm font-medium">Свой проект</p>
+          <p className="mt-2 max-w-xl text-sm leading-6 text-muted-foreground">
+            Загрузи папку с кодом: скелет собирается локально, секреты маскируются, наставник
+            разбирает уже твою архитектуру.
+          </p>
+        </div>
+        <Link
+          href="/project"
+          className={cn(buttonVariants({ variant: "outline", size: "lg" }), "mt-4 h-11 shrink-0 px-6 sm:mt-0")}
+        >
+          Загрузить проект
+        </Link>
+      </section>
+
       <section className="mt-12">
         <h2 className="text-lg font-medium">Как идёт разбор</h2>
         <ol className="mt-6 grid gap-6 sm:grid-cols-3">

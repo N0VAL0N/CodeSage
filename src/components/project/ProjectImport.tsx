@@ -1,0 +1,250 @@
+"use client";
+
+import { useCallback, useRef, useState, type ChangeEvent, type DragEvent, type InputHTMLAttributes } from "react";
+
+import { Button } from "@/components/ui/button";
+import { useProjectAnalyze } from "@/hooks/use-project-analyze";
+import { buildDemoProject } from "@/lib/client/demo-project";
+import {
+  collectFromDataTransfer,
+  collectFromFileList,
+  MAX_FILE_BYTES,
+  MAX_FILES,
+  readProjectFiles,
+  type PickedFile,
+  type ProjectFile,
+} from "@/lib/client/project-files";
+import type { ProjectSession } from "@/lib/client/session-storage";
+import { cn } from "@/lib/utils";
+
+const DIRECTORY_INPUT_PROPS = {
+  webkitdirectory: "",
+  directory: "",
+  multiple: true,
+} as unknown as InputHTMLAttributes<HTMLInputElement>;
+
+function guessProjectName(picked: PickedFile[]): string {
+  const withFolder = picked.find((item) => item.path.includes("/"));
+  if (!withFolder) return "Свой проект";
+  const root = withFolder.path.split("/")[0];
+  return root.length > 0 ? root : "Свой проект";
+}
+
+export function ProjectImport({ onSession }: { onSession: (session: ProjectSession) => void }) {
+  const { isRunning, error, analyze, clearError } = useProjectAnalyze();
+
+  const [ready, setReady] = useState<ProjectFile[]>([]);
+  const [skipped, setSkipped] = useState(0);
+  const [totalBytes, setTotalBytes] = useState(0);
+  const [truncated, setTruncated] = useState(false);
+  const [projectName, setProjectName] = useState("Свой проект");
+  const [policyMd, setPolicyMd] = useState("");
+  const [reading, setReading] = useState(false);
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const [dragActive, setDragActive] = useState(false);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const directoryInputRef = useRef<HTMLInputElement>(null);
+
+  const isBusy = reading || isRunning;
+
+  const handlePicked = useCallback(
+    async (picked: PickedFile[]) => {
+      if (picked.length === 0) return;
+
+      clearError();
+      setReading(true);
+      setProgress({ done: 0, total: picked.length });
+
+      try {
+        const result = await readProjectFiles(picked, (done, total) => setProgress({ done, total }));
+        setReady(result.files);
+        setSkipped(result.skipped);
+        setTotalBytes(result.totalBytes);
+        setTruncated(result.truncated);
+        setProjectName(guessProjectName(picked));
+      } finally {
+        setReading(false);
+        setProgress(null);
+      }
+    },
+    [clearError],
+  );
+
+  const handleDrop = useCallback(
+    async (event: DragEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      setDragActive(false);
+      await handlePicked(await collectFromDataTransfer(event.dataTransfer));
+    },
+    [handlePicked],
+  );
+
+  const handleInputChange = useCallback(
+    async (event: ChangeEvent<HTMLInputElement>) => {
+      const picked = collectFromFileList(event.target.files);
+      event.target.value = "";
+      await handlePicked(picked);
+    },
+    [handlePicked],
+  );
+
+  const handleAnalyze = useCallback(async () => {
+    if (ready.length === 0) return;
+
+    const session = await analyze(ready, projectName, policyMd.trim() || undefined);
+    if (!session) return;
+
+    onSession(session);
+  }, [analyze, onSession, policyMd, projectName, ready]);
+
+  const handleDemo = useCallback(async () => {
+    const demo = buildDemoProject();
+    const session = await analyze(demo.files, "Демо-проект", demo.policyMd);
+    if (!session) return;
+
+    onSession(session);
+  }, [analyze, onSession]);
+
+  return (
+    <div className="mx-auto w-full max-w-3xl">
+      <p className="text-sm text-muted-foreground">Свой проект</p>
+      <h1 className="mt-3 text-3xl font-semibold tracking-tight">Загрузи код — наставник будет рядом</h1>
+      <p className="mt-3 max-w-2xl text-sm leading-6 text-muted-foreground">
+        Файлы читаются в браузере, секреты маскируются до отправки. Наверх уходит скелет: импорты,
+        экспорты, сигнатуры функций. Тела функций остаются на устройстве.
+      </p>
+
+      <div
+        onDragOver={(event) => {
+          event.preventDefault();
+          setDragActive(true);
+        }}
+        onDragLeave={() => setDragActive(false)}
+        onDrop={handleDrop}
+        className={cn(
+          "mt-8 rounded-3xl border border-dashed p-8 text-center transition-colors",
+          dragActive ? "border-foreground bg-muted/40" : "border-border/70",
+        )}
+      >
+        <p className="text-sm font-medium">Перетащи папку проекта сюда</p>
+        <p className="mt-1 text-xs text-muted-foreground">
+          .ts / .tsx / .js / .jsx · до {MAX_FILES} файлов · до {Math.round(MAX_FILE_BYTES / 1024)} КБ
+          на файл
+        </p>
+
+        <div className="mt-5 flex flex-col items-center justify-center gap-3 sm:flex-row">
+          <Button
+            variant="outline"
+            size="lg"
+            className="h-10 px-5"
+            disabled={isBusy}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            Выбрать файлы
+          </Button>
+          <Button
+            variant="outline"
+            size="lg"
+            className="h-10 px-5"
+            disabled={isBusy}
+            onClick={() => directoryInputRef.current?.click()}
+          >
+            Выбрать папку
+          </Button>
+        </div>
+
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          accept=".ts,.tsx,.mts,.cts,.js,.jsx,.mjs,.cjs"
+          className="hidden"
+          onChange={handleInputChange}
+        />
+        <input
+          ref={directoryInputRef}
+          {...DIRECTORY_INPUT_PROPS}
+          className="hidden"
+          onChange={handleInputChange}
+        />
+      </div>
+
+      {ready.length > 0 ? (
+        <div className="mt-4 rounded-2xl border border-border/60 p-4">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <p className="text-sm font-medium">
+              {ready.length} файлов · {(totalBytes / 1024).toFixed(0)} КБ
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {skipped > 0 ? `пропущено: ${skipped} · ` : ""}
+              {truncated ? "лимит сработал" : "готово к анализу"}
+            </p>
+          </div>
+          <ul className="mt-3 max-h-40 space-y-1 overflow-auto pr-1 font-mono text-[11px] leading-5 text-muted-foreground">
+            {ready.slice(0, 40).map((file) => (
+              <li key={file.path}>{file.path}</li>
+            ))}
+          </ul>
+          {ready.length > 40 ? (
+            <p className="mt-2 text-[11px] text-muted-foreground">и ещё {ready.length - 40}…</p>
+          ) : null}
+        </div>
+      ) : null}
+
+      <details className="mt-4 rounded-2xl border border-border/60 p-4">
+        <summary className="cursor-pointer text-sm font-medium">
+          Политика проекта (необязательно)
+        </summary>
+        <p className="mt-2 text-xs leading-5 text-muted-foreground">
+          Попадает в кэш-префикс и остаётся неизменной между запросами — именно поэтому кэш
+          срабатывает.
+        </p>
+        <textarea
+          value={policyMd}
+          onChange={(event) => setPolicyMd(event.target.value)}
+          rows={5}
+          placeholder={"# Политика\n- не использовать any\n- все запросы к БД через repository"}
+          className="mt-3 w-full rounded-xl border border-border/60 bg-background p-3 font-mono text-xs leading-5 outline-none focus-visible:border-ring"
+        />
+      </details>
+
+      {progress ? (
+        <p className="mt-4 text-xs text-muted-foreground">
+          Читаю файлы: {progress.done} из {progress.total}
+        </p>
+      ) : null}
+
+      {error ? (
+        <p className="mt-4 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm leading-6 text-destructive">
+          {error}
+        </p>
+      ) : null}
+
+      <div className="mt-6 flex flex-col gap-3 sm:flex-row">
+        <Button
+          size="lg"
+          className="h-11 px-6"
+          disabled={isBusy || ready.length === 0}
+          onClick={handleAnalyze}
+        >
+          {isRunning ? "Анализирую…" : "Анализировать"}
+        </Button>
+        <Button
+          variant="outline"
+          size="lg"
+          className="h-11 px-6"
+          disabled={isBusy}
+          onClick={handleDemo}
+        >
+          Демо-проект
+        </Button>
+      </div>
+
+      <p className="mt-4 text-xs leading-5 text-muted-foreground">
+        Демо содержит намеренные дефекты (N+1, забытый await, утечка таймера, мутация пропсов) и
+        поддельные секреты — маскер их покажет, но реальных ключей там нет.
+      </p>
+    </div>
+  );
+}
