@@ -1,15 +1,17 @@
 import Link from "next/link";
+import { buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 const navItems = [
-  { href: "/how-it-works", label: "How it works" },
-  { href: "/security", label: "Security" },
-  { href: "/pricing", label: "Pricing" },
-  { href: "/business", label: "Business" },
+  { href: "/how-it-works", label: "Как это работает" },
+  { href: "/security", label: "Безопасность" },
+  { href: "/pricing", label: "Цены" },
+  { href: "/business", label: "Бизнесу" },
 ];
 
 export function Header() {
   return (
-    <header className="border-b border-border/60">
+    <header className="sticky top-0 z-50 border-b border-border/60 bg-background/80 backdrop-blur">
       <div className="mx-auto flex h-16 w-full max-w-6xl items-center justify-between gap-6 px-6">
         <Link href="/" className="text-lg font-semibold tracking-tight">
           CodeSage
@@ -25,11 +27,8 @@ export function Header() {
             </Link>
           ))}
         </nav>
-        <Link
-          href="/app"
-          className="text-sm font-medium text-foreground transition-colors hover:text-muted-foreground"
-        >
-          Open app
+        <Link href="/app" className={cn(buttonVariants({ size: "sm" }), "px-3")}>
+          Бесплатный аудит
         </Link>
       </div>
     </header>
