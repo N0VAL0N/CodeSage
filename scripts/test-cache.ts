@@ -69,8 +69,8 @@ async function main() {
       console.log('\n⚠️ Кэш не сработал. Возможно, префикс слишком короткий или изменился.');
     }
 
-  } catch (error: any) {
-    console.error('\n❌ Ошибка при запросе к LLM:', error.message);
+  } catch (error: unknown) {
+    console.error('\n❌ Ошибка при запросе к LLM:', error instanceof Error ? error.message : error);
   }
 }
 

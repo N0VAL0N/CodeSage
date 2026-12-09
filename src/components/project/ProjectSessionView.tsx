@@ -64,8 +64,9 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
 
       {expired ? (
         <div className="mt-4 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm leading-6 text-destructive">
-          Сессия не найдена: сервер держит её в памяти процесса, поэтому рестарт dev-сервера её
-          стирает. Загрузи проект заново — скелет соберётся из тех же файлов.
+          Сессия не найдена: сервер не смог восстановить проект из локального снапшота (его нет
+          в localStorage этого браузера). Загрузи проект заново — скелет соберётся из тех же
+          файлов.
         </div>
       ) : null}
 
