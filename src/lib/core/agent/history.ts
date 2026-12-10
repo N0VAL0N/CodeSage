@@ -246,7 +246,12 @@ export function sanitizeHistory(raw: unknown): AgentMessage[] | null {
   }
 
   const pruned = pruneOrphanToolMessages(messages);
-  return pruned.length > 0 ? pruned : null;
+  // Диалог без единого user/assistant-сообщения — это не история, а способ пожечь токены.
+  const hasDialogue = pruned.some(
+    (message) => message.role === 'user' || message.role === 'assistant',
+  );
+
+  return hasDialogue ? pruned : null;
 }
 
 /**

@@ -215,5 +215,14 @@ describe('sanitizeHistory', () => {
 
     expect(parsed?.map((message) => message.role)).toEqual(['system', 'user']);
   });
+
+  it('не принимает историю из одних system-сообщений', () => {
+    const raw = [
+      { role: 'system', content: 'префикс' },
+      { role: 'tool', tool_call_id: 'ghost', content: 'сирота' },
+    ];
+
+    expect(sanitizeHistory(raw)).toBeNull();
+  });
 });
 

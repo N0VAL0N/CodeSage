@@ -1,13 +1,36 @@
 import { getOrRestoreSession } from '@/lib/server/session-store';
 import { askMentorStream, type DeepSeekUsage } from '@/lib/core/llm/client';
+import { checkRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
 import type { MentorChatRequest } from '@/types/api';
 
+/** Наставник — интерактивный чат, поэтому лимит мягче, чем у агента, но он есть. */
+const RATE_LIMIT = Number(process.env.MENTOR_CHAT_RATE_LIMIT ?? 30);
+const RATE_WINDOW_MS = 60_000;
+/** Больше такого сообщения — уже не вопрос, а зря потраченные токены. */
+const MAX_MESSAGE_CHARS = 4_000;
+
 export async function POST(req: Request) {
+  if (!isSameOrigin(req)) {
+    return new Response('Запрос пришёл с чужого источника', { status: 403 });
+  }
+
+  const limit = checkRateLimit(getClientKey(req), { limit: RATE_LIMIT, windowMs: RATE_WINDOW_MS });
+  if (!limit.ok) {
+    return new Response(`Слишком много запросов: не чаще ${RATE_LIMIT} в минуту`, {
+      status: 429,
+      headers: { 'Retry-After': String(limit.retryAfterSec) },
+    });
+  }
+
   try {
     const body = (await req.json()) as MentorChatRequest;
     
     if (!body.sessionId || !body.message) {
       return new Response('Missing sessionId or message', { status: 400 });
+    }
+
+    if (body.message.length > MAX_MESSAGE_CHARS) {
+      return new Response(`Сообщение слишком длинное (>${MAX_MESSAGE_CHARS} символов)`, { status: 413 });
     }
 
     const session = getOrRestoreSession(body.sessionId, body.project);
