@@ -1,14 +1,43 @@
 'use client';
 
-import { useState, useRef, useEffect } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Editor from '@monaco-editor/react';
 import { CodeSageEngine } from '@/lib/ide/engine';
 import { processProject } from '@/lib/core/pipeline';
 import { generateSmartPlan } from '@/lib/core/agent/plan-generator';
 import { runAgent } from '@/lib/core/agent/runner';
+import type { AgentMessage } from '@/lib/core/agent/history';
+import {
+  buildSnapshot,
+  clearWorkspace,
+  isWorkspacePath,
+  loadWorkspace,
+  saveWorkspace,
+} from '@/lib/ide/persistence';
+import {
+  ensureFolderPermission,
+  isFolderAccessSupported,
+  loadFolderHandle,
+  pickWorkspaceFolder,
+  readFolder,
+  saveFolderHandle,
+  writeFolder,
+  type DirectoryHandleLike,
+} from '@/lib/ide/folder-access';
+import {
+  clearRemoteHistory,
+  getAgentSessionId,
+  loadRemoteHistory,
+  resetAgentSession,
+} from '@/lib/client/agent-session';
 
 function toMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** Всё, что есть в песочнице, в виде пар «путь — содержимое» для снимка и папки. */
+function dumpWorkspace(engine: CodeSageEngine): Array<[string, string]> {
+  return engine.getAllFiles().map((path) => [path, engine.readFileSync(path) ?? '']);
 }
 
 export default function Playground() {
@@ -21,10 +50,167 @@ export default function Playground() {
   
   const [action, setAction] = useState('init_react');
   const [inputPrompt, setInputPrompt] = useState('');
-  
+  const [folderName, setFolderName] = useState<string | null>(null);
+  const [memoryCount, setMemoryCount] = useState(0);
+  const [facts, setFacts] = useState<string[]>([]);
+
   const engineRef = useRef<CodeSageEngine | null>(null);
+  const folderRef = useRef<DirectoryHandleLike | null>(null);
+  const sessionIdRef = useRef<string | null>(null);
+  const historyRef = useRef<AgentMessage[]>([]);
+
   const addLog = (text: string) => setLogs((prev) => [...prev, text]);
   const refreshFiles = () => { if (engineRef.current) setFiles(engineRef.current.getAllFiles()); };
+
+  /** Один движок на страницу: восстановление снимка и работа агента идут через него. */
+  const getEngine = useCallback((): CodeSageEngine => {
+    if (!engineRef.current) {
+      engineRef.current = new CodeSageEngine((s) => {
+        if (s.error) setLogs((prev) => [...prev, `[Err]: ${s.error}`]);
+      });
+    }
+    return engineRef.current;
+  }, []);
+
+  /** Снимок в localStorage: перезагрузка вкладки больше не стирает проект. */
+  const persistWorkspace = useCallback((engine: CodeSageEngine, reason: string) => {
+    const { snapshot, skipped } = buildSnapshot(dumpWorkspace(engine));
+    const count = Object.keys(snapshot.files).length;
+    const saved = saveWorkspace(snapshot);
+
+    setLogs((prev) => [
+      ...prev,
+      saved
+        ? `💾 ${reason}: ${count} файлов сохранено в браузере`
+        : `⚠️ ${reason}: localStorage недоступен или переполнен (${count} файлов только в памяти)`,
+      ...(skipped.length > 0 ? [`⚠️ Не вошли в снимок: ${skipped.slice(0, 5).join(', ')}`] : []),
+    ]);
+  }, []);
+
+  /** Подтягивает облачную память сессии — после перезагрузки диалог продолжается. */
+  const refreshMemory = useCallback(async () => {
+    const sessionId = sessionIdRef.current;
+    if (!sessionId) return;
+
+    const remote = await loadRemoteHistory(sessionId);
+    historyRef.current = remote.messages;
+    setMemoryCount(remote.messages.length);
+    setFacts(remote.facts);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const restore = async () => {
+      const snapshot = loadWorkspace();
+      if (snapshot) {
+        const engine = getEngine();
+        const entries = Object.entries(snapshot.files);
+        for (const [path, content] of entries) {
+          await engine.writeFile(path, content);
+        }
+        if (cancelled) return;
+
+        setFiles(engine.getAllFiles());
+        setLogs((prev) => [...prev, `♻️ Проект восстановлен из браузера: ${entries.length} файлов`]);
+      }
+
+      sessionIdRef.current = getAgentSessionId();
+      await refreshMemory();
+      if (cancelled) return;
+
+      if (historyRef.current.length > 0) {
+        setLogs((prev) => [...prev, `🧠 Память сессии: ${historyRef.current.length} сообщений`]);
+      }
+
+      const handle = await loadFolderHandle();
+      if (cancelled || !handle) return;
+
+      folderRef.current = handle;
+      setFolderName(handle.name);
+      setLogs((prev) => [...prev, `📁 Папка «${handle.name}» помнится: доступ спросим при сохранении`]);
+    };
+
+    void restore();
+    return () => { cancelled = true; };
+  }, [getEngine, refreshMemory]);
+
+  const handleOpenFolder = async () => {
+    if (!isFolderAccessSupported()) {
+      addLog('⚠️ Браузер не поддерживает доступ к папкам (нужен Chrome или Edge).');
+      return;
+    }
+
+    const handle = await pickWorkspaceFolder();
+    if (!handle) {
+      addLog('Открытие папки отменено.');
+      return;
+    }
+
+    if (!(await ensureFolderPermission(handle, 'readwrite'))) {
+      addLog('❌ Браузер не выдал разрешение на запись в папку.');
+      return;
+    }
+
+    const { files: incoming, skipped } = await readFolder(handle);
+    const engine = getEngine();
+    const entries = Object.entries(incoming);
+
+    for (const [path, content] of entries) {
+      await engine.writeFile(path, content);
+    }
+
+    folderRef.current = handle;
+    setFolderName(handle.name);
+    await saveFolderHandle(handle);
+    refreshFiles();
+    persistWorkspace(engine, 'Импорт папки');
+
+    addLog(
+      `📂 «${handle.name}»: загружено ${entries.length} файлов` +
+        (skipped.length > 0 ? `, пропущено ${skipped.length}` : ''),
+    );
+  };
+
+  const handleSaveFolder = async () => {
+    const handle = folderRef.current;
+    if (!handle) {
+      addLog('⚠️ Сначала открой папку на компьютере.');
+      return;
+    }
+
+    if (!(await ensureFolderPermission(handle, 'readwrite'))) {
+      addLog('❌ Нет разрешения на запись — браузер спросит его при следующем сохранении.');
+      return;
+    }
+
+    const engine = getEngine();
+    const files = Object.fromEntries(
+      dumpWorkspace(engine).filter(([path]) => isWorkspacePath(path)),
+    );
+    const { written, failed } = await writeFolder(handle, files);
+
+    addLog(
+      `💾 Записано в «${handle.name}»: ${written.length} файлов` +
+        (failed.length > 0 ? `, ошибок ${failed.length}: ${failed.slice(0, 3).join(', ')}` : ''),
+    );
+  };
+
+  const handleNewChat = async () => {
+    const previous = sessionIdRef.current;
+    sessionIdRef.current = resetAgentSession();
+    historyRef.current = [];
+    setMemoryCount(0);
+    setFacts([]);
+
+    if (previous) await clearRemoteHistory(previous);
+    addLog('🧠 Начат новый диалог: прошлая память сессии очищена.');
+  };
+
+  const handleClearWorkspace = () => {
+    clearWorkspace();
+    setLogs((prev) => [...prev, '🧹 Снимок в браузере удалён (файлы в памяти вкладки остались).']);
+  };
 
   useEffect(() => {
     const loadFile = async () => {
@@ -62,11 +248,8 @@ export default function Playground() {
     addLog('Инициализация...');
 
     try {
-      if (!engineRef.current) {
-        engineRef.current = new CodeSageEngine((s) => { if (s.error) addLog(`[Err]: ${s.error}`); });
-        await engineRef.current.init();
-      }
-      const engine = engineRef.current;
+      const engine = getEngine();
+      await engine.init();
       
       if (action === 'init_react') {
         addLog('Создание структуры React-проекта...');
@@ -90,6 +273,8 @@ export default function Playground() {
         await engine.writeFile('src/main.tsx', `import React from 'react';\nimport { createRoot } from 'react-dom/client';\nimport App from './App';\n\nconst root = createRoot(document.getElementById('root')!);\nroot.render(<App />);`);
         
         refreshFiles();
+        persistWorkspace(engine, 'Новый проект');
+
         
         addLog('Сборка проекта (esbuild-wasm)...');
         const html = await engine.getPreviewHtml();
@@ -119,6 +304,8 @@ export default function Playground() {
         payload,
         userMessage: inputPrompt,
         onChunk: (chunk) => addLog(`[Агент]: ${chunk}`),
+        history: historyRef.current,
+        sessionId: sessionIdRef.current ?? undefined,
       });
 
       // Патчи применяет сам runner: файл берётся из заголовка блока (формат Cline).
@@ -136,6 +323,10 @@ export default function Playground() {
         }
       }
 
+      persistWorkspace(engine, 'Правки агента');
+      await refreshMemory();
+      addLog(`🧠 В памяти сессии ${historyRef.current.length} сообщений`);
+
       const html = await engine.getPreviewHtml();
       if (html) setPreviewHtml(html);
 
@@ -148,10 +339,35 @@ export default function Playground() {
 
   return (
     <div className="flex flex-col h-screen bg-[#1e1e1e] text-gray-300 font-sans">
-      <header className="p-3 bg-[#252526] border-b border-[#3c3c3c] flex justify-between items-center">
+      <header className="p-3 bg-[#252526] border-b border-[#3c3c3c] flex flex-wrap justify-between items-center gap-3">
         <h1 className="text-xl font-bold text-white">CodeSage: Ядро + UI</h1>
         
-        <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="text-xs text-gray-400">
+            🧠 память: {memoryCount} сообщ.{facts.length > 0 ? `, фактов: ${facts.length}` : ''}
+          </span>
+
+          <span className="text-xs text-gray-400">
+            📁 {folderName ? `папка «${folderName}»` : 'папка не подключена'}
+          </span>
+
+          <button onClick={handleOpenFolder} className="px-3 py-1.5 bg-[#3c3c3c] hover:bg-[#4a4a4a] text-white rounded text-sm">
+            Открыть папку
+          </button>
+
+          <button onClick={handleSaveFolder} className="px-3 py-1.5 bg-[#3c3c3c] hover:bg-[#4a4a4a] text-white rounded text-sm">
+            Сохранить в папку
+          </button>
+
+          <button onClick={handleNewChat} className="px-3 py-1.5 bg-[#3c3c3c] hover:bg-[#4a4a4a] text-white rounded text-sm">
+            Новый чат
+          </button>
+
+          <button onClick={handleClearWorkspace} className="px-3 py-1.5 bg-[#3c3c3c] hover:bg-[#4a4a4a] text-white rounded text-sm">
+            Сбросить снимок
+          </button>
+
+
           <select value={action} onChange={(e) => setAction(e.target.value)} className="bg-[#3c3c3c] text-white p-2 rounded text-sm outline-none">
             <option value="init_react">Инициализация React</option>
             <option value="edit_code">Редактировать код</option>

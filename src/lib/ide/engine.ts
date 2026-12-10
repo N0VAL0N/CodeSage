@@ -2,16 +2,24 @@ import { VirtualFileSystem } from './vfs';
 import { buildProject, initCompiler } from './compiler';
 import { createPreviewHtml } from './runtime';
 import { runShellCommand } from './shell';
+import { GitEngine } from './git-engine';
 import type { IdeStatus, CommandResult } from './types';
 
 function toMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+const STATUS_MARK: Record<'added' | 'modified' | 'deleted', string> = {
+  added: 'A',
+  modified: 'M',
+  deleted: 'D',
+};
+
 export class CodeSageEngine {
   private vfs: VirtualFileSystem;
   private status: IdeStatus = { isReady: false, isRunning: false, error: null };
   private onStatusChange: (status: IdeStatus) => void;
+  private gitEngine: GitEngine | null = null;
 
   constructor(onStatusChange: (status: IdeStatus) => void) {
     this.onStatusChange = onStatusChange;
@@ -71,7 +79,9 @@ export class CodeSageEngine {
         const list = this.vfs.ls(dir);
         for (const item of list) {
           const fullPath = dir === '/' ? `/${item}` : `${dir}/${item}`;
-          if (item.includes('.') || item === 'package.json') {
+          // Именно isFile: каталоги вроде .git и node_modules содержат точку,
+          // и проверка «есть ли точка в имени» выдавала их за файлы.
+          if (this.vfs.isFile(fullPath)) {
             files.push(fullPath.replace(/^\//, ''));
           } else {
             walk(fullPath);
@@ -109,4 +119,39 @@ export class CodeSageEngine {
   }
 
   getStatus() { return this.status; }
+
+  /** Git поверх той же memfs: настоящие коммиты, а не заглушка. */
+  private getGit(): GitEngine {
+    this.gitEngine ??= new GitEngine(this.vfs);
+    return this.gitEngine;
+  }
+
+  async gitInit(): Promise<CommandResult> {
+    const result = await this.getGit().init();
+    return { exitCode: result.ok ? 0 : 1, output: result.message };
+  }
+
+  async gitStatus(): Promise<CommandResult> {
+    const changes = await this.getGit().status();
+    if (changes.length === 0) {
+      return { exitCode: 0, output: 'Рабочий каталог чист (или репозиторий ещё не создан).' };
+    }
+
+    const lines = changes.map((change) => `${STATUS_MARK[change.state]} ${change.path}`);
+    return { exitCode: 0, output: `Изменения (${changes.length}):\n${lines.join('\n')}` };
+  }
+
+  async gitCommit(message: string): Promise<CommandResult> {
+    const result = await this.getGit().commit(message);
+    return { exitCode: result.ok ? 0 : 1, output: result.message };
+  }
+
+  async gitLog(depth = 10): Promise<CommandResult> {
+    const commits = await this.getGit().log(depth);
+    if (commits.length === 0) return { exitCode: 0, output: 'История пуста.' };
+
+    const lines = commits.map((commit) => `${commit.shortOid} ${commit.message}`);
+    return { exitCode: 0, output: lines.join('\n') };
+  }
+
 }

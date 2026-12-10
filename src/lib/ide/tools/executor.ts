@@ -37,11 +37,27 @@ export async function executeIdeTool(
         return "Успех: проект собран и готов к предпросмотру.";
       }
 
-      case "git_init":
-        return "Успех: Git инициализирован (симуляция: история живёт в памяти вкладки).";
-        
-      case "git_commit":
-        return `Успех: коммит "${asText(args.message)}" создан (симуляция).`;
+      case "git_init": {
+        const res = await engine.gitInit();
+        return res.exitCode === 0 ? `Успех: ${res.output}` : `Ошибка: ${res.output}`;
+      }
+
+      case "git_commit": {
+        const message = asText(args.message);
+        if (!message) return 'Ошибка: не указано сообщение коммита.';
+        const res = await engine.gitCommit(message);
+        return res.exitCode === 0 ? `Успех: ${res.output}` : `Ошибка: ${res.output}`;
+      }
+
+      case "git_status": {
+        const res = await engine.gitStatus();
+        return res.output;
+      }
+
+      case "git_log": {
+        const res = await engine.gitLog();
+        return res.output;
+      }
 
       default:
         return `Инструмент ${toolName} не найден.`;

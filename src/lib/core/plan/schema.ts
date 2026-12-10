@@ -22,26 +22,8 @@ export function getDb(dbPath?: string): Database.Database {
     );
     CREATE INDEX IF NOT EXISTS idx_session ON plan_steps(session_id);
 
-    -- Таблица для сообщений чата (краткосрочная память)
-    CREATE TABLE IF NOT EXISTS chat_history (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      session_id TEXT NOT NULL,
-      role TEXT NOT NULL,
-      content TEXT,
-      tool_calls TEXT,
-      tool_call_id TEXT,
-      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-    );
-    CREATE INDEX IF NOT EXISTS idx_history_session ON chat_history(session_id);
-
-    -- Таблица для сжатых фактов (долгосрочная память)
-    CREATE TABLE IF NOT EXISTS agent_memory (
-      id TEXT PRIMARY KEY,
-      session_id TEXT NOT NULL,
-      fact TEXT NOT NULL,
-      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-    );
-    CREATE INDEX IF NOT EXISTS idx_memory_session ON agent_memory(session_id);
+    -- chat_history и agent_memory переехали в KV (Upstash/Redis): файл SQLite
+    -- в serverless не переживает перезапуск функции. См. src/lib/server/chat-store.ts
   `);
 
   return db;

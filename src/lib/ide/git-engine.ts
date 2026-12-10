@@ -1,0 +1,166 @@
+import type { VirtualFileSystem } from './vfs';
+
+/**
+ * Настоящий git в песочнице: isomorphic-git работает поверх memfs, поэтому
+ * ветки, индексы и объекты коммитов живут в том же виртуальном диске, что и код.
+ *
+ * Сеть (clone/push/fetch) сознательно не подключена: токен пользователя не должен
+ * уезжать из браузера в чужой репозиторий. Локальные init/add/commit/log — работают.
+ */
+
+type GitApi = typeof import('isomorphic-git');
+type GitFs = Parameters<GitApi['init']>[0]['fs'];
+
+const REPO_DIR = '/';
+const AUTHOR = { name: 'CodeSage Agent', email: 'agent@codesage.local' };
+
+/** Служебные и сборочные каталоги в коммиты не попадают. */
+const IGNORED_PREFIXES = ['node_modules/', 'dist/', '.next/', 'public/wasm/', 'public/esbuild/'];
+
+export interface GitFileStatus {
+  path: string;
+  state: 'added' | 'modified' | 'deleted';
+}
+
+export interface GitCommitInfo {
+  oid: string;
+  shortOid: string;
+  message: string;
+  author: string;
+  timestamp: number;
+}
+
+export interface GitCommitResult {
+  ok: boolean;
+  message: string;
+  oid?: string;
+  files?: string[];
+}
+
+function isTrackable(path: string): boolean {
+  if (!path || path.startsWith('.git/')) return false;
+  return !IGNORED_PREFIXES.some((prefix) => path.startsWith(prefix));
+}
+
+function toMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+let gitModule: Promise<GitApi> | null = null;
+
+/** isomorphic-git тяжелее самого редактора — грузим его только при первом git-вызове. */
+function loadGit(): Promise<GitApi> {
+  gitModule ??= import('isomorphic-git').then(
+    (module) =>
+      (module as unknown as { default?: GitApi }).default ?? (module as unknown as GitApi),
+  );
+  return gitModule;
+}
+
+export class GitEngine {
+  private repoReady = false;
+
+  constructor(private readonly vfs: VirtualFileSystem) {}
+
+  private async api(): Promise<{ git: GitApi; fs: GitFs }> {
+    const git = await loadGit();
+    return { git, fs: this.vfs.fsPromises as unknown as GitFs };
+  }
+
+  /**
+   * init идемпотентен: на существующем репозитории isomorphic-git ничего не ломает,
+   * но повторять запись config на каждый вызов незачем — кэшируем на инстанс.
+   */
+  private async ensureRepo(): Promise<{ git: GitApi; fs: GitFs }> {
+    const api = await this.api();
+    if (!this.repoReady) {
+      await api.git.init({ fs: api.fs, dir: REPO_DIR, defaultBranch: 'main' });
+      this.repoReady = true;
+    }
+    return api;
+  }
+
+  async init(): Promise<GitCommitResult> {
+    try {
+      const { git, fs } = await this.api();
+      await git.init({ fs, dir: REPO_DIR, defaultBranch: 'main' });
+      this.repoReady = true;
+      return { ok: true, message: 'Репозиторий инициализирован (ветка main)' };
+    } catch (error: unknown) {
+      return { ok: false, message: `Не удалось инициализировать git: ${toMessage(error)}` };
+    }
+  }
+
+  async status(): Promise<GitFileStatus[]> {
+    try {
+      const { git, fs } = await this.ensureRepo();
+      const matrix = await git.statusMatrix({ fs, dir: REPO_DIR });
+      const changes: GitFileStatus[] = [];
+
+      for (const [filepath, headStatus, workdirStatus] of matrix) {
+        if (!isTrackable(filepath)) continue;
+        // 1/1 — файл в HEAD и в рабочем каталоге одинаков; 0/0 — его нет нигде.
+        if (headStatus === workdirStatus) continue;
+
+        changes.push({
+          path: filepath,
+          state: workdirStatus === 0 ? 'deleted' : headStatus === 0 ? 'added' : 'modified',
+        });
+      }
+
+      return changes;
+    } catch {
+      return [];
+    }
+  }
+
+  async commit(message: string): Promise<GitCommitResult> {
+    const clean = message.trim();
+    if (!clean) return { ok: false, message: 'Коммит без сообщения невозможен' };
+
+    try {
+      const { git, fs } = await this.ensureRepo();
+      const changes = await this.status();
+
+      if (changes.length === 0) {
+        return { ok: false, message: 'Нет изменений для коммита' };
+      }
+
+      for (const change of changes) {
+        if (change.state === 'deleted') {
+          await git.remove({ fs, dir: REPO_DIR, filepath: change.path });
+        } else {
+          await git.add({ fs, dir: REPO_DIR, filepath: change.path });
+        }
+      }
+
+      const oid = await git.commit({ fs, dir: REPO_DIR, message: clean, author: AUTHOR });
+
+      return {
+        ok: true,
+        message: `Коммит ${oid.slice(0, 7)}: ${changes.length} файл(ов)`,
+        oid,
+        files: changes.map((change) => change.path),
+      };
+    } catch (error: unknown) {
+      return { ok: false, message: `Коммит не создан: ${toMessage(error)}` };
+    }
+  }
+
+  async log(depth = 10): Promise<GitCommitInfo[]> {
+    try {
+      const { git, fs } = await this.ensureRepo();
+      const commits = await git.log({ fs, dir: REPO_DIR, depth });
+
+      return commits.map((entry) => ({
+        oid: entry.oid,
+        shortOid: entry.oid.slice(0, 7),
+        message: entry.commit.message.trim(),
+        author: entry.commit.author.name,
+        timestamp: entry.commit.committer.timestamp * 1000,
+      }));
+    } catch {
+      return [];
+    }
+  }
+}

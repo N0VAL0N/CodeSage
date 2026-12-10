@@ -13,6 +13,12 @@ import {
   type AgentMessage,
 } from '@/lib/core/agent/history';
 import { checkRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
+import {
+  isValidSessionId,
+  loadFacts,
+  saveFacts,
+  syncTurnHistory,
+} from '@/lib/server/chat-store';
 
 type CompletionUsage = OpenAI.CompletionUsage;
 
@@ -62,9 +68,13 @@ function toAgentUsage(usage: CompletionUsage | undefined): AgentChatResponse['us
  * Auto Compact: длинную историю заменяем одним фактом.
  * Ключ LLM живёт только на сервере, поэтому сжатие делает он, а клиент получает
  * готовую сводку и подставляет её в свою историю.
+ *
+ * Факт уезжает в KV: при следующем сжатии модель видит уже накопленное, поэтому
+ * длинная память не вымывается при перезагрузке страницы или смене инстанса.
  */
 async function compactIfNeeded(
   messages: AgentMessage[],
+  sessionId: string | null,
 ): Promise<{ messages: AgentMessage[]; compacted?: NonNullable<AgentChatResponse['compacted']> }> {
   if (messages.length <= COMPACT_TRIGGER) return { messages };
 
@@ -73,7 +83,14 @@ async function compactIfNeeded(
   if (!split || !apiKey) return { messages };
 
   try {
-    const summary = await compressHistory(split.dropped as ChatMessage[], apiKey);
+    const facts = sessionId ? await loadFacts(sessionId) : [];
+    const summary = await compressHistory(split.dropped as ChatMessage[], apiKey, facts);
+
+    if (sessionId) {
+      // Сводка впитала прошлые факты — храним её как единственную актуальную память.
+      await saveFacts(sessionId, [summary]);
+    }
+
     return {
       messages: buildCompacted(split.head, summary, split.keep),
       compacted: { summary, droppedCount: split.dropped.length },
@@ -81,6 +98,25 @@ async function compactIfNeeded(
   } catch (error: unknown) {
     console.warn('[Agent] Не удалось сжать историю:', error);
     return { messages };
+  }
+}
+
+/**
+ * Сохраняет раунд в облако: память не должна ломать ответ, поэтому ошибки KV
+ * только логируются. Без sessionId (старый клиент) история живёт как раньше —
+ * на клиенте.
+ */
+async function persistTurn(
+  sessionId: string | null,
+  request: AgentMessage[],
+  produced: AgentMessage[],
+): Promise<void> {
+  if (!sessionId) return;
+
+  try {
+    await syncTurnHistory(sessionId, [...request, ...produced]);
+  } catch (error: unknown) {
+    console.warn('[Agent] Не удалось сохранить историю в KV:', error);
   }
 }
 
@@ -98,7 +134,7 @@ export async function POST(req: Request) {
   }
 
   try {
-    const body = (await req.json()) as { history?: unknown };
+    const body = (await req.json()) as { history?: unknown; sessionId?: unknown };
 
     if (Array.isArray(body.history) && body.history.length > MAX_HISTORY_MESSAGES) {
       return NextResponse.json(
@@ -112,7 +148,10 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'history обязателен: массив сообщений диалога' }, { status: 400 });
     }
 
-    const prepared = await compactIfNeeded(history);
+    // Без валидного sessionId работаем как раньше — вся память на клиенте.
+    const sessionId = isValidSessionId(body.sessionId) ? body.sessionId : null;
+
+    const prepared = await compactIfNeeded(history, sessionId);
 
     const response = await getDeepSeek().chat.completions.create({
       model: 'deepseek-flash',
@@ -122,7 +161,6 @@ export async function POST(req: Request) {
       temperature: 0.1,
       max_tokens: 2000,
     });
-
 
     const message = response.choices[0].message;
 
@@ -140,6 +178,28 @@ export async function POST(req: Request) {
       }
 
       if (toolCalls.length > 0) {
+        // В память кладём ответ модели, а не распарсенные аргументы: на следующем
+        // раунде tool-сообщения должны ссылаться на настоящий tool_call_id.
+        const producedCalls = message.tool_calls.flatMap((call) =>
+          call.type === 'function'
+            ? [
+                {
+                  id: call.id,
+                  type: 'function' as const,
+                  function: { name: call.function.name, arguments: call.function.arguments },
+                },
+              ]
+            : [],
+        );
+
+        await persistTurn(sessionId, history, [
+          {
+            role: 'assistant',
+            content: message.content ?? null,
+            tool_calls: producedCalls,
+          },
+        ]);
+
         return NextResponse.json({
           type: 'tool_calls',
           toolCalls,
@@ -149,9 +209,12 @@ export async function POST(req: Request) {
     }
 
     // Если просто текст
+    const content = message.content || '';
+    await persistTurn(sessionId, history, [{ role: 'assistant', content }]);
+
     return NextResponse.json({
       type: 'text',
-      content: message.content || '',
+      content,
       ...(prepared.compacted ? { compacted: prepared.compacted } : {}),
       // DeepSeek добавляет поля кэша поверх схемы OpenAI
       usage: toAgentUsage(response.usage),

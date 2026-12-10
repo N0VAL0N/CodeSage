@@ -20,7 +20,7 @@ const MAX_TOOL_ROUNDS = 4;
 const DEFAULT_PATCH_FILE = 'src/App.tsx';
 
 const SYSTEM_INSTRUCTION = `Ты — инженер, который меняет код проекта в Web-IDE.
-Инструменты: read_file, create_file, run_terminal_command, start_preview, git_init, git_commit.
+Инструменты: read_file, create_file, run_terminal_command, start_preview, git_init, git_commit, git_status, git_log.
 
 Правила:
 1. Не знаешь точного содержимого файла — сначала read_file. Нужно несколько файлов — запроси их все ОДНИМ ответом (несколько tool_calls сразу), не растягивай на раунды.
@@ -36,7 +36,8 @@ src/App.tsx
 \`\`\`
 4. В одном ответе можно вернуть несколько патчей — для разных файлов и для одного файла, но SEARCH должен совпадать с файлом байт-в-байт, включая отступы.
 5. После правок вызывай start_preview и убедись, что сборка проходит.
-6. Не выдумывай файлы, которых нет в скелете проекта. Прочитанное не повторяй: актуальна только последняя версия файла.`;
+6. Закончил шаг — git_commit с осмысленным сообщением. Что уже закоммичено, подскажет git_status (дешевле, чем перечитывать файлы).
+7. Не выдумывай файлы, которых нет в скелете проекта. Прочитанное не повторяй: актуальна только последняя версия файла.`;
 
 export interface AppliedPatch {
   filePath: string;
@@ -58,6 +59,8 @@ export interface AgentRunnerOptions {
   onChunk: (text: string) => void;
   /** Краткосрочная память: вставляется после системной части, префикс кэша не трогаем. */
   history?: AgentMessage[];
+  /** Идентификатор сессии: по нему сервер держит историю и факты в KV между запросами. */
+  sessionId?: string;
   maxRounds?: number;
 }
 
@@ -66,11 +69,14 @@ function toMessage(error: unknown): string {
 }
 
 
-async function requestAgent(history: AgentMessage[]): Promise<AgentChatResponse> {
+async function requestAgent(
+  history: AgentMessage[],
+  sessionId?: string,
+): Promise<AgentChatResponse> {
   const response = await fetch('/api/agent/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ history }),
+    body: JSON.stringify({ history, ...(sessionId ? { sessionId } : {}) }),
   });
 
   const data = (await response.json()) as AgentChatResponse & { error?: string };
@@ -131,6 +137,7 @@ export async function runAgent({
   userMessage,
   onChunk,
   history = [],
+  sessionId,
   maxRounds = MAX_TOOL_ROUNDS,
 }: AgentRunnerOptions): Promise<AgentRunResult> {
   let messages: AgentMessage[] = [
@@ -144,7 +151,7 @@ export async function runAgent({
   for (let round = 0; round < maxRounds; round += 1) {
     messages = prepareHistory(messages);
 
-    const data = await requestAgent(messages);
+    const data = await requestAgent(messages, sessionId);
 
     // Сервер мог сжать старую часть истории своим LLM — подхватываем его факт.
     if (data.compacted) {

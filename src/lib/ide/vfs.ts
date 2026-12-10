@@ -16,6 +16,14 @@ export class VirtualFileSystem {
     this.vol = new Volume();
   }
 
+  /**
+   * Промис-API memfs для isomorphic-git: он ждёт обычный fs.promises
+   * (readFile/writeFile/mkdir/stat/readdir/...), а не синхронные вызовы.
+   */
+  get fsPromises() {
+    return this.vol.promises;
+  }
+
   writeFile(path: string, content: string) {
     const target = toAbsolute(path);
     // memfs не создаёт родительские каталоги сам — иначе запись в src/... падает

@@ -24,6 +24,7 @@
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
     "esbuild-wasm": "^0.28.2",
+    "isomorphic-git": "^1.45.7",
     "lucide-react": "^1.89.0",
     "memfs": "^4.80.1",
     "next": "16.5.1",
