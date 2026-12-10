@@ -19,9 +19,12 @@ describe('shannonEntropy', () => {
 });
 
 describe('maskSource', () => {
-  it('маскирует API-ключ по имени переменной', () => {
+  it('маскирует API-ключ по имени переменной', async () => {
     const source = `const apiKey = "sk-1234567890abcdef1234567890abcdef";`;
-    const result = maskSource(parseSource('config.ts', source));
+    
+    const parsed = await (parseSource('config.ts', source));
+
+    const result = maskSource(parsed);
 
     expect(result.maskedSource).toContain('__MASKED_API_KEY__');
     expect(result.maskedSource).not.toContain('sk-1234567890');
@@ -30,25 +33,36 @@ describe('maskSource', () => {
     expect(result.items[0].originalHash).toHaveLength(64); // sha256 hex
   });
 
-  it('маскирует секрет в объекте по имени свойства', () => {
+  it('маскирует секрет в объекте по имени свойства', async () => {
     const source = `const config = { password: "hunter2hunter2hunter2" };`;
-    const result = maskSource(parseSource('config.js', source));
+    
+    // 1. Сначала ждем, пока распарсится
+    const parsed = await parseSource('config.js', source);
+    
+    // 2. Потом отдаем готовое дерево в маскер
+    const result = maskSource(parsed);
 
     expect(result.maskedSource).toContain('__MASKED_SECRET__');
     expect(result.maskedSource).not.toContain('hunter2');
   });
 
-  it('маскирует строку с высокой энтропией без явного имени', () => {
+  it('маскирует строку с высокой энтропией без явного имени', async () => {
     const source = `const x = "a8f5f167f44f4964e6c998dee827110c";`;
-    const result = maskSource(parseSource('util.ts', source));
+
+    const parsed = await parseSource('util.ts', source);
+
+    const result = maskSource(parsed);
 
     expect(result.maskedSource).toContain('__MASKED_SECRET__');
     expect(result.items.length).toBeGreaterThanOrEqual(1);
   });
 
-  it('маскирует телефон как PII', () => {
+  it('маскирует телефон как PII', async () => {
     const source = `const phone = "+7 999 123-45-67";`;
-    const result = maskSource(parseSource('contact.ts', source));
+    
+    const parsed = await parseSource('contact.ts', source);
+
+    const result = maskSource(parsed);
 
     expect(result.maskedSource).toContain('__MASKED_PII__');
     expect(result.maskedSource).not.toContain('+7 999');
@@ -56,17 +70,23 @@ describe('maskSource', () => {
     expect(pii).toBeDefined();
   });
 
-  it('не трогает безобидные строки', () => {
+  it('не трогает безобидные строки', async () => {
     const source = `const greeting = "hello world";`;
-    const result = maskSource(parseSource('hello.ts', source));
+
+    const parsed = await parseSource('hello.ts', source);
+
+    const result = maskSource(parsed);
 
     expect(result.maskedSource).toBe(source);
     expect(result.items).toHaveLength(0);
   });
 
-  it('сохраняет хэш вместо сырого значения', () => {
+  it('сохраняет хэш вместо сырого значения', async () => {
     const source = `const apiKey = "my-super-secret-key-12345";`;
-    const result = maskSource(parseSource('config.ts', source));
+
+    const parsed = await parseSource('config.ts', source);
+
+    const result = maskSource(parsed);
 
     expect(result.items[0].originalHash).not.toContain('my-super-secret');
     expect(result.items[0].originalHash).toMatch(/^[a-f0-9]{64}$/);

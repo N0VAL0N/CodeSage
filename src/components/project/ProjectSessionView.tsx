@@ -1,14 +1,21 @@
 "use client";
 
-import { useCallback } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 
 import { MentorChat } from "@/components/project/MentorChat";
 import { PlanPanel } from "@/components/project/PlanPanel";
+import { SandboxPanel } from "@/components/project/SandboxPanel";
 import { SkeletonPanel } from "@/components/project/SkeletonPanel";
 import { UsageMeter } from "@/components/project/UsageMeter";
 import { Button } from "@/components/ui/button";
 import { useMentorChat } from "@/hooks/use-mentor-chat";
 import { usePlan } from "@/hooks/use-plan";
+import {
+  clearProjectSource,
+  getProjectSource,
+  getServerProjectSource,
+  subscribeProjectSource,
+} from "@/lib/client/project-source";
 import { clearProjectSession, type ProjectSession } from "@/lib/client/session-storage";
 import type { PlanStep } from "@/lib/core/types";
 
@@ -21,12 +28,21 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
   const chat = useMentorChat(session.sessionId);
   const plan = usePlan(session.sessionId);
 
+  // Исходники лежат в памяти вкладки, а не в снапшоте сессии: подписываемся на
+  // внешний стор, чтобы SSR и клиент рисовали одно и то же без setState в эффекте.
+  const sourceFiles = useSyncExternalStore(
+    subscribeProjectSource,
+    () => getProjectSource(session.sessionId),
+    getServerProjectSource,
+  );
+
   const { send } = chat;
   const { complete } = plan;
 
   const handleReset = useCallback(() => {
+    clearProjectSource(session.sessionId);
     clearProjectSession();
-  }, []);
+  }, [session.sessionId]);
 
   const handleAskStep = useCallback(
     (target: PlanStep) => {
@@ -105,6 +121,10 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
             isStreaming={chat.isStreaming}
           />
         </div>
+      </div>
+
+      <div className="mt-6">
+        <SandboxPanel files={sourceFiles} projectName={session.name} />
       </div>
     </div>
   );

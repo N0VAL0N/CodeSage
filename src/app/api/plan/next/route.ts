@@ -1,35 +1,54 @@
 import { NextResponse } from 'next/server';
 import { getOrRestoreSession } from '@/lib/server/session-store';
+import { generateSmartPlan } from '@/lib/core/agent/plan-generator';
 import type { PlanNextRequest, PlanNextResponse } from '@/types/api';
 
 export async function POST(req: Request) {
   try {
     const body = (await req.json()) as PlanNextRequest;
-    
-    const session = getOrRestoreSession(body.sessionId, body.project);
-    if (!session) {
-      return NextResponse.json({ error: 'Session not found' }, { status: 404 });
+    const { sessionId, project, doneSeqs, userTask } = body; // userTask приходит с фронтенда при первом запуске
+
+    if (!sessionId) {
+      return NextResponse.json({ error: 'sessionId обязателен' }, { status: 400 });
     }
 
-    // Для MVP: если плана нет, создаем демо-шаги
-    let steps = session.planStore.getSteps(body.sessionId);
-    
-    if (steps.length === 0) {
-      session.planStore.createStep(body.sessionId, 1, 'Первичный анализ', 'Изучи скелет проекта и найди главные компоненты.', 'read');
-      session.planStore.createStep(body.sessionId, 2, 'Поиск уязвимостей', 'Проверь, нет ли N+1 запросов или утечек памяти.', 'debug');
+    // getOrRestoreSession пересобирает сессию из клиентского конверта,
+    // иначе на Vercel каждый запрос в новый инстанс отдавал 404.
+    const session = getOrRestoreSession(sessionId, project);
+    if (!session) return NextResponse.json({ error: 'Session not found' }, { status: 404 });
 
-      // Сессия могла быть пересоздана на другом инстансе: восстанавливаем прогресс клиента.
-      const doneSeqs = Array.isArray(body.doneSeqs) ? body.doneSeqs : [];
-      for (const seq of doneSeqs) {
-        const target = session.planStore.getSteps(body.sessionId).find((s) => s.seq === seq);
-        if (target && target.status !== 'done') {
-          session.planStore.updateStep(target.id, 'done');
-        }
+    let steps = session.planStore.getSteps(sessionId);
+
+    // Если плана нет, и есть задача — генерируем умный план через LLM
+    if (steps.length === 0 && userTask) {
+      console.log('[Plan API] Генерация умного плана...');
+
+      const generatedSteps = await generateSmartPlan(session.payload, userTask);
+
+      // Сохраняем сгенерированные шаги в SQLite
+      for (const step of generatedSteps) {
+        session.planStore.createStep(
+          sessionId,
+          step.seq,
+          step.title,
+          step.instruction,
+          step.type
+        );
       }
-
-      steps = session.planStore.getSteps(body.sessionId);
+      steps = session.planStore.getSteps(sessionId);
     }
 
+    // Клиент помнит, какие шаги он закрыл: если сессия пересоздана, прогресс
+    // восстановим по seq, чтобы план не начался с начала.
+    if (doneSeqs && doneSeqs.length > 0) {
+      const stale = steps.filter((step) => step.status !== 'done' && doneSeqs.includes(step.seq));
+      for (const step of stale) {
+        session.planStore.updateStep(step.id, 'done');
+      }
+      if (stale.length > 0) steps = session.planStore.getSteps(sessionId);
+    }
+
+    // Находим следующий невыполненный шаг
     const nextStep = steps.find((s) => s.status === 'pending' || s.status === 'active') || null;
     const total = steps.length;
     const current = nextStep ? nextStep.seq : total;
@@ -41,6 +60,7 @@ export async function POST(req: Request) {
 
     return NextResponse.json(response);
   } catch (error: unknown) {
-    return NextResponse.json({ error: error instanceof Error ? error.message : 'Unknown error' }, { status: 500 });
+    const message = error instanceof Error ? error.message : 'Unknown error';
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }

@@ -9,11 +9,11 @@ export async function POST(req: Request) {
     const body = (await req.json()) as AnalyzeProjectRequest;
 
     if (!body.files || !Array.isArray(body.files)) {
-      return NextResponse.json({ error: 'Invalid files' }, { status: 400 });
+      return NextResponse.json({ success: false, blocked: false, error: 'Invalid files' }, { status: 400 });
     }
 
     // Прогоняем через наше ядро
-    const result = processProject(body);
+    const result = await processProject(body);
 
     // Если детектор инъекций заблокировал проект
     if (result.blocked || !result.payload) {
@@ -24,6 +24,20 @@ export async function POST(req: Request) {
         blockedFile: result.blockedPath,
       };
       return NextResponse.json(response, { status: 403 });
+    }
+
+    // Ни один файл не разобрался из-за ошибок парсера: это не пустой проект,
+    // а сбой — молча отдавать «пустой скелет» нельзя.
+    if (result.skeleton.modules.length === 0 && result.failed.length > 0) {
+      const response: AnalyzeProjectResponse = {
+        success: false,
+        blocked: false,
+        error: 'Не удалось разобрать ни одного файла',
+        failed: result.failed.slice(0, 5),
+        skipped: result.skipped,
+        parsedFiles: 0,
+      };
+      return NextResponse.json(response, { status: 422 });
     }
 
     // Создаем сессию
@@ -37,12 +51,15 @@ export async function POST(req: Request) {
       masks: result.masks,
       estimatedTokens: result.payload.estimatedTokens,
       sessionId,
+      parsedFiles: result.skeleton.modules.length,
+      skipped: result.skipped,
+      failed: result.failed.length > 0 ? result.failed : undefined,
     };
 
     return NextResponse.json(response);
   } catch (error: unknown) {
     console.error('Analyze Error:', error);
     const message = error instanceof Error ? error.message : 'Unknown error';
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ success: false, blocked: false, error: message }, { status: 500 });
   }
 }

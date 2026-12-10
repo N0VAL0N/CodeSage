@@ -5,7 +5,7 @@ import { formatSkeleton } from '../formatter';
 import type { Skeleton } from '../../types';
 
 describe('extractModule', () => {
-  it('извлекает импорты, экспорты и функции из TS', () => {
+  it('извлекает импорты, экспорты и функции из TS', async  () => {
     const source = `
       import { useState } from 'react';
       import axios from 'axios';
@@ -23,7 +23,7 @@ describe('extractModule', () => {
       }
     `;
 
-    const parsed = parseSource('utils.ts', source);
+    const parsed = await parseSource('utils.ts', source);
     const mod = extractModule(parsed);
 
     expect(mod.imports).toEqual(['react', 'axios']);
@@ -39,7 +39,7 @@ describe('extractModule', () => {
     expect(fetchFn?.isAsync).toBe(true);
   });
 
-  it('извлекает классы и интерфейсы', () => {
+  it('извлекает классы и интерфейсы', async  () => {
     const source = `
       export interface User {
         id: string;
@@ -53,14 +53,14 @@ describe('extractModule', () => {
       }
     `;
 
-    const parsed = parseSource('service.ts', source);
+    const parsed = await parseSource('service.ts', source);
     const mod = extractModule(parsed);
 
     expect(mod.interfaces).toEqual(['User', 'Role']);
     expect(mod.classes).toEqual(['UserService']);
   });
 
-  it('извлекает функции из React-компонента с TSX', () => {
+  it('извлекает функции из React-компонента с TSX', async  () => {
     const source = `
       import React from 'react';
 
@@ -69,7 +69,7 @@ describe('extractModule', () => {
       }
     `;
 
-    const parsed = parseSource('Header.tsx', source);
+    const parsed = await parseSource('Header.tsx', source);
     const mod = extractModule(parsed);
 
     expect(mod.imports).toEqual(['react']);
@@ -79,7 +79,7 @@ describe('extractModule', () => {
 });
 
 describe('formatSkeleton', () => {
-  it('собирает детерминированный текстовый скелет', () => {
+  it('собирает детерминированный текстовый скелет', async () => { // 1. Добавили async
     const source1 = `
       import { a } from 'mod-a';
       export function zeta() {}
@@ -91,8 +91,13 @@ describe('formatSkeleton', () => {
       export function zeta() {}
     `;
 
-    const mod1 = extractModule(parseSource('one.ts', source1));
-    const mod2 = extractModule(parseSource('one.ts', source2));
+    // 2. Добавили await перед parseSource
+    const parsed1 = await parseSource('one.ts', source1);
+    const parsed2 = await parseSource('one.ts', source2);
+
+    // 3. Передаем уже готовые объекты в extractModule
+    const mod1 = extractModule(parsed1);
+    const mod2 = extractModule(parsed2);
 
     const skeleton1: Skeleton = {
       modules: [mod1],
@@ -112,5 +117,69 @@ describe('formatSkeleton', () => {
     expect(text1).toContain('alpha');
     expect(text1).toContain('zeta');
     expect(text1.indexOf('alpha')).toBeLessThan(text1.indexOf('zeta'));
+  });
+});
+
+describe('параметры, тип возврата и честный список экспортов', () => {
+  it('сохраняет параметры и тип возврата функции', async () => {
+    const source = `
+      export function add(a: number, b: number): number {
+        return a + b;
+      }
+
+      export const greet = (name: string): string => 'hi ' + name;
+    `;
+
+    const mod = extractModule(await parseSource('math.ts', source));
+    const add = mod.functions.find((f) => f.name === 'add');
+    const greet = mod.functions.find((f) => f.name === 'greet');
+
+    expect(add).toMatchObject({ params: ['a: number', 'b: number'], returns: 'number', isAsync: false });
+    expect(greet).toMatchObject({ params: ['name: string'], returns: 'string' });
+  });
+
+  it('показывает методы класса с именем владельца и их параметры', async () => {
+    const source = `
+      export class UserService {
+        async getUser(id: string): Promise<User> {
+          return fetchUser(id);
+        }
+      }
+    `;
+
+    const mod = extractModule(await parseSource('service.ts', source));
+    const method = mod.functions.find((f) => f.name === 'UserService.getUser');
+
+    expect(method).toMatchObject({
+      params: ['id: string'],
+      returns: 'Promise<User>',
+      isAsync: true,
+    });
+  });
+
+  it('не выдаёт неэкспортированные функции за публичный API', async () => {
+    const source = `
+      function helper(x: number) { return x * 2; }
+      export function main() { return helper(1); }
+      export { helper as util };
+    `;
+
+    const mod = extractModule(await parseSource('main.ts', source));
+
+    expect(mod.functions.map((f) => f.name).sort()).toEqual(['helper', 'main']);
+    expect(mod.exports.sort()).toEqual(['main', 'util']);
+  });
+
+  it('разбирает параметры и возврат Python-функции', async () => {
+    const source = `
+def total(items: list[int], tax: float = 0.2) -> float:
+    return sum(items) * (1 + tax)
+    `;
+
+    const mod = extractModule(await parseSource('billing.py', source));
+    const fn = mod.functions.find((f) => f.name === 'total');
+
+    expect(fn?.params).toEqual(['items: list[int]', 'tax: float = 0.2']);
+    expect(fn?.returns).toBe('float');
   });
 });

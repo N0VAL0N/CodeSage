@@ -30,7 +30,7 @@ async function main() {
   };
 
   // Обработка проекта (Парсинг + Маскировка + Сборка контекста)
-  const result = processProject(project);
+  const result = await processProject(project);
   
   if (result.blocked || !result.payload) {
     console.error('❌ Проект заблокирован:', result.blockReason);

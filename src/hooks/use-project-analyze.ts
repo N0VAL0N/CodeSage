@@ -46,6 +46,15 @@ export function useProjectAnalyze(): UseProjectAnalyzeResult {
             const file = data.blockedFile ? ` Файл: ${data.blockedFile}.` : "";
             throw new Error(`${message}${file}`);
           }
+
+          // Сервер говорит, почему анализ не дал результата (например, 422 —
+          // не разобрался ни один файл): не подменяем это голым HTTP-кодом.
+          if (data.error) {
+            const example = data.failed?.[0];
+            const detail = example ? ` Пример: ${example.path} — ${example.reason}` : "";
+            throw new Error(`${data.error}.${detail}`);
+          }
+
           throw new Error(`Анализ не удался (HTTP ${response.status})`);
         }
 

@@ -1,50 +1,81 @@
-import { parseSync } from 'oxc-parser';
+import { Parser, Language } from 'web-tree-sitter';
 import type { ParsedSource, SupportedLanguage } from '../types';
 
-/**
- * Определяет язык по расширению файла.
- * oxc-parser сам умеет инферить язык, но нам нужен
- * явный SupportedLanguage для дальнейших модулей.
- */
-function detectLanguage(filePath: string): SupportedLanguage {
-  const ext = filePath.split('.').pop()?.toLowerCase();
+let parserInitialized = false;
+const languageCache = new Map<SupportedLanguage, Language>();
 
-  switch (ext) {
-    case 'ts':
-    case 'mts':
-    case 'cts':
-      return 'typescript';
-    case 'tsx':
-      return 'tsx';
-    case 'js':
-    case 'jsx':
-    case 'mjs':
-    case 'cjs':
-      return 'javascript';
-    default:
-      throw new Error(`Unsupported file extension: .${ext}`);
+/** Грамматики лежат в public/wasm: браузер забирает их статикой, Node — с диска. */
+const GRAMMAR_DIR = ['public', 'wasm'] as const;
+
+function toMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export async function initParser() {
+  if (!parserInitialized) {
+    await Parser.init();
+    parserInitialized = true;
   }
 }
 
+function detectLanguage(filePath: string): SupportedLanguage | null {
+  const ext = filePath.split('.').pop()?.toLowerCase() || '';
+  if (['ts', 'mts', 'cts'].includes(ext)) return 'typescript';
+  if (ext === 'tsx' || ext === 'jsx') return 'tsx';
+  if (['js', 'mjs', 'cjs'].includes(ext)) return 'javascript';
+  if (ext === 'py') return 'python';
+  return null;
+}
+
 /**
- * Парсит исходник в ESTree-совместимый AST.
- * Ошибки парсинга не выбрасываются наружу — они доступны в result.errors,
- * но для ядра (skeleton/masker) важнее сам program.
+ * Читает .wasm с грамматикой.
+ *
+ * Браузер (playground) — fetch по абсолютному URL из public/wasm.
+ * Node (API-роуты, vitest, скрипты) — с диска: `fetch('/wasm/...')` в Node
+ * падает на относительном URL, из-за чего раньше молча не разбирался ни один файл.
  */
-export function parseSource(filePath: string, source: string): ParsedSource {
+async function readGrammarFile(language: SupportedLanguage): Promise<Uint8Array> {
+  const fileName = `tree-sitter-${language}.wasm`;
+
+  if (typeof window !== 'undefined') {
+    const response = await fetch(`/wasm/${fileName}`);
+    if (!response.ok) throw new Error(`HTTP ${response.status} на /wasm/${fileName}`);
+    return new Uint8Array(await response.arrayBuffer());
+  }
+
+  const { readFile } = await import('node:fs/promises');
+  const { join } = await import('node:path');
+  return new Uint8Array(await readFile(join(process.cwd(), ...GRAMMAR_DIR, fileName)));
+}
+
+async function getLanguage(language: SupportedLanguage): Promise<Language> {
+  const cached = languageCache.get(language);
+  if (cached) return cached;
+
+  try {
+    const bytes = await readGrammarFile(language);
+    const loaded = await Language.load(bytes);
+    languageCache.set(language, loaded);
+    return loaded;
+  } catch (error) {
+    throw new Error(`Не удалось загрузить грамматику ${language}: ${toMessage(error)}`);
+  }
+}
+
+export async function parseSource(filePath: string, source: string): Promise<ParsedSource> {
+  await initParser();
   const language = detectLanguage(filePath);
-  const result = parseSync(filePath, source);
 
-  // Если хочешь жёстко падать на синтаксических ошибках — раскомментируй:
-  // if (result.errors.length > 0) {
-  //   throw new Error(`Parse error in ${filePath}: ${result.errors[0].message}`);
-  // }
+  if (!language) {
+    throw new Error(`Unsupported file extension: ${filePath}`);
+  }
 
-  return {
-    filePath,
-    language,
-    source,
-    program: result.program,
-    comments: result.comments || [],
-  };
+  const grammar = await getLanguage(language);
+
+  const parser = new Parser();
+  parser.setLanguage(grammar);
+  const tree = parser.parse(source);
+
+  if (!tree) throw new Error(`Failed to parse ${filePath}`);
+  return { filePath, language, source, tree };
 }

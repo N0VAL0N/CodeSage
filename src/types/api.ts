@@ -28,10 +28,18 @@ export interface AnalyzeProjectResponse {
   blockReason?: string;
   /** Файл, который заблокировал проект (для диагностики). */
   blockedFile?: string;
+  /** Человекочитаемая ошибка, когда анализ не дал результата. */
+  error?: string;
   skeletonText?: string;
   masks?: MaskResult[];
   estimatedTokens?: number;
   sessionId?: string; // Уникальный ID сессии для дальнейшей работы
+  /** Сколько файлов попало в скелет. */
+  parsedFiles?: number;
+  /** Сколько файлов отфильтровано политикой (тесты, сборки, .d.ts). */
+  skipped?: number;
+  /** Файлы, которые не удалось разобрать (ошибка парсера). */
+  failed?: Array<{ path: string; reason: string }>;
 }
 
 // ==========================================
@@ -56,6 +64,7 @@ export interface PlanNextRequest {
   sessionId: string;
   project?: ProjectEnvelope; // восстановление сессии на другом инстансе
   doneSeqs?: number[]; // какие шаги клиент уже закрыл (если сессия пересоздана)
+  userTask?: string; // первая задача: по ней генерируется план
 }
 
 export interface PlanNextResponse {

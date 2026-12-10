@@ -5,6 +5,7 @@ import { useCallback, useRef, useState, type ChangeEvent, type DragEvent, type I
 import { Button } from "@/components/ui/button";
 import { useProjectAnalyze } from "@/hooks/use-project-analyze";
 import { buildDemoProject } from "@/lib/client/demo-project";
+import { setProjectSource } from "@/lib/client/project-source";
 import {
   collectFromDataTransfer,
   collectFromFileList,
@@ -95,6 +96,8 @@ export function ProjectImport({ onSession }: { onSession: (session: ProjectSessi
     const session = await analyze(ready, projectName, policyMd.trim() || undefined);
     if (!session) return;
 
+    // Исходники остаются в браузере: из них песочница поднимет виртуальную ФС.
+    setProjectSource(session.sessionId, ready);
     onSession(session);
   }, [analyze, onSession, policyMd, projectName, ready]);
 
@@ -103,6 +106,7 @@ export function ProjectImport({ onSession }: { onSession: (session: ProjectSessi
     const session = await analyze(demo.files, "Демо-проект", demo.policyMd);
     if (!session) return;
 
+    setProjectSource(session.sessionId, demo.files);
     onSession(session);
   }, [analyze, onSession]);
 

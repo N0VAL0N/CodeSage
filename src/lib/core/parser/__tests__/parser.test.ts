@@ -2,31 +2,25 @@ import { describe, it, expect } from 'vitest';
 import { parseSource } from '../parser';
 
 describe('parseSource', () => {
-  it('парсит JavaScript', () => {
-    const result = parseSource('test.js', 'const x = 1;');
+  it('парсит JavaScript', async () => {
+    const result = await parseSource('test.js', 'const x = 1;');
     expect(result.language).toBe('javascript');
-    expect(result.program).toBeDefined();
-    expect(result.program).not.toBeNull();
+    expect(result.tree).toBeDefined(); // <-- было program
+    expect(result.tree).not.toBeNull();
   });
 
-  it('парсит TypeScript', () => {
-    const result = parseSource('test.ts', 'const x: number = 1;');
+  it('парсит TypeScript', async () => {
+    const result = await parseSource('test.ts', 'const x: number = 1;');
     expect(result.language).toBe('typescript');
-    expect(result.program).toBeDefined();
+    expect(result.tree).toBeDefined();
   });
 
-  it('парсит TSX', () => {
-    const result = parseSource(
+  it('парсит TSX', async() => {
+    const result = await parseSource(
       'test.tsx',
       'const App = () => <div>Hello</div>;'
     );
     expect(result.language).toBe('tsx');
-    expect(result.program).toBeDefined();
-  });
-
-  it('кидает ошибку на неизвестном расширении', () => {
-    expect(() => parseSource('test.py', 'print(1)')).toThrow(
-      'Unsupported file extension: .py'
-    );
+    expect(result.tree).toBeDefined();
   });
 });

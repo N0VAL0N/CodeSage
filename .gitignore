@@ -39,3 +39,7 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# wasm-ассеты песочницы (генерируются scripts/sync-wasm.js из node_modules)
+/public/wasm/
+/public/esbuild/

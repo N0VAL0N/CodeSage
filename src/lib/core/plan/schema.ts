@@ -1,18 +1,12 @@
 import Database from 'better-sqlite3';
 
-/**
- * Инициализирует локальную БД для хранения планов сессий.
- * Для MVP храним в памяти или в локальном файле.
- */
 export function getDb(dbPath?: string): Database.Database {
   const db = new Database(dbPath || ':memory:');
   
-  // Включаем WAL для лучшей производительности (если файл)
   if (dbPath) {
     db.pragma('journal_mode = WAL');
   }
 
-  // Создаём таблицу, если её нет
   db.exec(`
     CREATE TABLE IF NOT EXISTS plan_steps (
       id TEXT PRIMARY KEY,
@@ -27,6 +21,27 @@ export function getDb(dbPath?: string): Database.Database {
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
     CREATE INDEX IF NOT EXISTS idx_session ON plan_steps(session_id);
+
+    -- Таблица для сообщений чата (краткосрочная память)
+    CREATE TABLE IF NOT EXISTS chat_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      session_id TEXT NOT NULL,
+      role TEXT NOT NULL,
+      content TEXT,
+      tool_calls TEXT,
+      tool_call_id TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS idx_history_session ON chat_history(session_id);
+
+    -- Таблица для сжатых фактов (долгосрочная память)
+    CREATE TABLE IF NOT EXISTS agent_memory (
+      id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL,
+      fact TEXT NOT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS idx_memory_session ON agent_memory(session_id);
   `);
 
   return db;

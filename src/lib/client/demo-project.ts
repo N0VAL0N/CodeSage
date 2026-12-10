@@ -17,6 +17,44 @@ export function buildDemoProject(): AnalyzeProjectRequest {
     ].join("\n"),
     files: [
       {
+        // Точка входа для песочницы: демо должно собираться в браузере сразу
+        // после импорта, иначе предпросмотр покажет «нет main.tsx».
+        path: "src/main.tsx",
+        content: `import React from "react";
+import { createRoot } from "react-dom/client";
+import App from "./App";
+
+const container = document.getElementById("root");
+if (container) {
+  createRoot(container).render(<App />);
+}
+`,
+      },
+      {
+        path: "src/App.tsx",
+        content: `import React, { useState } from "react";
+
+export default function App() {
+  const [clicks, setClicks] = useState(0);
+
+  return (
+    <main style={{ fontFamily: "system-ui, sans-serif", padding: 24 }}>
+      <h1 style={{ margin: 0, fontSize: 20 }}>CodeSage · демо в песочнице</h1>
+      <p style={{ color: "#555", fontSize: 13 }}>
+        Этот компонент собран esbuild-wasm прямо в браузере, без сервера.
+      </p>
+      <button
+        onClick={() => setClicks((value) => value + 1)}
+        style={{ padding: "8px 14px", borderRadius: 10, border: "1px solid #ccc", cursor: "pointer" }}
+      >
+        Нажатий: {clicks}
+      </button>
+    </main>
+  );
+}
+`,
+      },
+      {
         path: "src/api/orders.ts",
         content: `import { db } from "../lib/db";
 

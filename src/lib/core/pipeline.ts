@@ -15,47 +15,57 @@ import { detectInjection } from './injection/detector';
 import { buildContext } from './context/builder';
 import { isIgnoredPath } from './paths';
 
+/** Файл, который не попал в скелет из-за ошибки парсера (а не политики отбора). */
+export interface ParsedFileFailure {
+  path: string;
+  reason: string;
+}
+
 export interface PipelineResult extends ProcessProjectOutput {
   skeletonText: string;
   blocked: boolean;
   blockReason?: string;
-  /** Файл, из-за которого проект заблокирован (для диагностики в UI). */
   blockedPath?: string;
+  /** Не разобрали — отдаём наверх, чтобы не превращаться в «пустой скелет, но 200 OK». */
+  failed: ParsedFileFailure[];
+  /** Отфильтровано политикой: тесты, сборки, .d.ts, минифицированные бандлы. */
+  skipped: number;
 }
 
-export function processProject(input: ProcessProjectInput): PipelineResult {
+function toMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export async function processProject(input: ProcessProjectInput): Promise<PipelineResult> {
   const modules: SkeletonModule[] = [];
   const masks: MaskResult[] = [];
   const injections: InjectionResult = { safe: true, findings: [] };
-  
-  // 1. Определяем главный язык
-  const langCounts: Record<string, number> = {};
-  for (const file of input.files) {
-    if (file.path.endsWith('.tsx')) langCounts['tsx'] = (langCounts['tsx'] || 0) + 1;
-    else if (file.path.endsWith('.ts')) langCounts['typescript'] = (langCounts['typescript'] || 0) + 1;
-    else if (file.path.endsWith('.js') || file.path.endsWith('.jsx')) langCounts['javascript'] = (langCounts['javascript'] || 0) + 1;
-  }
-  
-  // TODO: Здесь будет вызов AdapterRegistry для мультиязычности.
-  // Сейчас fallback на typescript.
-  const projectLang = (Object.keys(langCounts).sort((a, b) => langCounts[b] - langCounts[a])[0] || 'typescript') as 'javascript' | 'typescript' | 'tsx';
+  const failed: ParsedFileFailure[] = [];
+  let skipped = 0;
 
   for (const file of input.files) {
-    // Тесты, фикстуры, декларации и сборки в скелет не нужны, а их литералы
-    // (тестовые примеры инъекций) ложно блокировали бы весь проект.
+    // Тесты/сборки в скелет не нужны, а строковые примеры инъекций в тестах
+    // детектор принимает за атаку и блокирует весь проект.
     if (isIgnoredPath(file.path)) {
+      skipped += 1;
       continue;
     }
 
     let parsed: ParsedSource;
     try {
-      // Пока используем парсер JS/TS. Для других языков здесь будет выбор адаптера.
-      parsed = parseSource(file.path, file.content);
-    } catch {
-      continue; // Игнорируем неподдерживаемые расширения (например, .py)
+      parsed = await parseSource(file.path, file.content);
+    } catch (error) {
+      // Неподдерживаемое расширение — это норма (скрипты, конфиги, ассеты).
+      // Ошибку парсера для поддерживаемого файла показываем как failure.
+      if (toMessage(error).startsWith('Unsupported file extension')) {
+        skipped += 1;
+      } else {
+        failed.push({ path: file.path, reason: toMessage(error) });
+      }
+      continue;
     }
 
-    const injResult = detectInjection(parsed, projectLang);
+    const injResult = detectInjection(parsed);
     if (!injResult.safe) {
       return {
         skeleton: { modules: [], totalFiles: 0, totalFunctions: 0 },
@@ -65,7 +75,9 @@ export function processProject(input: ProcessProjectInput): PipelineResult {
         skeletonText: '',
         blocked: true,
         blockReason: injResult.findings[0].reason,
-        blockedPath: parsed.filePath,
+        blockedPath: file.path,
+        failed,
+        skipped,
       };
     }
     injections.findings.push(...injResult.findings);
@@ -92,5 +104,5 @@ export function processProject(input: ProcessProjectInput): PipelineResult {
     currentStep: null,
   });
 
-  return { skeleton, masks, injections, payload, skeletonText, blocked: false };
+  return { skeleton, masks, injections, payload, skeletonText, blocked: false, failed, skipped };
 }

@@ -1,0 +1,268 @@
+/**
+ * Гигиена истории диалога агента.
+ *
+ * DeepSeek кэширует префикс запроса, поэтому порядок операций важен:
+ * 1) ведущие system-сообщения (payload.cachePrefix) не меняются никогда;
+ * 2) сначала схлопываем дубликаты чтений файлов, и только потом сжимаем хвост —
+ *    иначе сжатие сдвинет байты префикса и кэш обнулится.
+ */
+
+export type ChatRole = 'system' | 'user' | 'assistant' | 'tool';
+
+export interface ToolCall {
+  id: string;
+  type: 'function';
+  function: { name: string; arguments: string };
+}
+
+export interface AgentMessage {
+  role: ChatRole;
+  content: string | null;
+  tool_calls?: ToolCall[];
+  tool_call_id?: string;
+}
+
+/** Порог, после которого хвост истории сжимается в один факт. */
+export const COMPACT_TRIGGER = 40;
+/** Сколько последних сообщений оставляем как есть. */
+export const COMPACT_KEEP_RECENT = 12;
+
+const SHORT_RESULT = 40;
+
+interface ToolMeta {
+  name: string;
+  path: string | null;
+}
+
+function toolPathFor(args: string): string | null {
+  try {
+    const parsed: unknown = JSON.parse(args || '{}');
+    if (typeof parsed !== 'object' || parsed === null) return null;
+    const path = (parsed as { path?: unknown }).path;
+    return typeof path === 'string' && path.length > 0 ? path : null;
+  } catch {
+    return null;
+  }
+}
+
+function collectToolMeta(messages: readonly AgentMessage[]): Map<string, ToolMeta> {
+  const meta = new Map<string, ToolMeta>();
+
+  for (const message of messages) {
+    for (const call of message.tool_calls ?? []) {
+      meta.set(call.id, { name: call.function.name, path: toolPathFor(call.function.arguments) });
+    }
+  }
+
+  return meta;
+}
+
+function stubFor(meta: ToolMeta): string {
+  const target = meta.path ? ` ${meta.path}` : '';
+  return `[${meta.name}${target}: результат уже был выше, актуальная версия ниже]`;
+}
+
+/**
+ * Оставляет только последнее чтение каждого файла (подход Cline).
+ * Если агент прочитал App.tsx трижды, в контексте нужна одна — свежая — копия.
+ */
+export function dedupeFileReads(messages: readonly AgentMessage[]): AgentMessage[] {
+  const meta = collectToolMeta(messages);
+
+  const lastReadIndex = new Map<string, number>();
+  const lastContentIndex = new Map<string, number>();
+
+  messages.forEach((message, index) => {
+    if (message.role !== 'tool') return;
+
+    if (message.tool_call_id) {
+      const info = meta.get(message.tool_call_id);
+      if (info?.name === 'read_file' && info.path) lastReadIndex.set(info.path, index);
+    }
+
+    if (typeof message.content === 'string' && message.content.length > SHORT_RESULT) {
+      lastContentIndex.set(message.content, index);
+    }
+  });
+
+  return messages.map((message, index) => {
+    if (message.role !== 'tool') return message;
+
+    const info = message.tool_call_id ? meta.get(message.tool_call_id) : undefined;
+
+    if (info?.name === 'read_file' && info.path && lastReadIndex.get(info.path) !== index) {
+      return { ...message, content: stubFor(info) };
+    }
+
+    if (
+      typeof message.content === 'string' &&
+      message.content.length > SHORT_RESULT &&
+      lastContentIndex.get(message.content) !== index
+    ) {
+      return { ...message, content: stubFor(info ?? { name: 'tool', path: null }) };
+    }
+
+    return message;
+  });
+}
+
+export interface CompactionSplit {
+  /** Ведущие system-сообщения: байт-в-байт те же, что и в кэш-префиксе. */
+  head: AgentMessage[];
+  dropped: AgentMessage[];
+  keep: AgentMessage[];
+}
+
+/**
+ * Делит историю так, чтобы можно было заменить dropped на один факт.
+ * Режем только по границе хода пользователя — иначе tool-сообщение останется
+ * без своего assistant(tool_calls), и DeepSeek ответит 400.
+ */
+export function splitForCompaction(
+  messages: readonly AgentMessage[],
+  keepRecent: number = COMPACT_KEEP_RECENT,
+): CompactionSplit | null {
+  let headLength = 0;
+  while (headLength < messages.length && messages[headLength].role === 'system') headLength += 1;
+
+  const rest = messages.slice(headLength);
+  if (rest.length <= keepRecent) return null;
+
+  for (let index = Math.max(1, rest.length - keepRecent); index < rest.length; index += 1) {
+    if (rest[index].role === 'user') {
+      return {
+        head: messages.slice(0, headLength),
+        dropped: rest.slice(0, index),
+        keep: rest.slice(index),
+      };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Собранная история: префикс без изменений + факт-сводка + свежий хвост.
+ * Сводка идёт ролью user: не все провайдеры принимают system в середине диалога.
+ */
+export function buildCompacted(
+  head: readonly AgentMessage[],
+  summary: string,
+  keep: readonly AgentMessage[],
+): AgentMessage[] {
+  return [
+    ...head,
+    { role: 'user', content: `[ПАМЯТЬ] ${summary.trim()}` },
+    ...keep,
+  ];
+}
+
+/** Детерминированная сводка без LLM: что вызывали и какие файлы трогали. */
+export function summarizeDropped(dropped: readonly AgentMessage[]): string {
+  const meta = collectToolMeta(dropped);
+  const tools = new Set<string>();
+  const files = new Set<string>();
+
+  for (const message of dropped) {
+    if (message.role !== 'tool' || !message.tool_call_id) continue;
+    const info = meta.get(message.tool_call_id);
+    if (!info) continue;
+
+    tools.add(info.name);
+    if (info.path) files.add(info.path);
+  }
+
+  const parts = [`ранее обсуждено ${dropped.length} сообщений`];
+  if (tools.size > 0) parts.push(`инструменты: ${[...tools].sort().join(', ')}`);
+  if (files.size > 0) parts.push(`файлы: ${[...files].sort().join(', ')}`);
+
+  return parts.join('; ');
+}
+
+/** Локальное сжатие: используется, когда сервер не вернул LLM-сводку. */
+export function compactLocally(
+  messages: readonly AgentMessage[],
+  keepRecent: number = COMPACT_KEEP_RECENT,
+): AgentMessage[] {
+  const split = splitForCompaction(messages, keepRecent);
+  if (!split) return [...messages];
+
+  return buildCompacted(split.head, summarizeDropped(split.dropped), split.keep);
+}
+
+/** Сколько сообщений вообще принимаем с клиента. */
+export const MAX_HISTORY_MESSAGES = 60;
+/** Больше такого сообщения — уже не диалог, а залитый файл. */
+export const MAX_MESSAGE_CHARS = 80_000;
+
+/**
+ * Валидация history из тела запроса: наружу уходит только то, что мы разобрали сами.
+ * Без этого любой клиент мог прислать в DeepSeek произвольный JSON (и оплатить это нам).
+ */
+export function sanitizeHistory(raw: unknown): AgentMessage[] | null {
+  if (!Array.isArray(raw) || raw.length === 0) return null;
+  if (raw.length > MAX_HISTORY_MESSAGES) return null;
+
+  const messages: AgentMessage[] = [];
+
+  for (const item of raw) {
+    if (typeof item !== 'object' || item === null) return null;
+    const record = item as Record<string, unknown>;
+
+    const role = record.role;
+    if (role !== 'system' && role !== 'user' && role !== 'assistant' && role !== 'tool') return null;
+
+    const content = record.content;
+    if (content !== null && typeof content !== 'string') return null;
+    if (typeof content === 'string' && content.length > MAX_MESSAGE_CHARS) return null;
+
+    const message: AgentMessage = { role, content: typeof content === 'string' ? content : null };
+
+    if (Array.isArray(record.tool_calls)) {
+      const calls: ToolCall[] = [];
+
+      for (const call of record.tool_calls) {
+        if (typeof call !== 'object' || call === null) return null;
+        const rawCall = call as Record<string, unknown>;
+        const fn = rawCall.function;
+        if (typeof rawCall.id !== 'string' || typeof fn !== 'object' || fn === null) return null;
+
+        const rawFn = fn as Record<string, unknown>;
+        if (typeof rawFn.name !== 'string' || typeof rawFn.arguments !== 'string') return null;
+
+        calls.push({
+          id: rawCall.id,
+          type: 'function',
+          function: { name: rawFn.name, arguments: rawFn.arguments },
+        });
+      }
+
+      if (calls.length > 0) message.tool_calls = calls;
+    }
+
+    if (typeof record.tool_call_id === 'string') message.tool_call_id = record.tool_call_id;
+
+    messages.push(message);
+  }
+
+  const pruned = pruneOrphanToolMessages(messages);
+  return pruned.length > 0 ? pruned : null;
+}
+
+/**
+ * DeepSeek отвечает 400 на tool-сообщение без своего assistant(tool_calls),
+ * поэтому всё, что ссылается на неизвестный вызов, выкидываем.
+ */
+export function pruneOrphanToolMessages(messages: readonly AgentMessage[]): AgentMessage[] {
+  const knownCalls = new Set<string>();
+  const result: AgentMessage[] = [];
+
+  for (const message of messages) {
+    if (message.tool_call_id && !knownCalls.has(message.tool_call_id)) continue;
+
+    for (const call of message.tool_calls ?? []) knownCalls.add(call.id);
+    result.push(message);
+  }
+
+  return result;
+}

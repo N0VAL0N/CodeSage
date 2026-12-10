@@ -1,0 +1,147 @@
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { runAgent } from '../runner';
+import type { CodeSageEngine } from '../../../ide/engine';
+
+interface FakeEngine {
+  engine: CodeSageEngine;
+  store: Record<string, string>;
+}
+
+function createEngine(files: Record<string, string>): FakeEngine {
+  const store = { ...files };
+
+  const engine = {
+    readFileSync: (path: string) => (path in store ? store[path] : null),
+    readFile: async (path: string) => store[path] ?? null,
+    writeFile: async (path: string, content: string) => {
+      store[path] = content;
+      return { exitCode: 0, output: '' };
+    },
+    runCommand: async () => ({ exitCode: 0, output: '' }),
+    getPreviewHtml: async () => '<html></html>',
+  };
+
+  return { engine: engine as unknown as CodeSageEngine, store };
+}
+
+interface ChatRequestBody {
+  history: Array<{
+    role: string;
+    content: string | null;
+    tool_calls?: Array<{ id: string; function: { name: string; arguments: string } }>;
+    tool_call_id?: string;
+  }>;
+}
+
+function mockChat(responses: unknown[]): ChatRequestBody[] {
+  const requests: ChatRequestBody[] = [];
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (_url: string, init?: RequestInit) => {
+      requests.push(JSON.parse(String(init?.body)) as ChatRequestBody);
+      const next = responses.shift();
+      if (!next) throw new Error('лишний запрос к модели');
+      return new Response(JSON.stringify(next), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }),
+  );
+
+  return requests;
+}
+
+const PAYLOAD = { cachePrefix: '=== PROJECT SKELETON ===\nfiles: 1', dynamicPart: '', estimatedTokens: 10 };
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe('runAgent', () => {
+  it('применяет патч в файл, указанный перед блоком', async () => {
+    const { engine, store } = createEngine({ 'src/App.tsx': 'const count = 0;' });
+    mockChat([
+      {
+        type: 'text',
+        content: [
+          'Готово.',
+          '',
+          'src/App.tsx',
+          '<<<<<<< SEARCH',
+          'const count = 0;',
+          '=======',
+          'const count = 1;',
+          '>>>>>>> REPLACE',
+        ].join('\n'),
+      },
+    ]);
+
+    const chunks: string[] = [];
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'поставь 1',
+      onChunk: (chunk) => chunks.push(chunk),
+    });
+
+    expect(result.text).toContain('Готово');
+    expect(result.applied).toEqual([{ filePath: 'src/App.tsx', ok: true }]);
+    expect(store['src/App.tsx']).toBe('const count = 1;');
+    expect(chunks.some((line) => line.includes('src/App.tsx'))).toBe(true);
+  });
+
+  it('дедуплицирует повторные чтения файла перед отправкой', async () => {
+    const { engine } = createEngine({ 'src/App.tsx': 'код App' });
+    const requests = mockChat([
+      {
+        type: 'tool_calls',
+        toolCalls: [
+          { id: 'r1', name: 'read_file', args: { path: 'src/App.tsx' } },
+          { id: 'r2', name: 'read_file', args: { path: 'src/App.tsx' } },
+        ],
+      },
+      { type: 'text', content: 'Файл посмотрел.' },
+    ]);
+
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'посмотри App',
+      onChunk: () => {},
+    });
+
+    expect(result.text).toBe('Файл посмотрел.');
+    expect(requests).toHaveLength(2);
+
+    const toolResults = requests[1].history.filter((message) => message.role === 'tool');
+    expect(toolResults).toHaveLength(2);
+    expect(toolResults[0].content).toContain('актуальная версия ниже');
+    expect(toolResults[1].content).toBe('код App');
+
+    // Кэш-префикс не тронут: первый system-месседж байт-в-байт как в payload.
+    expect(requests[0].history[0]).toEqual({ role: 'system', content: PAYLOAD.cachePrefix });
+    expect(requests[1].history[0]).toEqual({ role: 'system', content: PAYLOAD.cachePrefix });
+  });
+
+  it('сообщает, если файла из патча нет в песочнице', async () => {
+    const { engine } = createEngine({});
+    mockChat([
+      {
+        type: 'text',
+        content: ['src/Ghost.tsx', '<<<<<<< SEARCH', 'a', '=======', 'b', '>>>>>>> REPLACE'].join('\n'),
+      },
+    ]);
+
+    const logs: string[] = [];
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'поправь Ghost',
+      onChunk: (line) => logs.push(line),
+    });
+
+    expect(result.applied[0]).toMatchObject({ filePath: 'src/Ghost.tsx', ok: false });
+    expect(logs.some((line) => line.includes('не найден'))).toBe(true);
+  });
+});

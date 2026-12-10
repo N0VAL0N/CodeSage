@@ -1,15 +1,15 @@
-// ============ Parser ============
-export type SupportedLanguage = 'javascript' | 'typescript' | 'tsx';
+import type { Tree } from 'web-tree-sitter';
+
+export type SupportedLanguage = 
+  | 'javascript' | 'typescript' | 'tsx' | 'python' | 'rust' | 'go' | 'c' | 'cpp';
 
 export interface ParsedSource {
   filePath: string;
   language: SupportedLanguage;
   source: string;
-  program: unknown;
-  comments?: Array<{ value: string; start: number; end: number }>; // ← добавить
+  tree: Tree;
 }
 
-// ============ Skeleton ============
 export interface SkeletonFunction {
   name: string;
   params: string[];
@@ -33,7 +33,6 @@ export interface Skeleton {
   totalFunctions: number;
 }
 
-// ============ Masker ============
 export type MaskCategory = 'env' | 'api_key' | 'pii' | 'db_connection' | 'secret';
 
 export interface MaskedItem {
@@ -49,7 +48,6 @@ export interface MaskResult {
   blocked: MaskedItem[];
 }
 
-// ============ Injection ============
 export interface InjectionFinding {
   reason: 'pattern' | 'language_mismatch' | 'script_like';
   location: string;
@@ -62,14 +60,12 @@ export interface InjectionResult {
   findings: InjectionFinding[];
 }
 
-// ============ Context ============
 export interface ContextPayload {
   cachePrefix: string;
   dynamicPart: string;
   estimatedTokens: number;
 }
 
-// ============ Plan ============
 export type StepStatus = 'pending' | 'active' | 'done' | 'failed';
 
 export interface PlanStep {
@@ -83,12 +79,7 @@ export interface PlanStep {
   tokensUsed: number;
 }
 
-// ============ Pipeline ============
-export interface ProcessProjectInput {
-  files: Array<{ path: string; content: string }>;
-  policyMd?: string;
-}
-
+// ВОЗВРАЩАЕМ ЭТОТ ИНТЕРФЕЙС:
 export interface ProcessProjectOutput {
   skeleton: Skeleton;
   masks: MaskResult[];
@@ -96,20 +87,20 @@ export interface ProcessProjectOutput {
   payload: ContextPayload | null;
 }
 
-// ============ Adapters (Мультиязычность) ============
-export interface ILanguageAdapter {
-  /** Расширения, которые поддерживает этот адаптер */
-  extensions: string[];
-  
-  /** Парсит исходник */
-  parse(filePath: string, source: string): unknown; 
-  
-  /** Извлекает скелет из распарсенного AST */
-  extract(parsed: { filePath: string, source: string, program: unknown }): SkeletonModule;
-  
-  /** Возвращает список комментариев из AST (для детектора инъекций) */
-  getComments(program: unknown): Array<{ value: string }>;
-  
-  /** Возвращает список строковых литералов из AST (для маскера и детектора) */
-  getStringLiterals(program: unknown): Array<{ value: string, start: number, end: number }>;
+export interface ProcessProjectInput {
+  files: Array<{ path: string; content: string }>;
+  policyMd?: string;
+}
+
+export interface CodePatch {
+  search: string;
+  replace: string;
+  explanation: string;
+  /** Файл, к которому относится патч (Cline-формат: путь перед блоком). */
+  filePath?: string;
+}
+
+export interface ParsedAIResponse {
+  text: string;
+  patches: CodePatch[];
 }

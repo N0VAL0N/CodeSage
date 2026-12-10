@@ -1,0 +1,53 @@
+import type { CodeSageEngine } from '../engine';
+
+function asText(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+export async function executeIdeTool(
+  toolName: string,
+  args: Record<string, unknown>,
+  engine: CodeSageEngine
+): Promise<string> {
+  try {
+    switch (toolName) {
+      case "read_file": {
+        const path = asText(args.path);
+        if (!path) return 'Ошибка: не указан path.';
+        return (await engine.readFile(path)) ?? `Файл ${path} не найден.`;
+      }
+
+      case "create_file": {
+        const path = asText(args.path);
+        if (!path) return 'Ошибка: не указан path.';
+        const res = await engine.writeFile(path, asText(args.content));
+        return res.exitCode === 0 ? `Успех: файл ${path} создан.` : `Ошибка: ${res.output}`;
+      }
+
+      case "run_terminal_command": {
+        const command = asText(args.command);
+        if (!command) return 'Ошибка: не указана команда.';
+        const res = await engine.runCommand(command);
+        return res.exitCode === 0 ? `Успех: ${res.output}` : `Ошибка: ${res.output}`;
+      }
+
+      case "start_preview": {
+        const html = await engine.getPreviewHtml();
+        if (!html) return "Ошибка: не удалось собрать проект. Проверь код.";
+        return "Успех: проект собран и готов к предпросмотру.";
+      }
+
+      case "git_init":
+        return "Успех: Git инициализирован (симуляция: история живёт в памяти вкладки).";
+        
+      case "git_commit":
+        return `Успех: коммит "${asText(args.message)}" создан (симуляция).`;
+
+      default:
+        return `Инструмент ${toolName} не найден.`;
+    }
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : String(error);
+    return `Ошибка выполнения: ${message}`;
+  }
+}
