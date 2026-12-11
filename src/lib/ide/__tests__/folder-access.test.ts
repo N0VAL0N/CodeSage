@@ -1,6 +1,7 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import {
   ensureFolderPermission,
+  isFolderAccessSupported,
   isTextFile,
   readFolder,
   writeFolder,
@@ -74,6 +75,27 @@ describe('isTextFile', () => {
     expect(isTextFile('package.json')).toBe(true);
     expect(isTextFile('.gitignore')).toBe(true);
     expect(isTextFile('public/logo.png')).toBe(false);
+  });
+});
+
+describe('isFolderAccessSupported', () => {
+  it('без window (SSR и node) отвечает false', () => {
+    expect(isFolderAccessSupported()).toBe(false);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('смотрит на наличие showDirectoryPicker, а не на имя браузера', () => {
+    // Яндекс Браузер — Chromium: проверка по возможностям пускает его, по UA — нет.
+    vi.stubGlobal('window', { showDirectoryPicker: () => Promise.resolve() });
+    expect(isFolderAccessSupported()).toBe(true);
+  });
+
+  it('в браузере без picker (Firefox, Safari) отвечает false', () => {
+    vi.stubGlobal('window', {});
+    expect(isFolderAccessSupported()).toBe(false);
   });
 });
 
