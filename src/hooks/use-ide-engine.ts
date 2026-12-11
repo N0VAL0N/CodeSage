@@ -78,6 +78,11 @@ export function useIdeEngine() {
   const [folderName, setFolderName] = useState<string | null>(null);
   const [changes, setChanges] = useState<GitFileStatus[]>([]);
   const [commits, setCommits] = useState<GitCommitInfo[]>([]);
+  /**
+   * Номер изменения содержимого ФС. Редактор по нему понимает, что файл
+   * изменился не его руками (например, применён дифф агента), и перечитывает буфер.
+   */
+  const [revision, setRevision] = useState(0);
 
   const appendLog = useCallback((line: string) => {
     setLogs((previous) => [...previous, line]);
@@ -127,6 +132,7 @@ export function useIdeEngine() {
           await engine.writeFile(file.path, file.content);
         }
         syncFiles(engine);
+        setRevision((value) => value + 1);
         appendLog(`Загружено файлов из проекта: ${sources.length}`);
         return { source: "project", loaded: sources.length, skipped: [] };
       }
@@ -136,6 +142,7 @@ export function useIdeEngine() {
 
       if (!snapshot || entries.length === 0) {
         syncFiles(engine);
+        setRevision((value) => value + 1);
         appendLog("Песочница пуста: исходников в памяти нет и снимка в браузере тоже.");
         return { source: "empty", loaded: 0, skipped: [] };
       }
@@ -144,6 +151,7 @@ export function useIdeEngine() {
         await engine.writeFile(path, content);
       }
       syncFiles(engine);
+      setRevision((value) => value + 1);
       setSnapshotInfo({ savedAt: snapshot.savedAt, files: entries.length, saved: true });
       appendLog(`Проект восстановлен из снимка: ${entries.length} файлов`);
       return { source: "snapshot", loaded: entries.length, skipped: [] };
@@ -204,6 +212,7 @@ export function useIdeEngine() {
     }
 
     syncFiles(engine);
+    setRevision((value) => value + 1);
     folderRef.current = handle;
     setFolderName(handle.name);
     await saveFolderHandle(handle);
@@ -284,6 +293,7 @@ export function useIdeEngine() {
       const engine = await ensureEngine();
       await engine.writeFile(path, content);
       syncFiles(engine);
+      setRevision((value) => value + 1);
     },
     [ensureEngine, syncFiles],
   );
@@ -329,6 +339,7 @@ export function useIdeEngine() {
     setSnapshotInfo(null);
     setChanges([]);
     setCommits([]);
+    setRevision(0);
   }, []);
 
   return {
@@ -341,6 +352,7 @@ export function useIdeEngine() {
     folderName,
     changes,
     commits,
+    revision,
     bootstrap,
     persist,
     openFolder,

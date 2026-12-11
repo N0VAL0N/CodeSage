@@ -1,14 +1,13 @@
 /**
  * HTML-обёртка для предпросмотра: собранный бандл исполняется как ESM,
  * а ошибки рантайма показываем прямо в iframe, не открывая консоль.
+ *
+ * Почему здесь литеральные цвета, а не токены: документ живёт в
+ * `<iframe sandbox="allow-scripts">` без доступа к нашим CSS-переменным, поэтому
+ * палитра ошибки определена в одном месте — `PREVIEW_STYLES`. Ни в одном
+ * компоненте воркспейса hex-хардкода нет.
  */
-export function createPreviewHtml(compiledCode: string): string {
-  return `<!DOCTYPE html>
-<html lang="ru">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <style>
+const PREVIEW_STYLES = `
       body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
       #preview-error {
         margin: 16px;
@@ -19,7 +18,15 @@ export function createPreviewHtml(compiledCode: string): string {
         color: #b42318;
         font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
         white-space: pre-wrap;
-      }
+      }`;
+
+export function createPreviewHtml(compiledCode: string): string {
+  return `<!DOCTYPE html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <style>${PREVIEW_STYLES}
     </style>
   </head>
   <body>
