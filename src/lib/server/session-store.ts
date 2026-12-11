@@ -1,23 +1,5 @@
-import type { ContextPayload, PlanStep, Skeleton, StepStatus } from '../core/types';
+import type { ContextPayload, Skeleton } from '../core/types';
 import { buildContext } from '../core/context/builder';
-import { PlanStore } from '../core/plan';
-import { MemoryPlanStore } from './memory-plan-store';
-
-/** Подмножество PlanStore, которым пользуются роуты. */
-export interface PlanStoreLike {
-  createStep(
-    sessionId: string,
-    seq: number,
-    title: string,
-    instruction: string,
-    type: PlanStep['type'],
-  ): PlanStep;
-  getSteps(sessionId: string): PlanStep[];
-  getStep(id: string): PlanStep | null;
-  updateStep(id: string, status: StepStatus, result?: string | null, tokensUsed?: number): void;
-  clearSession(sessionId: string): void;
-  close?(): void;
-}
 
 /**
  * Минимум, чтобы восстановить сессию на другом инстансе (Vercel/serverless):
@@ -34,7 +16,6 @@ export interface SessionData {
   payload: ContextPayload;
   skeleton: Skeleton;
   skeletonText: string;
-  planStore: PlanStoreLike;
   createdAt: number;
 }
 
@@ -44,15 +25,6 @@ const EMPTY_SKELETON: Skeleton = { modules: [], totalFiles: 0, totalFunctions: 0
 const globalForStore = globalThis as unknown as { sessions: Map<string, SessionData> };
 const sessions = globalForStore.sessions || new Map<string, SessionData>();
 if (process.env.NODE_ENV !== 'production') globalForStore.sessions = sessions;
-
-function createPlanStore(): PlanStoreLike {
-  try {
-    return new PlanStore();
-  } catch (error) {
-    console.warn('[CodeSage] better-sqlite3 недоступен, план держим в памяти:', error);
-    return new MemoryPlanStore();
-  }
-}
 
 export function createSession(
   id: string,
@@ -65,7 +37,6 @@ export function createSession(
     payload,
     skeleton,
     skeletonText,
-    planStore: createPlanStore(),
     createdAt: Date.now(),
   };
   sessions.set(id, session);
@@ -105,9 +76,5 @@ export function getOrRestoreSession(
 }
 
 export function deleteSession(id: string): void {
-  const session = sessions.get(id);
-  if (session) {
-    session.planStore.close?.();
-    sessions.delete(id);
-  }
+  sessions.delete(id);
 }

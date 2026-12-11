@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { CodeEditor } from "@/components/app/CodeEditor";
 import { Button } from "@/components/ui/button";
 import { useIdeEngine } from "@/hooks/use-ide-engine";
+import { setActiveCode } from "@/lib/client/editor-state";
 import type { ProjectSourceFile } from "@/lib/client/project-source";
 import { cn } from "@/lib/utils";
 
@@ -46,7 +47,10 @@ export function SandboxPanel({ files, projectName }: SandboxPanelProps) {
 
     let cancelled = false;
     void readFile(activePath).then((content) => {
-      if (!cancelled) setDraft(content);
+      if (cancelled) return;
+      setDraft(content);
+      // Наставник берёт этот снимок в динамическую часть промпта.
+      setActiveCode({ path: activePath, content });
     });
 
     return () => {
@@ -62,7 +66,9 @@ export function SandboxPanel({ files, projectName }: SandboxPanelProps) {
   const handleDraftChange = useCallback(
     (value: string) => {
       setDraft(value);
-      if (activePath) void writeFile(activePath, value);
+      if (!activePath) return;
+      void writeFile(activePath, value);
+      setActiveCode({ path: activePath, content: value });
     },
     [activePath, writeFile],
   );

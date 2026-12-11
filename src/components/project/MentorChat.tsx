@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { ChatMessage } from "@/hooks/use-mentor-chat";
+import type { ChatMessage, MentorAttempt } from "@/hooks/use-mentor-chat";
 import type { PlanStep } from "@/lib/core/types";
 import { cn } from "@/lib/utils";
 
@@ -11,6 +11,7 @@ interface MentorChatProps {
   isStreaming: boolean;
   error: string | null;
   step: PlanStep | null;
+  attempt: MentorAttempt | null;
   onSend: (message: string, stepId?: string | null) => void;
   onStop: () => void;
 }
@@ -21,7 +22,15 @@ const BASE_SUGGESTIONS = [
   "Какие части кода стоит прочитать в первую очередь?",
 ];
 
-export function MentorChat({ messages, isStreaming, error, step, onSend, onStop }: MentorChatProps) {
+export function MentorChat({
+  messages,
+  isStreaming,
+  error,
+  step,
+  attempt,
+  onSend,
+  onStop,
+}: MentorChatProps) {
   const [draft, setDraft] = useState("");
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -136,8 +145,14 @@ export function MentorChat({ messages, isStreaming, error, step, onSend, onStop 
           className="w-full resize-none rounded-xl border border-border/60 bg-background p-3 text-sm leading-6 outline-none focus-visible:border-ring"
         />
         <div className="mt-2 flex items-center justify-between gap-2">
-          <p className="text-[11px] text-muted-foreground">
-            {step ? `контекст шага: ${step.title}` : "без привязки к шагу"}
+          <p className="text-[11px] leading-5 text-muted-foreground">
+            {attempt && attempt.hintLevel > 0
+              ? `попытка ${attempt.attempts} · подсказка ${attempt.hintLevel} из 5${
+                  attempt.hint ? `: ${attempt.hint.toLowerCase()}` : ""
+                }`
+              : step
+                ? `контекст шага: ${step.title}`
+                : "без привязки к шагу"}
           </p>
           <button
             type="button"
@@ -148,6 +163,12 @@ export function MentorChat({ messages, isStreaming, error, step, onSend, onStop 
             {isStreaming ? "стрим…" : "Отправить"}
           </button>
         </div>
+        {attempt?.exhausted ? (
+          <p className="mt-2 text-[11px] leading-5 text-muted-foreground">
+            Попытки на этом шаге кончаются: наставник сменит формулировку
+            {attempt.nextStepTitle ? ` или предложит шаг «${attempt.nextStepTitle}»` : ""}.
+          </p>
+        ) : null}
       </div>
     </section>
   );

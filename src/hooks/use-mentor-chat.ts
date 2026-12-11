@@ -2,6 +2,7 @@
 
 import { useCallback, useRef, useState } from "react";
 
+import { getActiveCode } from "@/lib/client/editor-state";
 import { drainSse } from "@/lib/client/sse";
 import { readProjectEnvelope } from "@/lib/client/session-storage";
 import {
@@ -26,6 +27,19 @@ export interface UsageEntry extends Usage {
   costUsd: number;
 }
 
+/** Попытка на шаге: сервер считает её из плана и присылает вместе со стримом. */
+export interface MentorAttempt {
+  stepId: string | null;
+  attempts: number;
+  hintLevel: number;
+  hint: string | null;
+  exhausted: boolean;
+  nextStepTitle: string | null;
+}
+
+/** Сколько кода студента отправляем: сервер всё равно обрежет до 6000. */
+const MAX_CODE_CHARS = 6_000;
+
 const USAGE_LOG_LIMIT = 12;
 
 /**
@@ -38,6 +52,7 @@ export function useMentorChat(sessionId: string | null) {
   const [error, setError] = useState<string | null>(null);
   const [totals, setTotals] = useState<Usage>(emptyUsage);
   const [usageLog, setUsageLog] = useState<UsageEntry[]>([]);
+  const [attempt, setAttempt] = useState<MentorAttempt | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const streamingRef = useRef(false);
@@ -59,6 +74,7 @@ export function useMentorChat(sessionId: string | null) {
     setMessages([]);
     setUsageLog([]);
     setTotals(emptyUsage());
+    setAttempt(null);
     setError(null);
     setIsStreaming(false);
   }, []);
@@ -87,6 +103,15 @@ export function useMentorChat(sessionId: string | null) {
       setIsStreaming(true);
 
       const handleEvent = (event: string, data: string) => {
+        if (event === "attempt") {
+          try {
+            setAttempt(JSON.parse(data) as MentorAttempt);
+          } catch {
+            // Событие информативное: без него чат продолжает работать.
+          }
+          return;
+        }
+
         if (event === "message") {
           let payload: { text?: string } = {};
           try {
@@ -147,6 +172,8 @@ export function useMentorChat(sessionId: string | null) {
       try {
         // Конверт проекта: сервер восстановит сессию, если запрос попал на другой инстанс.
         const project = readProjectEnvelope();
+        // Текущий файл из песочницы: наставник опирается на реальный код студента.
+        const active = getActiveCode();
 
         const response = await fetch("/api/mentor/chat", {
           method: "POST",
@@ -156,6 +183,8 @@ export function useMentorChat(sessionId: string | null) {
             message: text,
             stepId: stepId ?? undefined,
             project: project ?? undefined,
+            code: active?.content.slice(0, MAX_CODE_CHARS),
+            fileName: active?.path,
           }),
           signal: controller.signal,
         });
@@ -216,5 +245,5 @@ export function useMentorChat(sessionId: string | null) {
     [patchMessage, sessionId],
   );
 
-  return { messages, isStreaming, error, totals, usageLog, send, stop, reset };
+  return { messages, isStreaming, error, totals, usageLog, attempt, send, stop, reset };
 }

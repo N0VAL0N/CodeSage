@@ -1,33 +1,43 @@
 import { NextResponse } from 'next/server';
-import { getOrRestoreSession } from '@/lib/server/session-store';
-import type { StepStatus } from '@/lib/core/types';
-import type { ProjectEnvelope } from '@/types/api';
 
-interface StepUpdateRequest {
-  sessionId: string;
-  stepId: string;
-  status: StepStatus;
-  result?: string | null;
-  tokensUsed?: number;
-  project?: ProjectEnvelope;
-}
+import { planProgress, planUnitView } from '@/lib/core/plan';
+import { getPlanRepository } from '@/lib/server/plan-store';
+import type { PlanStepRequest, PlanStepResponse } from '@/types/api';
 
+/**
+ * Обновление шага плана. Закрытие идемпотентно: повторный `done` не начисляет
+ * XP второй раз (клиент может переотправить запрос после перезагрузки), а
+ * план приходит из KV, поэтому переживает смену инстанса.
+ */
 export async function POST(req: Request) {
   try {
-    const body = (await req.json()) as StepUpdateRequest;
-    const { sessionId, stepId, status, result, tokensUsed, project } = body;
+    const body = (await req.json()) as PlanStepRequest;
+    const { sessionId, stepId, status, result, tokensUsed } = body;
 
-    const session = getOrRestoreSession(sessionId, project);
-    if (!session) {
-      return NextResponse.json({ error: 'Session not found' }, { status: 404 });
+    if (!sessionId || !stepId) {
+      return NextResponse.json({ error: 'sessionId и stepId обязательны' }, { status: 400 });
     }
 
-    // Обновляем шаг в SQLite
-    session.planStore.updateStep(stepId, status, result ?? null, tokensUsed ?? 0);
-    const updatedStep = session.planStore.getStep(stepId);
+    const repository = getPlanRepository();
+    const outcome = await repository.updateStep(sessionId, stepId, {
+      status,
+      result: result ?? null,
+      tokensUsed: tokensUsed ?? 0,
+    });
 
-    // Клиент перерисовывает план целиком, поэтому отдаём и список шагов
-    return NextResponse.json({ step: updatedStep, steps: session.planStore.getSteps(sessionId) });
+    if (!outcome) {
+      return NextResponse.json({ error: 'Шаг не найден в плане сессии' }, { status: 404 });
+    }
+
+    const response: PlanStepResponse = {
+      step: outcome.step,
+      steps: outcome.doc.steps,
+      awardedXp: outcome.awardedXp,
+      progress: planProgress(outcome.doc),
+      unit: planUnitView(outcome.doc),
+    };
+
+    return NextResponse.json(response);
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Unknown error';
     return NextResponse.json({ error: message }, { status: 500 });

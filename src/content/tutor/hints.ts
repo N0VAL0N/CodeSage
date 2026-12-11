@@ -31,3 +31,12 @@ export const HINT_LEVELS: HintLevel[] = [
     promptInstruction: "Пользователь сдался. Выдай готовое решение (REPLACE) с кратким объяснением."
   }
 ];
+
+/**
+ * Уровни и лимит попыток — единый источник правды: их читают и промпт
+ * наставника (`tutor-logic`), и репозиторий плана (поле `hintLevel` шага).
+ */
+export const MAX_HINT_LEVEL = HINT_LEVELS.length;
+
+/** Сколько попыток до смены формулировки шага. */
+export const FREE_ATTEMPTS = 3;

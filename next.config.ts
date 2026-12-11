@@ -3,8 +3,6 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
-  
-  serverExternalPackages: ["better-sqlite3"],
 
   // Грамматики tree-sitter читаются с диска (public/wasm), поэтому их надо
   // протащить в serverless-бандл: иначе на Vercel анализ не разберёт ни один файл.

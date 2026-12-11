@@ -10,6 +10,7 @@ import { UsageMeter } from "@/components/project/UsageMeter";
 import { Button } from "@/components/ui/button";
 import { useMentorChat } from "@/hooks/use-mentor-chat";
 import { usePlan } from "@/hooks/use-plan";
+import { recordCompletedStep } from "@/lib/client/progress";
 import {
   clearProjectSource,
   getProjectSource,
@@ -37,7 +38,7 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
   );
 
   const { send } = chat;
-  const { complete } = plan;
+  const { complete, refresh } = plan;
 
   const handleReset = useCallback(() => {
     clearProjectSource(session.sessionId);
@@ -53,9 +54,16 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
 
   const handleCompleteStep = useCallback(
     (target: PlanStep) => {
-      void complete(target);
+      void (async () => {
+        const outcome = await complete(target);
+        if (!outcome) return;
+
+        // XP пишем сразу: прогресс на /app не должен ждать перезагрузки.
+        recordCompletedStep({ key: outcome.step?.key ?? target.key, xp: outcome.awardedXp });
+        await refresh();
+      })();
     },
-    [complete],
+    [complete, refresh],
   );
 
   const expired = SESSION_EXPIRED.test(chat.error ?? "") || SESSION_EXPIRED.test(plan.error ?? "");
@@ -91,6 +99,11 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
           <PlanPanel
             step={plan.step}
             progress={plan.progress}
+            unit={plan.unit}
+            source={plan.source}
+            attempts={plan.attempts}
+            hintLevel={plan.hintLevel}
+            hint={plan.hint}
             completed={plan.completed}
             isLoading={plan.isLoading}
             error={plan.error}
@@ -112,6 +125,7 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
             isStreaming={chat.isStreaming}
             error={chat.error}
             step={plan.step}
+            attempt={chat.attempt}
             onSend={(message, stepId) => void send(message, stepId)}
             onStop={chat.stop}
           />

@@ -1,69 +1,43 @@
 import Link from "next/link";
+
+import { ProgressPanel } from "@/components/app/ProgressPanel";
 import { buttonVariants } from "@/components/ui/button";
+import { getTrack, totalSteps, totalXp, unitsInOrder } from "@/content/curriculum";
 import { tasks } from "@/content/tasks";
 import { cn } from "@/lib/utils";
 
 const loop = [
   {
-    title: "Выбери задачу",
-    description: "Дефект из реального кода: с симптомом, файлом и тестами, которые уже падают.",
+    title: "Выбери шаг маршрута",
+    description: "Юнит задаёт тему и проверку: разбор, тесты в песочнице или предпросмотр.",
   },
   {
     title: "Спроси наставника",
-    description: "Ответ приходит вопросом. Уровень строгости меняется в один клик.",
+    description: "Ответ приходит вопросом. Каждая попытка поднимает уровень подсказки, на пятой — решение.",
   },
   {
-    title: "Проверь тестом",
-    description: "Правка в песочнице, прогон тестов, следующая итерация до зелёного.",
+    title: "Закрой шаг доказательством",
+    description: "Тест зелёный — шаг закрыт, XP начислен один раз. Прогресс не сгорает при перезагрузке.",
   },
 ];
 
+/** Маршрут статичен: он рендерится на сервере, прогресс дорисовывает клиент. */
 export default function AppHomePage() {
-  const nextTask = tasks[0];
+  const track = getTrack();
+  const units = unitsInOrder();
 
   return (
     <div className="mx-auto w-full max-w-5xl">
       <p className="text-sm text-muted-foreground">Workspace</p>
       <h1 className="mt-3 text-3xl font-semibold tracking-tight">Рабочее место</h1>
       <p className="mt-3 max-w-2xl text-muted-foreground">
-        Один дефект за раз: разбор, подсказки наставника и тест, который подтверждает, что стало
-        лучше.
+        Маршрут «{track.title}»: один шаг за раз, подсказки наставника по попыткам и тест, который
+        подтверждает, что стало лучше.
       </p>
 
-      <div className="mt-10 grid gap-4 sm:grid-cols-3">
-        <div className="rounded-2xl border border-border/60 p-5">
-          <p className="text-sm text-muted-foreground">Задач в каталоге</p>
-          <p className="mt-2 text-2xl font-semibold tracking-tight">{tasks.length}</p>
-        </div>
-        <div className="rounded-2xl border border-border/60 p-5">
-          <p className="text-sm text-muted-foreground">Уровень</p>
-          <p className="mt-2 text-2xl font-semibold tracking-tight">1</p>
-        </div>
-        <div className="rounded-2xl border border-border/60 p-5">
-          <p className="text-sm text-muted-foreground">XP</p>
-          <p className="mt-2 text-2xl font-semibold tracking-tight">0</p>
-        </div>
+      <div className="mt-10">
+        <ProgressPanel />
       </div>
-
-      <section className="mt-4 rounded-3xl border border-border/60 bg-muted/30 p-8">
-        <p className="text-sm font-medium text-muted-foreground">Следующий шаг</p>
-        <h2 className="mt-3 text-2xl font-semibold tracking-tight">{nextTask.title}</h2>
-        <p className="mt-3 max-w-2xl text-sm leading-6 text-muted-foreground">{nextTask.summary}</p>
-        <div className="mt-6 flex flex-col gap-3 sm:flex-row">
-          <Link
-            href={`/tasks/${nextTask.id}`}
-            className={cn(buttonVariants({ size: "lg" }), "h-11 px-6")}
-          >
-            Открыть задачу
-          </Link>
-          <Link
-            href="/tasks"
-            className={cn(buttonVariants({ variant: "outline", size: "lg" }), "h-11 px-6")}
-          >
-            Все задачи
-          </Link>
-        </div>
-      </section>
 
       <section className="mt-4 rounded-2xl border border-border/60 p-5 sm:flex sm:items-center sm:justify-between sm:gap-6">
         <div>
@@ -79,6 +53,36 @@ export default function AppHomePage() {
         >
           Загрузить проект
         </Link>
+      </section>
+
+      <section className="mt-12">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="text-lg font-medium">Маршрут</h2>
+          <p className="font-mono text-[11px] text-muted-foreground">
+            {units.length} юнитов · {totalSteps()} шагов · {totalXp()} XP · {tasks.length} задач в
+            каталоге
+          </p>
+        </div>
+        <ol className="mt-6 space-y-3">
+          {units.map((unit) => (
+            <li
+              key={unit.id}
+              className="rounded-2xl border border-border/60 p-5 sm:flex sm:items-start sm:justify-between sm:gap-6"
+            >
+              <div className="min-w-0">
+                <p className="font-mono text-[11px] text-muted-foreground">юнит {unit.level}</p>
+                <h3 className="mt-1 font-medium">{unit.title}</h3>
+                <p className="mt-2 max-w-xl text-sm leading-6 text-muted-foreground">
+                  {unit.summary}
+                </p>
+              </div>
+              <p className="mt-3 shrink-0 font-mono text-[11px] text-muted-foreground sm:mt-0">
+                {unit.steps.length} шагов ·{" "}
+                {unit.steps.reduce((sum, step) => sum + step.xp, 0)} XP
+              </p>
+            </li>
+          ))}
+        </ol>
       </section>
 
       <section className="mt-12">
@@ -98,4 +102,3 @@ export default function AppHomePage() {
     </div>
   );
 }
-

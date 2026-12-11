@@ -1,6 +1,8 @@
-import { getOrRestoreSession } from '@/lib/server/session-store';
+import { buildStudentDynamicPrompt, hintLabelFor } from '@/lib/core/agent/tutor-logic';
 import { askMentorStream, type DeepSeekUsage } from '@/lib/core/llm/client';
+import { getPlanRepository } from '@/lib/server/plan-store';
 import { checkRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
+import { getOrRestoreSession } from '@/lib/server/session-store';
 import type { MentorChatRequest } from '@/types/api';
 
 /** Наставник — интерактивный чат, поэтому лимит мягче, чем у агента, но он есть. */
@@ -8,6 +10,9 @@ const RATE_LIMIT = Number(process.env.MENTOR_CHAT_RATE_LIMIT ?? 30);
 const RATE_WINDOW_MS = 60_000;
 /** Больше такого сообщения — уже не вопрос, а зря потраченные токены. */
 const MAX_MESSAGE_CHARS = 4_000;
+/** Код студента в промпт уходит куском: полный файл не нужен, чтобы задать вопрос. */
+const MAX_CODE_CHARS = 6_000;
+const MAX_ERROR_CHARS = 500;
 
 export async function POST(req: Request) {
   if (!isSameOrigin(req)) {
@@ -24,7 +29,7 @@ export async function POST(req: Request) {
 
   try {
     const body = (await req.json()) as MentorChatRequest;
-    
+
     if (!body.sessionId || !body.message) {
       return new Response('Missing sessionId or message', { status: 400 });
     }
@@ -38,26 +43,46 @@ export async function POST(req: Request) {
       return new Response('Session not found', { status: 404 });
     }
 
-    // Получаем текущий шаг, если передан ID
-    let step = null;
-    if (body.stepId) {
-      step = session.planStore.getStep(body.stepId);
-    }
+    // Обращение к наставнику по шагу — это и есть попытка: она хранится на шаге
+    // плана (KV) и определяет уровень подсказки 1–5.
+    const repository = getPlanRepository();
+    const attempt = body.stepId ? await repository.recordAttempt(body.sessionId, body.stepId) : null;
 
-    // Получаем стрим от DeepSeek
-    const stream = await askMentorStream(session.payload, step, body.message);
+    const attempts = attempt?.attempts ?? 1;
+    const hintLevel = attempt?.hintLevel ?? 1;
 
-    // Формируем SSE
+    const tutorDynamic = buildStudentDynamicPrompt(
+      typeof body.code === 'string' ? body.code.slice(0, MAX_CODE_CHARS) : '',
+      attempts,
+      typeof body.error === 'string' ? body.error.slice(0, MAX_ERROR_CHARS) : undefined,
+      { nextStepTitle: attempt?.nextStepTitle ?? null },
+    );
+
+    const stream = await askMentorStream(session.payload, attempt?.step ?? null, body.message, {
+      tutorDynamic,
+    });
+
+    const attemptEvent = JSON.stringify({
+      stepId: body.stepId ?? null,
+      attempts,
+      hintLevel,
+      hint: hintLabelFor(hintLevel),
+      exhausted: attempt?.exhausted ?? false,
+      nextStepTitle: attempt?.nextStepTitle ?? null,
+    });
+
     const encoder = new TextEncoder();
     const readable = new ReadableStream({
       async start(controller) {
         try {
+          controller.enqueue(encoder.encode(`event: attempt\ndata: ${attemptEvent}\n\n`));
+
           for await (const chunk of stream) {
             const content = chunk.choices[0]?.delta?.content || '';
             if (content) {
               controller.enqueue(encoder.encode(`event: message\ndata: ${JSON.stringify({ text: content })}\n\n`));
             }
-            
+
             // Если пришли данные об использовании токенов (в самом конце)
             if (chunk.usage) {
               const usage = chunk.usage as unknown as DeepSeekUsage;

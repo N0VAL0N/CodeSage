@@ -26,7 +26,17 @@ function getClient() {
   return new OpenAI({ baseURL: 'https://api.deepseek.com', apiKey });
 }
 
-function buildMessages(payload: ContextPayload, step: PlanStep | null, userMessage: string) {
+/** Динамическая часть от учебного контура: уровень подсказки, код студента, ошибка. */
+export interface MentorOptions {
+  tutorDynamic?: string;
+}
+
+function buildMessages(
+  payload: ContextPayload,
+  step: PlanStep | null,
+  userMessage: string,
+  tutorDynamic?: string,
+) {
   const messages: OpenAI.Chat.ChatCompletionMessageParam[] = [
     { role: 'system', content: payload.cachePrefix },
   ];
@@ -39,14 +49,14 @@ function buildMessages(payload: ContextPayload, step: PlanStep | null, userMessa
     currentStep: step,
   });
 
-  const combinedDynamic = [payload.dynamicPart, dynamic.dynamicPart]
+  const combinedDynamic = [payload.dynamicPart, dynamic.dynamicPart, tutorDynamic]
     .filter(Boolean)
     .join('\n\n');
 
   if (combinedDynamic) {
     messages.push({ role: 'user', content: combinedDynamic });
   }
-  
+
   messages.push({ role: 'user', content: userMessage });
   return messages;
 }
@@ -54,12 +64,13 @@ function buildMessages(payload: ContextPayload, step: PlanStep | null, userMessa
 export async function askMentor(
   payload: ContextPayload,
   step: PlanStep | null,
-  userMessage: string
+  userMessage: string,
+  options: MentorOptions = {},
 ): Promise<LLMResponse> {
   const deepseek = getClient();
   const response = await deepseek.chat.completions.create({
     model: 'deepseek-flash',
-    messages: buildMessages(payload, step, userMessage),
+    messages: buildMessages(payload, step, userMessage, options.tutorDynamic),
     temperature: 0.3,
     max_tokens: 800,
   });
@@ -81,12 +92,13 @@ export async function askMentor(
 export async function askMentorStream(
   payload: ContextPayload,
   step: PlanStep | null,
-  userMessage: string
+  userMessage: string,
+  options: MentorOptions = {},
 ) {
   const deepseek = getClient();
   const stream = await deepseek.chat.completions.create({
     model: 'deepseek-flash',
-    messages: buildMessages(payload, step, userMessage),
+    messages: buildMessages(payload, step, userMessage, options.tutorDynamic),
     temperature: 0.3,
     max_tokens: 1500,
     stream: true,

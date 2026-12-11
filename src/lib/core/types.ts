@@ -68,6 +68,12 @@ export interface ContextPayload {
 
 export type StepStatus = 'pending' | 'active' | 'done' | 'failed';
 
+/** Откуда шаг: из маршрута репозитория или адаптирован моделью под проект. */
+export type PlanSource = 'curriculum' | 'llm';
+
+/** Чем шаг закрывается — решает контент, а не модель. */
+export type StepCheck = 'manual' | 'tests' | 'preview';
+
 export interface PlanStep {
   id: string;
   seq: number;
@@ -77,7 +83,20 @@ export interface PlanStep {
   status: StepStatus;
   result: string | null;
   tokensUsed: number;
+  /** Юнит маршрута; у шагов от модели его нет. */
+  unitId?: string | null;
+  /** Ключ прогресса `unitId/stepId`: по нему XP не начисляется дважды. */
+  key?: string | null;
+  source?: PlanSource;
+  check?: StepCheck;
+  /** Сколько XP даёт шаг при закрытии. */
+  xp?: number;
+  /** Попытки студента на этом шаге: история + уровень подсказки. */
+  attempts?: number;
+  /** 0 — подсказок ещё не было, 1–5 — уровень сократического наставника. */
+  hintLevel?: number;
 }
+
 
 // ВОЗВРАЩАЕМ ЭТОТ ИНТЕРФЕЙС:
 export interface ProcessProjectOutput {
