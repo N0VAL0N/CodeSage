@@ -1,36 +1,141 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# CodeSage
 
-## Getting Started
+IDE-тренажёр с ИИ-наставником, который **не пишет за вас**: он читает проект, показывает
+дефект, задаёт вопросы и доводит до решения руками — уровни подсказок растут от «где смотреть»
+до «вот патч». Всё в браузере, на своей файловой системе в памяти, без установки.
 
-First, run the development server:
+## Что это значит на практике
+
+- **Наставник** (сократический диалог) ведёт по учебному плану: попытки → уровень подсказки,
+  XP, стрик, «фон ≠ задача» в промпте, чтобы модель не уезжала в лекцию.
+- **Агент** правит код инструментами (`read_file`, `create_file`, патчи SEARCH/REPLACE,
+  терминал, git, предпросмотр) и **показывает диффы** — применяет пользователь.
+- **Четыре контура** (`learn_with_teacher`, `learn_solo`, `dev_solo`, `dev_team`) — это данные,
+  а не `if` в роуте: свой набор инструментов, своя инструкция, свой лимит раундов. Список
+  инструментов фильтрует сервер, клиентский контур — не более чем запрос.
+- **DOM-агент** проверяет результат в предпросмотре: модель один раз отдаёт план шагов,
+  harness исполняет `click`/`type`/`assert`, отдельным вызовом приходит отчёт — два платных
+  раунда на сценарий вместо десяти.
+- **Деньги стережёт дневная квота токенов**, а не количество шагов: free — 100k, pro — 2M.
+  В квоту идут только «новые» токены (промахи кэша + ответ модели), попадания в кэш — нет.
+
+## Быстрый старт
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install                  # postinstall подтянет wasm (scripts/sync-wasm.js)
+cp .env.example .env.local   # или создайте .env.local руками
+npm run dev                  # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Минимум для локальной работы — `DEEPSEEK_API_KEY` (без него LLM-роуты честно отвечают ошибкой,
+а песочница и учебный контур работают). Полный список переменных — в таблице ниже и в
+[`AGENTS.md`](./AGENTS.md).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Переменные окружения
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+| Переменная | Зачем | Без неё |
+|---|---|---|
+| `DEEPSEEK_API_KEY` | LLM-роуты (`/api/agent/chat`, `/api/mentor/chat`, `/api/plan/*`) | роут отвечает понятной ошибкой |
+| `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` (или `KV_REST_API_URL` + `KV_REST_API_TOKEN`) | история чата, факты памяти, квота | память живёт на инстанс, в лог идёт предупреждение |
+| `FREE_DAILY_TOKENS`, `PRO_DAILY_TOKENS` | дневная квота токенов (100k / 2M по умолчанию) | значения по умолчанию |
+| `AGENT_CHAT_RATE_LIMIT`, `MENTOR_CHAT_RATE_LIMIT`, `AGENT_HISTORY_RATE_LIMIT`, `BROWSER_AGENT_RATE_LIMIT` | лимиты запросов в минуту (20 / 30 / 60 / 12) | значения по умолчанию |
+| `DATABASE_URL` | Postgres (Neon) для аккаунтов, классов и лицензий | биллинг отвечает 503, остальное работает |
+| `CODESAGE_DEV_USER_ID` | активация ключа без входа (только вне продакшена) | `/api/billing/activate` отвечает 401 |
 
-## Learn More
+## Скрипты
 
-To learn more about Next.js, take a look at the following resources:
+| Команда | Что делает |
+|---|---|
+| `npm run dev` / `npm run build` / `npm run start` | обычный цикл Next.js (wasm синхронизируется в `predev`/`prebuild`) |
+| `npm test` / `npm run test:watch` | Vitest: сейчас **38 файлов / 297 тестов** |
+| `npm run lint` | ESLint |
+| `npm run test:cache` | проверка кэш-префиксов промптов |
+| `npm run db:push` / `npm run db:studio` | миграции и студия Drizzle (читают `.env.local`) |
+| `npm run keys:generate -- "<ВУЗ>" <мест>` | генерация лицензионных ключей |
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Гейт перед любым коммитом: `npx tsc --noEmit` → `npm run lint` → `npm test` → `npm run build`.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Как устроено
 
-## Deploy on Vercel
+```
+браузер                                   сервер (route handlers)
+├─ Monaco + песочница                      ├─ /api/agent/chat    — раунд агента (tool_calls | text)
+│  (memfs + esbuild-wasm, almostnode)      ├─ /api/agent/browser — план и отчёт DOM-агента
+├─ контекст: скелет, диффы, ошибки ───────▶├─ /api/mentor/chat    — SSE-стрим наставника
+├─ клиент агента: инструменты, диффы       ├─ /api/agent/history — память диалога в KV
+│  и применение патчей                     ├─ /api/plan/{next,step} — учебный план
+└─ предпросмотр + DOM-мост (postMessage)   └─ /api/billing/activate — ключи лицензий (Postgres)
+```
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Ключевые инварианты (полностью — в [`AGENTS.md`](./AGENTS.md)):
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- **Кэш-префикс неизменен.** Первый system-месседж собирается один раз; правка текста промпта
+  сбрасывает кэш у всех контуров, поэтому такие изменения идут отдельным коммитом.
+- **Сервер — единственный источник правды по контуру**: `filterTools` и `enforceSystemMessages`
+  живут только в роутах.
+- **Любой новый LLM-роут** обязан звать `safeReadBudget` до вызова модели и `safeChargeBudget`
+  после — иначе появляется обход квоты.
+- **Секреты только на сервере**: ключи провайдеров и KV-токены не попадают в `"use client"`
+  даже транзитом.
+- **Песочница — memfs**: удаления файлов нет, каталоги создаются через `VirtualFileSystem.writeFile`.
+- **БД — ленивый клиент** (`getDb()`), драйвер `neon-http` без интерактивных транзакций:
+  многошаговые записи через `db.batch` или условный `UPDATE`.
+
+## Структура
+
+```
+src/app/(marketing)      лендинг, /how-it-works, /security, /pricing, /business
+src/app/(app)            /app (дашборд), /project (воркспейс), /tasks[/id][/solve]
+src/app/api              LLM-роуты, память диалога, учебный план, биллинг
+src/components/workspace три панели с ресайзом, меню как в VS Code, палитра команд
+src/components/project   наставник, агент, диффы, метры токенов и квоты
+src/lib/core             агент, контуры, контекст, план, диффы, парсер, маскер (чистые модули)
+src/lib/ide              движок: memfs, сборка esbuild-wasm, инструменты, DOM-мост
+src/lib/server           KV, rate limit, квота токенов, история чата (только сервер)
+src/lib/client           состояние редактора, применение патчей, сессии агента
+src/db, src/lib/billing  схема Drizzle (аккаунты, классы, задания, лицензии) и ключи
+src/content              учебный маршрут 2.0 (юниты × шаги)
+```
+
+Документы проекта: [`Plan.md`](./Plan.md) — карта блоков и статусы, [`next.md`](./next.md) —
+журнал итераций и решения, [`AGENTS.md`](./AGENTS.md) — правила и гейты для агентов.
+
+## Обновления
+
+### 11.12.2026
+
+День про воркспейс, наставника и экономику запросов. Гейт зелёный:
+`tsc` + `lint` + `test` (38 файлов / 297 тестов) + `build`.
+
+- **База и лицензии** — Neon + Drizzle (`src/db/schema.ts`), ключи организаций и активация
+  условным `UPDATE` без транзакций, `/api/billing/activate`; без `DATABASE_URL` биллинг отвечает
+  503, а продукт живёт.
+- **Учебный план 2.0** — маршрут как контент (`src/content/curriculum`), план сессии в KV,
+  попытки → уровни подсказок 1–5, XP/уровень/стрик на `/app`.
+- **Настоящий интерфейс** — `/playground` отдаёт 308 на `/project`: контур и папка в шапке,
+  табы «Наставник / Агент», инлайн-диффы «Применить / Отклонить», git-чекпоинт, снимок песочницы.
+- **Визуал** — оболочка `src/components/workspace/*`: три панели с ресайзом и раскладкой в
+  `localStorage`, палитра `Ctrl/Cmd+K`, скелетоны и пустые состояния, мобильный read-only.
+- **DOM-агент** — мост `postMessage`, `browser_snapshot` во всех контурах, allowlist `#id`,
+  лимиты шагов и символов снимка; план и отчёт — два вызова модели на сценарий.
+- **Обратная связь по демо** — single-flight `esbuild.initialize` и `ensureEngine` (гонка давала
+  «initialize more than once»), отчёт вместо исключения на исчерпании шагов, `create_file` больше
+  не перезаписывает существующий файл, у наставника появился системный промпт
+  (`buildMentorInstruction`) и блок «ФОН (это не задача)», меню воркспейса как в VS Code
+  (`WorkspaceMenuBar`, `ContourSelect` удалён), подсветка активной страницы, блок «другие тарифы».
+- **Квота токенов вместо лимита шагов** — `maxToolRounds` 4 → 10 (шаги стали защитой от
+  зацикливания), дневной бюджет `src/lib/core/agent/budget.ts` и KV-счётчик
+  `src/lib/server/token-budget.ts`, отказ `429` с `Retry-After` в трёх LLM-роутах, `BudgetMeter`
+  у агента и наставника. Попадания в кэш квоту не тратят.
+- **Репозиторий** — появился `.env.example` (все переменные с пояснениями, без секретов),
+  README переписан с нуля: что за продукт, как запустить, что где лежит.
+
+## Ограничения (честно)
+
+- `KvStore` без `INCR`: списание квоты — get+set, параллельные запросы могут недосчитать.
+  Для квоты приемлемо, для денежного биллинга нужен `INCR`.
+- Без Redis лимиты, память и квота живут на инстанс — прод без Upstash не выпускаем.
+- File System Access API есть только в Chromium: Safari/Firefox получают снимок в `localStorage`.
+- Neon — зарубежный хостинг; для 152-ФЗ нужен Postgres в РФ (схема Drizzle переезжает как есть).
+- Квота считается по IP до появления входа (блок 24 — аккаунты, `/home`, вход).
+
