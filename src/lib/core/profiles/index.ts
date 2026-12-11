@@ -1,0 +1,31 @@
+/**
+ * Публичная поверхность профилей контуров.
+ *
+ * Модуль клиентский и серверный одновременно: он не читает env и не тянет
+ * `src/lib/server/*`, поэтому его можно импортировать в `"use client"`-коде.
+ */
+
+export {
+  ALL_TOOL_NAMES,
+  CONTOUR_IDS,
+  type AgentToolName,
+  type ContourId,
+  type FileAccess,
+  type ProfileLimits,
+  type ProfilePolicy,
+} from './types';
+
+export {
+  CONTOURS,
+  DEFAULT_CONTOUR,
+  filterTools,
+  getProfile,
+  isContourId,
+  isToolAllowed,
+} from './registry';
+
+export {
+  buildSystemInstruction,
+  buildSystemMessages,
+  enforceSystemMessages,
+} from './instruction';

@@ -31,6 +31,7 @@ interface ChatRequestBody {
     tool_calls?: Array<{ id: string; function: { name: string; arguments: string } }>;
     tool_call_id?: string;
   }>;
+  contour?: string;
 }
 
 function mockChat(responses: unknown[]): ChatRequestBody[] {
@@ -144,4 +145,74 @@ describe('runAgent', () => {
     expect(result.applied[0]).toMatchObject({ filePath: 'src/Ghost.tsx', ok: false });
     expect(logs.some((line) => line.includes('не найден'))).toBe(true);
   });
+describe('контуры в runAgent', () => {
+  it('по умолчанию работает dev_solo и передаёт контур на сервер', async () => {
+    const { engine } = createEngine({ 'src/App.tsx': 'код' });
+    const requests = mockChat([{ type: 'text', content: 'Готово.' }]);
+
+    await runAgent({ engine, payload: PAYLOAD, userMessage: 'привет', onChunk: () => {} });
+
+    expect(requests[0].contour).toBe('dev_solo');
+  });
+
+  it('в контуре наставника create_file не выполняется даже если модель его вызвала', async () => {
+    const { engine, store } = createEngine({ 'src/App.tsx': 'код' });
+    const requests = mockChat([
+      {
+        type: 'tool_calls',
+        toolCalls: [{ id: 'c1', name: 'create_file', args: { path: 'src/New.tsx', content: 'x' } }],
+      },
+      { type: 'text', content: 'Сделай сам.' },
+    ]);
+
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'создай файл',
+      onChunk: () => {},
+      contour: 'learn_with_teacher',
+    });
+
+    expect(requests[0].contour).toBe('learn_with_teacher');
+    expect('src/New.tsx' in store).toBe(false);
+    expect(result.text).toBe('Сделай сам.');
+
+    const toolResult = requests[1].history.find((message) => message.role === 'tool');
+    expect(toolResult?.content).toContain('недоступен');
+    expect(toolResult?.content).toContain('read_file');
+  });
+
+  it('в контуре наставника патч — предложение, а не правка файла', async () => {
+    const { engine, store } = createEngine({ 'src/App.tsx': 'const count = 0;' });
+    mockChat([
+      {
+        type: 'text',
+        content: [
+          'Замени 0 на 1 и объясни, зачем.',
+          '',
+          'src/App.tsx',
+          '<<<<<<< SEARCH',
+          'const count = 0;',
+          '=======',
+          'const count = 1;',
+          '>>>>>>> REPLACE',
+        ].join('\n'),
+      },
+    ]);
+
+    const logs: string[] = [];
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'поставь 1',
+      onChunk: (line) => logs.push(line),
+      contour: 'learn_with_teacher',
+    });
+
+    expect(result.applied).toEqual([]);
+    expect(store['src/App.tsx']).toBe('const count = 0;');
+    expect(logs.some((line) => line.includes('не применяются'))).toBe(true);
+  });
+});
+
 });

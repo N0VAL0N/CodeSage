@@ -27,9 +27,18 @@ import {
 import {
   clearRemoteHistory,
   getAgentSessionId,
+  loadContour,
   loadRemoteHistory,
   resetAgentSession,
+  saveContour,
 } from '@/lib/client/agent-session';
+import {
+  CONTOURS,
+  DEFAULT_CONTOUR,
+  getProfile,
+  isContourId,
+  type ContourId,
+} from '@/lib/core/profiles';
 
 function toMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -53,6 +62,7 @@ export default function Playground() {
   const [folderName, setFolderName] = useState<string | null>(null);
   const [memoryCount, setMemoryCount] = useState(0);
   const [facts, setFacts] = useState<string[]>([]);
+  const [contour, setContour] = useState<ContourId>(DEFAULT_CONTOUR);
 
   const engineRef = useRef<CodeSageEngine | null>(null);
   const folderRef = useRef<DirectoryHandleLike | null>(null);
@@ -116,6 +126,8 @@ export default function Playground() {
       }
 
       sessionIdRef.current = getAgentSessionId();
+      const savedContour = loadContour();
+      if (savedContour) setContour(savedContour);
       await refreshMemory();
       if (cancelled) return;
 
@@ -212,6 +224,19 @@ export default function Playground() {
     setLogs((prev) => [...prev, '🧹 Снимок в браузере удалён (файлы в памяти вкладки остались).']);
   };
 
+  /**
+   * Смена контура — только явным действием: сервер по нему выбирает промпт и
+   * список инструментов, а внутри контура кэш-префикс остаётся неизменным.
+   */
+  const handleContourChange = (next: string) => {
+    if (!isContourId(next)) return;
+
+    setContour(next);
+    saveContour(next);
+    const profile = getProfile(next);
+    addLog(`🎛️ Контур «${profile.title}»: ${profile.disabledNote}`);
+  };
+
   useEffect(() => {
     const loadFile = async () => {
       if (activeFile && engineRef.current) {
@@ -306,6 +331,7 @@ export default function Playground() {
         onChunk: (chunk) => addLog(`[Агент]: ${chunk}`),
         history: historyRef.current,
         sessionId: sessionIdRef.current ?? undefined,
+        contour,
       });
 
       // Патчи применяет сам runner: файл берётся из заголовка блока (формат Cline).
@@ -367,6 +393,20 @@ export default function Playground() {
             Сбросить снимок
           </button>
 
+
+          <select
+            value={contour}
+            onChange={(e) => handleContourChange(e.target.value)}
+            title={getProfile(contour).disabledNote}
+            aria-label="Контур агента"
+            className="bg-[#3c3c3c] text-white p-2 rounded text-sm outline-none"
+          >
+            {CONTOURS.map((profile) => (
+              <option key={profile.id} value={profile.id}>
+                {profile.title}
+              </option>
+            ))}
+          </select>
 
           <select value={action} onChange={(e) => setAction(e.target.value)} className="bg-[#3c3c3c] text-white p-2 rounded text-sm outline-none">
             <option value="init_react">Инициализация React</option>

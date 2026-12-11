@@ -13,6 +13,8 @@ import {
   type AgentMessage,
 } from '@/lib/core/agent/history';
 import { checkRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
+import { CONTOUR_IDS, filterTools, getProfile, isContourId } from '@/lib/core/profiles';
+import { enforceSystemMessages } from '@/lib/core/profiles/instruction';
 import {
   isValidSessionId,
   loadFacts,
@@ -134,7 +136,18 @@ export async function POST(req: Request) {
   }
 
   try {
-    const body = (await req.json()) as { history?: unknown; sessionId?: unknown };
+    const body = (await req.json()) as { history?: unknown; sessionId?: unknown; contour?: unknown };
+
+    // Неизвестный контур — ошибка клиента, а не повод молча работать «как получится»:
+    // иначе опечатка в devtools тихо лишала бы студента защиты контура.
+    if (body.contour !== undefined && body.contour !== null && !isContourId(body.contour)) {
+      return NextResponse.json(
+        { error: 'Неизвестный контур', allowed: CONTOUR_IDS },
+        { status: 400 },
+      );
+    }
+
+    const profile = getProfile(body.contour);
 
     if (Array.isArray(body.history) && body.history.length > MAX_HISTORY_MESSAGES) {
       return NextResponse.json(
@@ -153,10 +166,16 @@ export async function POST(req: Request) {
 
     const prepared = await compactIfNeeded(history, sessionId);
 
+    // Сервер — единственный источник правды по контуру: system-сообщения из
+    // присланной истории (и из KV) заменяются инструкцией профиля, а список
+    // инструментов фильтруется. Клиент не может расширить его через devtools.
+    const messages = enforceSystemMessages(prepared.messages, profile);
+    const tools = filterTools(ideTools, profile);
+
     const response = await getDeepSeek().chat.completions.create({
       model: 'deepseek-flash',
-      messages: prepared.messages as OpenAI.Chat.ChatCompletionMessageParam[],
-      tools: ideTools,
+      messages: messages as OpenAI.Chat.ChatCompletionMessageParam[],
+      tools,
       tool_choice: 'auto',
       temperature: 0.1,
       max_tokens: 2000,

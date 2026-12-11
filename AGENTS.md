@@ -30,7 +30,8 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 
 **Правила, которые легко нарушить**
 
-- Кэш-префикс — инвариант: первые сообщения (`contextPayload.cachePrefix`, `SYSTEM_INSTRUCTION`) не меняются никогда; сжатие истории режет только хвост по границе хода пользователя.
+- Кэш-префикс — инвариант: первый system-месседж (`contextPayload.cachePrefix`) не меняется никогда, второй — `buildSystemInstruction(profile)` из `src/lib/core/profiles/instruction.ts`; правка текста промпта меняет префикс у всех контуров, поэтому такие изменения — отдельным коммитом.
+- Контур — это данные: новый режим = запись в `src/lib/core/profiles/registry.ts`, а не `if` в роуте. Список инструментов фильтрует только сервер (`filterTools`), клиентский `contour` — не более чем запрос.
 - Ключи провайдеров и KV-токены — только серверные модули (`src/lib/server/*`, route handlers). В `"use client"` им нельзя попадать даже транзитом.
 - `wasm`-файлы (`public/wasm`, `public/esbuild`) генерируются `scripts/sync-wasm.js` и не коммитятся.
 - Песочница — `memfs`: удаление файлов не поддерживается, каталоги создаются через `VirtualFileSystem.writeFile`.

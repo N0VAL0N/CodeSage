@@ -1,4 +1,5 @@
 import type { AgentMessage } from '@/lib/core/agent/history';
+import { isContourId, type ContourId } from '@/lib/core/profiles';
 
 /**
  * Сессия агента на клиенте: идентификатор в localStorage + чтение облачной памяти.
@@ -8,6 +9,7 @@ import type { AgentMessage } from '@/lib/core/agent/history';
  */
 
 const STORAGE_KEY = 'codesage:agent-session';
+const CONTOUR_KEY = 'codesage:agent-contour';
 
 /** Тот же алфавит, что проверяет сервер: 32 символа без дефисов. */
 function createSessionId(): string {
@@ -47,6 +49,29 @@ export function resetAgentSession(): string {
   }
 
   return created;
+}
+
+/**
+ * Контур помним между перезагрузками: смена контура — явное действие
+ * пользователя, иначе режим «терялся» бы на каждом монтировании страницы.
+ */
+export function loadContour(): ContourId | null {
+  if (typeof window === 'undefined') return null;
+
+  try {
+    const stored = window.localStorage.getItem(CONTOUR_KEY);
+    return isContourId(stored) ? stored : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveContour(contour: ContourId): void {
+  try {
+    window.localStorage.setItem(CONTOUR_KEY, contour);
+  } catch {
+    // Приватный режим: контур проживёт до перезагрузки.
+  }
 }
 
 export interface RemoteHistory {

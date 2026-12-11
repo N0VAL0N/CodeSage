@@ -11,33 +11,12 @@ import {
   splitForCompaction,
   type AgentMessage,
 } from './history';
+import { getProfile, isToolAllowed, type ContourId, type ProfilePolicy } from '../profiles';
+import { buildSystemMessages } from '../profiles/instruction';
 import type { AgentChatResponse } from '../../../types/agent';
-
-/** Сколько раз можно сходить в модель, выполняя инструменты, прежде чем сдаться. */
-const MAX_TOOL_ROUNDS = 4;
 
 /** Патч без указанного файла применяем к точке входа демо-проекта. */
 const DEFAULT_PATCH_FILE = 'src/App.tsx';
-
-const SYSTEM_INSTRUCTION = `Ты — инженер, который меняет код проекта в Web-IDE.
-Инструменты: read_file, create_file, run_terminal_command, start_preview, git_init, git_commit, git_status, git_log.
-
-Правила:
-1. Не знаешь точного содержимого файла — сначала read_file. Нужно несколько файлов — запроси их все ОДНИМ ответом (несколько tool_calls сразу), не растягивай на раунды.
-2. Файла ещё нет — используй create_file (всё, кроме конфигов, кладём в src/).
-3. Файл уже есть — верни патч и укажи файл строкой прямо перед блоком:
-src/App.tsx
-\`\`\`tsx
-<<<<<<< SEARCH
-точный старый код из файла
-=======
-новый код
->>>>>>> REPLACE
-\`\`\`
-4. В одном ответе можно вернуть несколько патчей — для разных файлов и для одного файла, но SEARCH должен совпадать с файлом байт-в-байт, включая отступы.
-5. После правок вызывай start_preview и убедись, что сборка проходит.
-6. Закончил шаг — git_commit с осмысленным сообщением. Что уже закоммичено, подскажет git_status (дешевле, чем перечитывать файлы).
-7. Не выдумывай файлы, которых нет в скелете проекта. Прочитанное не повторяй: актуальна только последняя версия файла.`;
 
 export interface AppliedPatch {
   filePath: string;
@@ -61,6 +40,9 @@ export interface AgentRunnerOptions {
   history?: AgentMessage[];
   /** Идентификатор сессии: по нему сервер держит историю и факты в KV между запросами. */
   sessionId?: string;
+  /** Контур: определяет промпт, набор инструментов и то, применяются ли патчи сразу. */
+  contour?: ContourId;
+  /** Ручное ограничение раундов; больше, чем разрешает контур, не бывает. */
   maxRounds?: number;
 }
 
@@ -71,12 +53,17 @@ function toMessage(error: unknown): string {
 
 async function requestAgent(
   history: AgentMessage[],
-  sessionId?: string,
+  options: { sessionId?: string; contour?: ContourId },
 ): Promise<AgentChatResponse> {
   const response = await fetch('/api/agent/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ history, ...(sessionId ? { sessionId } : {}) }),
+    body: JSON.stringify({
+      history,
+      ...(options.sessionId ? { sessionId: options.sessionId } : {}),
+      // Сервер выбирает по контуру промпт и список инструментов: клиент не решает это сам.
+      ...(options.contour ? { contour: options.contour } : {}),
+    }),
   });
 
   const data = (await response.json()) as AgentChatResponse & { error?: string };
@@ -131,6 +118,23 @@ async function applyPatches(
   return applied;
 }
 
+/**
+ * Инструмент выполняем только если он разрешён контуром: список для модели
+ * фильтрует сервер, но и здесь перепроверяем — ответ мог прийти из кэша, а
+ * клиент мог быть подменён.
+ */
+async function runTool(
+  profile: ProfilePolicy,
+  call: { name: string; args: Record<string, unknown> },
+  engine: CodeSageEngine,
+): Promise<string> {
+  if (!isToolAllowed(profile, call.name)) {
+    return `Инструмент ${call.name} недоступен в контуре «${profile.title}». Доступны: ${profile.tools.join(', ')}.`;
+  }
+
+  return executeIdeTool(call.name, call.args, engine);
+}
+
 export async function runAgent({
   engine,
   payload,
@@ -138,20 +142,23 @@ export async function runAgent({
   onChunk,
   history = [],
   sessionId,
-  maxRounds = MAX_TOOL_ROUNDS,
+  contour,
+  maxRounds,
 }: AgentRunnerOptions): Promise<AgentRunResult> {
+  const profile = getProfile(contour);
+  const rounds = maxRounds ?? profile.limits.maxToolRounds;
+
   let messages: AgentMessage[] = [
-    { role: 'system', content: payload.cachePrefix },
-    { role: 'system', content: SYSTEM_INSTRUCTION },
+    ...buildSystemMessages(payload.cachePrefix, profile),
     ...history,
   ];
 
   if (userMessage) messages.push({ role: 'user', content: userMessage });
 
-  for (let round = 0; round < maxRounds; round += 1) {
+  for (let round = 0; round < rounds; round += 1) {
     messages = prepareHistory(messages);
 
-    const data = await requestAgent(messages, sessionId);
+    const data = await requestAgent(messages, { sessionId, contour: profile.id });
 
     // Сервер мог сжать старую часть истории своим LLM — подхватываем его факт.
     if (data.compacted) {
@@ -165,6 +172,12 @@ export async function runAgent({
 
       const { patches } = parseAIResponse(text);
       if (patches.length === 0) return { text, applied: [] };
+
+      // Контур «с преподавателем»: патч — предложение студенту, а не готовое изменение.
+      if (profile.fileAccess === 'suggest') {
+        onChunk(`[patch] ${profile.title}: правки не применяются автоматически — примените их сами (${patches.length} шт.)`);
+        return { text, applied: [] };
+      }
 
       return { text, applied: await applyPatches(engine, patches, onChunk) };
     }
@@ -184,11 +197,11 @@ export async function runAgent({
     });
 
     for (const call of toolCalls) {
-      const result = await executeIdeTool(call.name, call.args, engine);
+      const result = await runTool(profile, call, engine);
       onChunk(`[${call.name}] ${result}`);
       messages.push({ role: 'tool', tool_call_id: call.id, content: result });
     }
   }
 
-  throw new Error(`Агент не завершил задачу за ${maxRounds} шагов`);
+  throw new Error(`Агент не завершил задачу за ${rounds} шагов`);
 }
