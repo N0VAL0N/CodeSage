@@ -27,6 +27,11 @@ interface WorkspaceLayoutProps {
   /** Активная панель на телефоне: на десктопе видны все три. */
   mobilePane: WorkspacePane;
   onMobilePaneChange: (pane: WorkspacePane) => void;
+  /**
+   * Левая колонка (файлы и план) скрывается по умолчанию: в духе VS Code её
+   * открывает меню, а не постоянная полоса. Место отдаётся редактору.
+   */
+  showLeft: boolean;
 }
 
 /**
@@ -40,6 +45,7 @@ export function WorkspaceLayout({
   chat,
   mobilePane,
   onMobilePaneChange,
+  showLeft,
 }: WorkspaceLayoutProps) {
   const layout = useSyncExternalStore(
     subscribeLayout,
@@ -57,14 +63,22 @@ export function WorkspaceLayout({
       "lg:flex",
     );
 
+  // Скрытый проводник не должен остаться активной панелью на телефоне.
+  const mobileTabs = showLeft ? MOBILE_TABS : MOBILE_TABS.filter((tab) => tab.id !== "files");
+
+  // Число колонок зависит от того, показан ли проводник: считаем шаблон строкой.
+  const columns = showLeft
+    ? "var(--ws-left) 0.75rem minmax(0,1fr) 0.75rem var(--ws-right)"
+    : "minmax(0,1fr) 0.75rem var(--ws-right)";
+
   return (
-    <div className="mt-4 flex min-h-0 flex-1 flex-col gap-2">
+    <div className="mt-2 flex min-h-0 flex-1 flex-col gap-2">
       <div
         role="tablist"
         aria-label="Панель воркспейса"
         className="flex items-center gap-1 rounded-xl border border-border/60 p-1 lg:hidden"
       >
-        {MOBILE_TABS.map((tab) => (
+        {mobileTabs.map((tab) => (
           <button
             key={tab.id}
             type="button"
@@ -84,21 +98,31 @@ export function WorkspaceLayout({
       </div>
 
       <div
-        style={{ "--ws-left": `${layout.left}px`, "--ws-right": `${layout.right}px` } as CSSProperties}
-        className="grid min-h-0 gap-3 lg:flex-1 lg:[grid-template-columns:var(--ws-left)_0.75rem_minmax(0,1fr)_0.75rem_var(--ws-right)]"
+        style={
+          {
+            "--ws-left": `${layout.left}px`,
+            "--ws-right": `${layout.right}px`,
+            "--ws-columns": columns,
+          } as CSSProperties
+        }
+        className="grid min-h-0 gap-3 lg:flex-1 lg:[grid-template-columns:var(--ws-columns)]"
       >
-        <div className={paneClass("files")}>{files}</div>
+        {showLeft ? (
+          <>
+            <div className={paneClass("files")}>{files}</div>
 
-        <div className="hidden lg:flex">
-          <SplitHandle
-            label="Ширина панели файлов"
-            side="left"
-            value={layout.left}
-            min={PANE_LIMITS.left.min}
-            max={PANE_LIMITS.left.max}
-            onChange={handleLeft}
-          />
-        </div>
+            <div className="hidden lg:flex">
+              <SplitHandle
+                label="Ширина панели файлов"
+                side="left"
+                value={layout.left}
+                min={PANE_LIMITS.left.min}
+                max={PANE_LIMITS.left.max}
+                onChange={handleLeft}
+              />
+            </div>
+          </>
+        ) : null}
 
         <div className={paneClass("code")}>{code}</div>
 

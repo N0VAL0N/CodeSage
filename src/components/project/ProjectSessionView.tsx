@@ -4,12 +4,12 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 
 import { AgentPanel } from "@/components/project/AgentPanel";
 import { ChatTabs, type ChatTab } from "@/components/project/ChatTabs";
-import { ContourSelect } from "@/components/project/ContourSelect";
 import { HistoryPanel } from "@/components/project/HistoryPanel";
 import { MentorChat } from "@/components/project/MentorChat";
 import { PlanPanel } from "@/components/project/PlanPanel";
 import { SkeletonPanel } from "@/components/project/SkeletonPanel";
 import { UsageMeter } from "@/components/project/UsageMeter";
+import { BudgetMeter } from "@/components/project/BudgetMeter";
 import { Button } from "@/components/ui/button";
 import { CommandPalette } from "@/components/workspace/CommandPalette";
 import { EditorPane } from "@/components/workspace/EditorPane";
@@ -17,6 +17,7 @@ import { FileTreePane } from "@/components/workspace/FileTreePane";
 import { PreviewPane } from "@/components/workspace/PreviewPane";
 import { TerminalPane } from "@/components/workspace/TerminalPane";
 import { WorkspaceLayout, type WorkspacePane } from "@/components/workspace/WorkspaceLayout";
+import { WorkspaceMenuBar } from "@/components/workspace/WorkspaceMenuBar";
 import { useIdeEngine, type BootstrapResult } from "@/hooks/use-ide-engine";
 import { useBrowserAgent } from "@/hooks/use-browser-agent";
 import { useMediaQuery } from "@/hooks/use-media-query";
@@ -77,6 +78,8 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [boot, setBoot] = useState<BootstrapResult | null>(null);
+  // Меню сверху, а не колонка слева: проводник открывается по требованию.
+  const [leftVisible, setLeftVisible] = useState(false);
 
   // Ниже lg редактор — только для чтения: об этом честно написано в панели.
   const isMobile = useMediaQuery("(max-width: 1023px)");
@@ -157,6 +160,15 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
     void buildPreview();
   }, [buildPreview]);
 
+  const handleShowPreview = useCallback(() => {
+    setCenterTab("preview");
+    setPane("code");
+  }, []);
+
+  const handleToggleLeft = useCallback(() => {
+    setLeftVisible((visible) => !visible);
+  }, []);
+
   const handleAskStep = useCallback(
     (target: PlanStep) => {
       void send(`Разберём шаг «${target.title}». ${target.instruction}`, target.id);
@@ -213,6 +225,9 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
           reset();
           break;
         case "pane-files":
+          // Проводник скрыт по умолчанию: команда должна не только выбрать вкладку,
+          // но и показать саму колонку.
+          setLeftVisible(true);
           setPane("files");
           setLeftTab("files");
           break;
@@ -269,61 +284,36 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="min-w-0">
-          <p className="font-mono text-[11px] text-muted-foreground">
-            сессия {session.sessionId.slice(0, 8)}
-          </p>
-          <h1 className="mt-2 truncate text-2xl font-semibold tracking-tight">{session.name}</h1>
-          <p className="mt-1 text-xs text-muted-foreground">
-            {session.files} файлов · префикс ~{session.estimatedTokens} токенов ·{" "}
-            {(session.totalBytes / 1024).toFixed(0)} КБ прочитано локально
-          </p>
-        </div>
-        <div className="flex flex-wrap items-end gap-3">
-          <ContourSelect value={contour} onChange={handleContourChange} />
-          <div className="flex flex-col gap-1">
-            <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
-              {ide.folderName ? `папка «${ide.folderName}»` : "папка на диске"}
-            </span>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={handleOpenFolder}
-                title="Открыть папку проекта на диске (Chromium: Chrome, Edge, Яндекс Браузер)"
-              >
-                Открыть папку
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={handleSaveFolder}
-                disabled={!ide.folderName}
-                title="Записать правки из песочницы обратно в папку"
-              >
-                Записать в папку
-              </Button>
-            </div>
-          </div>
-          <div className="flex flex-col gap-1">
-            <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
-              команды
-            </span>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setPaletteOpen(true)}
-              title="Палитра команд (Ctrl+K)"
-            >
-              Палитра <span className="ml-1 font-mono text-[10px] opacity-60">⌘K</span>
-            </Button>
-          </div>
-          <Button variant="outline" size="sm" onClick={handleReset}>
-            Другой проект
-          </Button>
-        </div>
-      </div>
+      {/* Заголовок страницы для скринридеров: в меню он живёт как подпись, не как h1. */}
+      <h1 className="sr-only">{session.name}</h1>
+
+      <WorkspaceMenuBar
+        contour={contour}
+        onContourChange={handleContourChange}
+        leftVisible={leftVisible}
+        onToggleLeft={handleToggleLeft}
+        sessionName={session.name}
+        sessionMeta={`${session.files} файлов · ~${session.estimatedTokens} токенов`}
+        status={buildStatus}
+        statusError={Boolean(ide.status.error)}
+        isBuilding={ide.isBuilding}
+        onBuild={handleBuild}
+        onShowPreview={handleShowPreview}
+        onOpenFolder={handleOpenFolder}
+        onSaveFolder={handleSaveFolder}
+        canSaveFolder={Boolean(ide.folderName)}
+        folderName={ide.folderName}
+        onCheckpoint={() => void checkpoint("Чекпоинт из меню")}
+        onOpenPalette={() => setPaletteOpen(true)}
+        onResetLayout={resetLayout}
+        onReset={handleReset}
+      />
+
+      <p className="mt-1 truncate font-mono text-[10px] text-muted-foreground">
+        сессия {session.sessionId.slice(0, 8)} · {session.files} файлов · префикс ~
+        {session.estimatedTokens} токенов · {(session.totalBytes / 1024).toFixed(0)} КБ прочитано
+        локально
+      </p>
 
       {expired ? (
         <div className="mt-4 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm leading-6 text-destructive">
@@ -334,7 +324,8 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
       ) : null}
 
       <WorkspaceLayout
-        mobilePane={pane}
+        showLeft={leftVisible}
+        mobilePane={leftVisible || pane !== "files" ? pane : "code"}
         onMobilePaneChange={setPane}
         files={
           <div className="flex min-h-0 flex-1 flex-col gap-3">
@@ -427,16 +418,11 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
               </div>
 
               <div className="flex min-w-0 items-center gap-2">
-                <p
-                  role="status"
-                  aria-live="polite"
-                  className={cn(
-                    "truncate text-[11px] text-muted-foreground",
-                    ide.status.error ? "text-destructive" : undefined,
-                  )}
-                >
-                  {buildStatus}
-                </p>
+                {ide.preview ? (
+                  <span className="hidden truncate text-[11px] text-muted-foreground sm:block">
+                    предпросмотр готов
+                  </span>
+                ) : null}
                 <Button size="sm" onClick={handleBuild} disabled={ide.isBuilding}>
                   {ide.isBuilding ? "Собираю…" : "Собрать"}
                 </Button>
@@ -480,6 +466,11 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
                   attempt={chat.attempt}
                   onSend={(message, stepId) => void send(message, stepId)}
                   onStop={chat.stop}
+                />
+                <BudgetMeter
+                  budget={chat.budget}
+                  note="Квота общая с агентом."
+                  className="mt-1"
                 />
                 <UsageMeter
                   totals={chat.totals}

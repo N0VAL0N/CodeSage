@@ -3,10 +3,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { DiffCard, type PatchStatus } from "@/components/project/DiffCard";
+import { BudgetMeter } from "@/components/project/BudgetMeter";
 import type { IdeEngineApi } from "@/hooks/use-ide-engine";
 import { clearRemoteHistory, loadRemoteHistory } from "@/lib/client/agent-session";
 import { getActiveCode } from "@/lib/client/editor-state";
 import { applyPatchEntry } from "@/lib/client/patch-apply";
+import type { BudgetState } from "@/lib/core/agent/budget";
 import type { AgentMessage } from "@/lib/core/agent/history";
 import { runAgent } from "@/lib/core/agent/runner";
 import { buildContext } from "@/lib/core/context/builder";
@@ -60,6 +62,8 @@ export function AgentPanel({ ide, sessionId, skeletonText, policyMd, contour, st
   const [isRunning, setIsRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [memoryCount, setMemoryCount] = useState(0);
+  // Дневная квота: приходит с сервера, общий счётчик с наставником.
+  const [budget, setBudget] = useState<BudgetState | null>(null);
 
   const seqRef = useRef(0);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -158,6 +162,8 @@ export function AgentPanel({ ide, sessionId, skeletonText, policyMd, contour, st
           { role: "assistant", content: result.text },
         ];
         setMemoryCount(historyRef.current.length);
+        // Остаток квоты — из последнего ответа сервера (может отсутствовать без KV).
+        if (result.budget) setBudget(result.budget);
 
         const views = toPatchViews(result.patches, DEFAULT_PATCH_FILE);
         const proposed: PatchEntry[] = [];
@@ -176,11 +182,18 @@ export function AgentPanel({ ide, sessionId, skeletonText, policyMd, contour, st
             entry.id === agentId
               ? {
                   ...entry,
-                  text:
+                  text: [
                     result.text ||
-                    (proposed.length > 0
-                      ? "Правки готовы — проверьте диффы ниже."
-                      : "Задача выполнена."),
+                      (proposed.length > 0
+                        ? "Правки готовы — проверьте диффы ниже."
+                        : "Задача выполнена."),
+                    // Честно: текст ниже — отчёт «что успел», а не готовая работа.
+                    result.truncated
+                      ? "⚠ Агент упёрся в лимит шагов: это отчёт о том, что успел сделать. Запустите задачу ещё раз или сузьте формулировку."
+                      : "",
+                  ]
+                    .filter(Boolean)
+                    .join("\n\n"),
                   status: "done",
                 }
               : entry,
@@ -288,6 +301,14 @@ export function AgentPanel({ ide, sessionId, skeletonText, policyMd, contour, st
           <p className="text-[11px] text-muted-foreground">диффы применяются вручную</p>
         )}
       </div>
+
+      {budget ? (
+        <BudgetMeter
+          budget={budget}
+          note={`Квота общая с наставником. Шагов на задачу: ${profile.limits.maxToolRounds}.`}
+          className="mx-4 mt-3"
+        />
+      ) : null}
 
       <div ref={scrollRef} className="flex-1 space-y-4 overflow-auto px-4 py-4">
         {entries.length === 0 ? (
