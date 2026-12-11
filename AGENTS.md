@@ -25,6 +25,8 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 | `DEEPSEEK_API_KEY` | LLM-роуты (`/api/agent/chat`, `/api/mentor/chat`, план) | роут отвечает понятной ошибкой, память работает |
 | `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` (или `KV_REST_API_URL` + `KV_REST_API_TOKEN`) | история чата и факты памяти в проде | память живёт на инстанс (в лог уходит предупреждение) |
 | `AGENT_CHAT_RATE_LIMIT`, `MENTOR_CHAT_RATE_LIMIT`, `AGENT_HISTORY_RATE_LIMIT` | лимит запросов в минуту (по умолчанию 20/30/60) | значения по умолчанию |
+| `DATABASE_URL` | Postgres (Neon) для аккаунтов, классов и лицензий (`src/db/*`, `/api/billing/activate`) | биллинг отвечает 503, остальной продукт работает |
+| `CODESAGE_DEV_USER_ID` | локальная проверка активации ключа без входа (только вне продакшена) | `/api/billing/activate` отвечает 401 |
 
 **Гейт перед любым коммитом:** `npx tsc --noEmit` → `npm run lint` → `npm test` → `npm run build`.
 
@@ -35,4 +37,7 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 - Ключи провайдеров и KV-токены — только серверные модули (`src/lib/server/*`, route handlers). В `"use client"` им нельзя попадать даже транзитом.
 - `wasm`-файлы (`public/wasm`, `public/esbuild`) генерируются `scripts/sync-wasm.js` и не коммитятся.
 - Песочница — `memfs`: удаление файлов не поддерживается, каталоги создаются через `VirtualFileSystem.writeFile`.
+- БД: `getDb()` из `src/db` — ленивый клиент, только серверные модули. Драйвер `neon-http` не умеет интерактивные транзакции: многошаговые записи — `db.batch` или условный `UPDATE` (как в `src/lib/billing/license-logic.ts`).
+- Схема БД — `src/db/schema.ts`: таблицы + `relations()`. Без relations relational-запросы (`with: { license: true }`) типизируются как `never`.
+- Миграции/ключи: `npm run db:push`, `npm run db:studio`, `npm run keys:generate "<ВУЗ>" <мест>`; `drizzle.config.ts` читает `.env.local`.
 
