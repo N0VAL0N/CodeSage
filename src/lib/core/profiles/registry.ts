@@ -18,7 +18,7 @@ const learnWithTeacher: ProfilePolicy = {
   // create_file, терминал и коммиты выключены: код пишет студент, агент объясняет.
   tools: ['read_file', 'start_preview', 'browser_snapshot', 'git_status', 'git_log'],
   fileAccess: 'suggest',
-  limits: { maxToolRounds: 3 },
+  limits: { maxToolRounds: 6 },
   rules: [
     'Ты наставник: сначала объясни, что происходит в коде, и задай один наводящий вопрос.',
     'Готовый код не пиши. Если правка необходима — верни минимальный патч и объясни каждую изменённую строку.',
@@ -33,7 +33,7 @@ const learnSolo: ProfilePolicy = {
   audience: 'разработчик, который учится сам и хочет доводить проект руками',
   tools: ['read_file', 'create_file', 'start_preview', 'browser_snapshot', 'git_status', 'git_log'],
   fileAccess: 'edit',
-  limits: { maxToolRounds: 4 },
+  limits: { maxToolRounds: 10 },
   rules: [
     'Объясняй коротко: пользователь учится сам, поэтому после правки скажи, что проверить руками.',
     'Если задача учебная — сначала спроси, как пользователь решил бы её сам, и только потом помогай.',
@@ -47,7 +47,7 @@ const devSolo: ProfilePolicy = {
   audience: 'разработчик, которому нужна готовая фича в своём проекте',
   tools: ['read_file', 'create_file', 'run_terminal_command', 'start_preview', 'browser_snapshot', 'git_init', 'git_commit', 'git_status', 'git_log'],
   fileAccess: 'edit',
-  limits: { maxToolRounds: 4 },
+  limits: { maxToolRounds: 10 },
   rules: ['Работай быстро: меньше объяснений, больше сделанного кода.'],
   disabledNote: 'Ограничений нет.',
 };
@@ -58,7 +58,7 @@ const devTeam: ProfilePolicy = {
   audience: 'команда, которой нужны предсказуемость и ИБ-отчётность',
   tools: ['read_file', 'create_file', 'run_terminal_command', 'start_preview', 'browser_snapshot', 'git_init', 'git_commit', 'git_status', 'git_log'],
   fileAccess: 'edit',
-  limits: { maxToolRounds: 4 },
+  limits: { maxToolRounds: 10 },
   rules: [
     'Политика проекта в префиксе обязательна: если запрос ей противоречит — откажись и объясни почему.',
     'Коммить только завершённый и собирающийся шаг; в сообщении коммита указывай номер задачи, если он есть в запросе.',
@@ -66,6 +66,12 @@ const devTeam: ProfilePolicy = {
   disabledNote: 'Действуют политика проекта и требования ИБ организации.',
 };
 
+/**
+ * Раунды инструментов — защита от зацикливания, а не «экономика»: деньги
+ * стережёт дневной бюджет токенов (`src/lib/core/agent/budget.ts`), поэтому
+ * шагов втрое больше, чем было (4 → 10), и агент успевает доделать задачу.
+ * Контуру с преподавателем шагов меньше: он читает и объясняет, а не пишет.
+ */
 export const CONTOURS: readonly ProfilePolicy[] = [learnWithTeacher, learnSolo, devSolo, devTeam];
 
 const BY_ID: ReadonlyMap<ContourId, ProfilePolicy> = new Map(

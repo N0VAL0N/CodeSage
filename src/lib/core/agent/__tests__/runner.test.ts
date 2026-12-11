@@ -32,6 +32,7 @@ interface ChatRequestBody {
     tool_call_id?: string;
   }>;
   contour?: string;
+  final?: boolean;
 }
 
 function mockChat(responses: unknown[]): ChatRequestBody[] {
@@ -250,4 +251,59 @@ describe('контуры в runAgent', () => {
   });
 });
 
+});
+
+
+describe('исчерпание раундов', () => {
+  it('просит отчёт без инструментов и помечает результат как неполный', async () => {
+    const { engine } = createEngine({ 'src/App.tsx': 'код' });
+    const requests = mockChat([
+      {
+        type: 'tool_calls',
+        toolCalls: [{ id: 'r1', name: 'read_file', args: { path: 'src/App.tsx' } }],
+      },
+      { type: 'text', content: 'Прочитал App, правку не успел: нужен ещё шаг.' },
+    ]);
+
+    const chunks: string[] = [];
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'почини',
+      onChunk: (chunk) => chunks.push(chunk),
+      maxRounds: 1,
+    });
+
+    // Раньше здесь было исключение, и работа агента исчезала из интерфейса.
+    expect(result.truncated).toBe(true);
+    expect(result.text).toContain('правку не успел');
+    expect(chunks.some((line) => line.includes('правку не успел'))).toBe(true);
+
+    expect(requests).toHaveLength(2);
+    expect(requests[1].final).toBe(true);
+    const last = requests[1].history[requests[1].history.length - 1];
+    expect(last.content).toContain('Лимит шагов исчерпан');
+  });
+
+  it('если модель промолчала, отдаёт честный текст вместо пустоты', async () => {
+    const { engine } = createEngine({ 'src/App.tsx': 'код' });
+    mockChat([
+      {
+        type: 'tool_calls',
+        toolCalls: [{ id: 'r1', name: 'read_file', args: { path: 'src/App.tsx' } }],
+      },
+      { type: 'text', content: '   ' },
+    ]);
+
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'почини',
+      onChunk: () => {},
+      maxRounds: 1,
+    });
+
+    expect(result.truncated).toBe(true);
+    expect(result.text).toContain('Лимит шагов (1) исчерпан');
+  });
 });

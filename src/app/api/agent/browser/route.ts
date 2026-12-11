@@ -1,6 +1,13 @@
 import { NextResponse } from 'next/server';
 import OpenAI from 'openai';
 import { checkRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
+import {
+  budgetExhaustedMessage,
+  safeChargeBudget,
+  safeReadBudget,
+} from '@/lib/server/token-budget';
+import { billableTokens, budgetResetSeconds, isBudgetExhausted } from '@/lib/core/agent/budget';
+import type { DeepSeekUsage } from '@/lib/core/llm/client';
 import { parseBrowserPlan } from '@/lib/ide/browser/plan';
 import { SNAPSHOT_MAX_CHARS, STEP_MAX_CHARS } from '@/lib/ide/browser/protocol';
 import {
@@ -44,16 +51,56 @@ function asText(value: unknown, limit: number): string {
   return typeof value === 'string' ? clip(value.trim(), limit) : '';
 }
 
+/**
+ * Списывает расход одного вызова из дневной квоты. Сценарий стоит двух вызовов
+ * (план и отчёт) — оба обязаны попасть в тот же счётчик, что и чат: иначе
+ * браузерный агент стал бы обходом лимита.
+ */
+async function chargeCall(
+  response: OpenAI.Chat.Completions.ChatCompletion,
+  clientKey: string,
+): Promise<void> {
+  const usage = response.usage;
+  if (!usage) return;
+
+  const deepseek = usage as DeepSeekUsage;
+
+  await safeChargeBudget(
+    clientKey,
+    billableTokens({
+      promptTokens: usage.prompt_tokens,
+      completionTokens: usage.completion_tokens,
+      cacheHitTokens: deepseek.prompt_cache_hit_tokens ?? 0,
+      cacheMissTokens: deepseek.prompt_cache_miss_tokens ?? 0,
+    }),
+  );
+}
+
 export async function POST(req: Request) {
   if (!isSameOrigin(req)) {
     return NextResponse.json({ error: 'Источник запроса не совпадает с хостом' }, { status: 403 });
   }
 
-  const limit = checkRateLimit(getClientKey(req), { limit: RATE_LIMIT, windowMs: RATE_WINDOW_MS });
+  const clientKey = getClientKey(req);
+  const limit = checkRateLimit(clientKey, { limit: RATE_LIMIT, windowMs: RATE_WINDOW_MS });
   if (!limit.ok) {
     return NextResponse.json(
       { error: `Слишком много сценариев: не чаще ${RATE_LIMIT} в минуту` },
       { status: 429, headers: { 'Retry-After': String(limit.retryAfterSec) } },
+    );
+  }
+
+  // Дневная квота общая со всеми LLM-роутами: сценарии — тоже платные вызовы.
+  const budgetNow = Date.now();
+  const budget = await safeReadBudget(clientKey, { now: budgetNow });
+
+  if (budget && isBudgetExhausted(budget)) {
+    return NextResponse.json(
+      { error: budgetExhaustedMessage(budget, budgetNow) },
+      {
+        status: 429,
+        headers: { 'Retry-After': String(budgetResetSeconds(budget, budgetNow)) },
+      },
     );
   }
 
@@ -88,6 +135,7 @@ export async function POST(req: Request) {
       });
 
       const content = response.choices[0].message.content ?? '';
+      await chargeCall(response, clientKey);
       // Разбираем на сервере: клиент не должен доверять формату ответа модели.
       return NextResponse.json({ plan: parseBrowserPlan(content) });
     }
@@ -115,7 +163,10 @@ export async function POST(req: Request) {
         max_tokens: REPORT_MAX_TOKENS,
       });
 
-      return NextResponse.json({ report: (response.choices[0].message.content ?? '').trim() });
+      const report = (response.choices[0].message.content ?? '').trim();
+      await chargeCall(response, clientKey);
+
+      return NextResponse.json({ report });
     }
 
     return NextResponse.json({ error: 'mode должен быть plan или report' }, { status: 400 });

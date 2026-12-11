@@ -13,6 +13,12 @@ import {
   type AgentMessage,
 } from '@/lib/core/agent/history';
 import { checkRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
+import {
+  budgetExhaustedMessage,
+  safeChargeBudget,
+  safeReadBudget,
+} from '@/lib/server/token-budget';
+import { billableTokens, budgetResetSeconds, isBudgetExhausted } from '@/lib/core/agent/budget';
 import { CONTOUR_IDS, filterTools, getProfile, isContourId } from '@/lib/core/profiles';
 import { enforceSystemMessages } from '@/lib/core/profiles/instruction';
 import {
@@ -54,15 +60,27 @@ function parseToolArgs(raw: string): Record<string, unknown> {
 }
 
 /** DeepSeek добавляет поля кэша поверх схемы OpenAI — приводим к контракту клиента. */
-function toAgentUsage(usage: CompletionUsage | undefined): AgentChatResponse['usage'] {
-  if (!usage) return undefined;
+function toUsageCounters(usage: CompletionUsage | undefined) {
+  if (!usage) return { promptTokens: 0, completionTokens: 0, cacheHitTokens: 0, cacheMissTokens: 0 };
   const deepseek = usage as DeepSeekUsage;
 
   return {
-    prompt_tokens: usage.prompt_tokens,
-    completion_tokens: usage.completion_tokens,
-    prompt_cache_hit_tokens: deepseek.prompt_cache_hit_tokens ?? 0,
-    prompt_cache_miss_tokens: deepseek.prompt_cache_miss_tokens ?? 0,
+    promptTokens: usage.prompt_tokens,
+    completionTokens: usage.completion_tokens,
+    cacheHitTokens: deepseek.prompt_cache_hit_tokens ?? 0,
+    cacheMissTokens: deepseek.prompt_cache_miss_tokens ?? 0,
+  };
+}
+
+function toAgentUsage(usage: CompletionUsage | undefined): AgentChatResponse['usage'] {
+  if (!usage) return undefined;
+  const counters = toUsageCounters(usage);
+
+  return {
+    prompt_tokens: counters.promptTokens,
+    completion_tokens: counters.completionTokens,
+    prompt_cache_hit_tokens: counters.cacheHitTokens,
+    prompt_cache_miss_tokens: counters.cacheMissTokens,
   };
 }
 
@@ -135,8 +153,30 @@ export async function POST(req: Request) {
     );
   }
 
+  // Дневная квота: раунды больше не ограничивают работу (6–10 шагов), поэтому
+  // деньги стережёт бюджет. Проверяем до вызова модели — иначе отказ стоил бы
+  // ещё одного платного запроса. KV недоступен → работаем без квоты (`null`).
+  const budgetNow = Date.now();
+  const budgetClient = getClientKey(req);
+  const budget = await safeReadBudget(budgetClient, { now: budgetNow });
+
+  if (budget && isBudgetExhausted(budget)) {
+    return NextResponse.json(
+      { error: budgetExhaustedMessage(budget, budgetNow), budget },
+      {
+        status: 429,
+        headers: { 'Retry-After': String(budgetResetSeconds(budget, budgetNow)) },
+      },
+    );
+  }
+
   try {
-    const body = (await req.json()) as { history?: unknown; sessionId?: unknown; contour?: unknown };
+    const body = (await req.json()) as {
+      history?: unknown;
+      sessionId?: unknown;
+      contour?: unknown;
+      final?: unknown;
+    };
 
     // Неизвестный контур — ошибка клиента, а не повод молча работать «как получится»:
     // иначе опечатка в devtools тихо лишала бы студента защиты контура.
@@ -172,16 +212,28 @@ export async function POST(req: Request) {
     const messages = enforceSystemMessages(prepared.messages, profile);
     const tools = filterTools(ideTools, profile);
 
+    // Отчёт после исчерпания раундов: инструменты запрещены, чтобы последний
+    // (уже оплаченный) запрос гарантированно вернул текст, а не новый tool_call.
+    const isFinal = body.final === true;
+
     const response = await getDeepSeek().chat.completions.create({
       model: 'deepseek-flash',
       messages: messages as OpenAI.Chat.ChatCompletionMessageParam[],
       tools,
-      tool_choice: 'auto',
+      tool_choice: isFinal ? 'none' : 'auto',
       temperature: 0.1,
       max_tokens: 2000,
     });
 
     const message = response.choices[0].message;
+
+    // Списываем фактический расход этого раунда: в квоту идут промахи кэша и
+    // ответ модели, попадания в кэш не считаются (они в 50 раз дешевле).
+    const charged = await safeChargeBudget(
+      budgetClient,
+      billableTokens(toUsageCounters(response.usage)),
+    );
+    const budgetField = charged ? { budget: charged } : {};
 
     // Если модель хочет вызвать инструменты
     if (message.tool_calls && message.tool_calls.length > 0) {
@@ -223,6 +275,7 @@ export async function POST(req: Request) {
           type: 'tool_calls',
           toolCalls,
           ...(prepared.compacted ? { compacted: prepared.compacted } : {}),
+          ...budgetField,
         } satisfies AgentChatResponse);
       }
     }
@@ -237,6 +290,7 @@ export async function POST(req: Request) {
       ...(prepared.compacted ? { compacted: prepared.compacted } : {}),
       // DeepSeek добавляет поля кэша поверх схемы OpenAI
       usage: toAgentUsage(response.usage),
+      ...budgetField,
     } satisfies AgentChatResponse);
   } catch (error: unknown) {
     console.error('[Agent API Error]:', error);

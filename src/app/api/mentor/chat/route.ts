@@ -1,5 +1,11 @@
 import { buildStudentDynamicPrompt, hintLabelFor } from '@/lib/core/agent/tutor-logic';
 import { askMentorStream, type DeepSeekUsage } from '@/lib/core/llm/client';
+import {
+  budgetExhaustedMessage,
+  safeChargeBudget,
+  safeReadBudget,
+} from '@/lib/server/token-budget';
+import { billableTokens, budgetResetSeconds, isBudgetExhausted } from '@/lib/core/agent/budget';
 import { getPlanRepository } from '@/lib/server/plan-store';
 import { checkRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
 import { getOrRestoreSession } from '@/lib/server/session-store';
@@ -19,11 +25,23 @@ export async function POST(req: Request) {
     return new Response('Запрос пришёл с чужого источника', { status: 403 });
   }
 
-  const limit = checkRateLimit(getClientKey(req), { limit: RATE_LIMIT, windowMs: RATE_WINDOW_MS });
+  const clientKey = getClientKey(req);
+  const limit = checkRateLimit(clientKey, { limit: RATE_LIMIT, windowMs: RATE_WINDOW_MS });
   if (!limit.ok) {
     return new Response(`Слишком много запросов: не чаще ${RATE_LIMIT} в минуту`, {
       status: 429,
       headers: { 'Retry-After': String(limit.retryAfterSec) },
+    });
+  }
+
+  // Дневная квота общая с агентом: наставник и агент тратят один бюджет.
+  const budgetNow = Date.now();
+  const budget = await safeReadBudget(clientKey, { now: budgetNow });
+
+  if (budget && isBudgetExhausted(budget)) {
+    return new Response(budgetExhaustedMessage(budget, budgetNow), {
+      status: 429,
+      headers: { 'Retry-After': String(budgetResetSeconds(budget, budgetNow)) },
     });
   }
 
@@ -86,12 +104,31 @@ export async function POST(req: Request) {
             // Если пришли данные об использовании токенов (в самом конце)
             if (chunk.usage) {
               const usage = chunk.usage as unknown as DeepSeekUsage;
+              const counters = {
+                promptTokens: usage.prompt_tokens ?? 0,
+                completionTokens: usage.completion_tokens ?? 0,
+                cacheHitTokens: usage.prompt_cache_hit_tokens ?? 0,
+                cacheMissTokens: usage.prompt_cache_miss_tokens ?? 0,
+              };
+
               controller.enqueue(encoder.encode(`event: usage\ndata: ${JSON.stringify({
                 promptTokens: usage.prompt_tokens,
                 completionTokens: usage.completion_tokens,
                 cacheHitTokens: usage.prompt_cache_hit_tokens,
                 cacheMissTokens: usage.prompt_cache_miss_tokens,
               })}\n\n`));
+
+              // Квоту списываем по факту: заголовки уже отправлены, поэтому
+              // остаток уходит отдельным событием SSE.
+              const charged = await safeChargeBudget(clientKey, billableTokens(counters), {
+                now: Date.now(),
+              });
+
+              if (charged) {
+                controller.enqueue(
+                  encoder.encode(`event: budget\ndata: ${JSON.stringify(charged)}\n\n`),
+                );
+              }
             }
           }
           controller.enqueue(encoder.encode(`event: done\ndata: {}\n\n`));

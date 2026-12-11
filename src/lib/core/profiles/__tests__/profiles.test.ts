@@ -10,6 +10,7 @@ import {
 } from '../registry';
 import { ALL_TOOL_NAMES, CONTOUR_IDS } from '../types';
 import {
+  buildMentorInstruction,
   buildSystemInstruction,
   buildSystemMessages,
   enforceSystemMessages,
@@ -123,6 +124,30 @@ describe('системный промпт контура', () => {
     const prefix = { role: 'system', content: CACHE_PREFIX };
     expect(JSON.parse(first)[0]).toEqual(prefix);
     expect(JSON.parse(other)[0]).toEqual(prefix);
+  });
+});
+
+describe('промпт наставника', () => {
+  it('детерминирован и не зависит от времени: кэш не должен «дёргаться»', () => {
+    const profile = getProfile('learn_with_teacher');
+    expect(buildMentorInstruction(profile)).toBe(buildMentorInstruction(profile));
+  });
+
+  it('задаёт роль, язык и формат вместо пересказа шага', () => {
+    const text = buildMentorInstruction(getProfile('learn_with_teacher'));
+
+    expect(text).toContain('наставник');
+    expect(text).toContain('Русский язык');
+    expect(text).toContain('последнего сообщения');
+    // Патч разрешён правилами контура, но не как единственный формат ответа.
+    expect(text).toContain('learn_with_teacher');
+  });
+
+  it('не выдаёт наставнику инструменты агента', () => {
+    const text = buildMentorInstruction(getProfile('learn_with_teacher'));
+
+    expect(text).not.toContain('create_file');
+    expect(text).not.toContain('run_terminal_command');
   });
 });
 

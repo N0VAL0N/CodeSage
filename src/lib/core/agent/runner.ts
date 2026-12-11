@@ -14,9 +14,17 @@ import {
 import { getProfile, isToolAllowed, type ContourId, type ProfilePolicy } from '../profiles';
 import { buildSystemMessages } from '../profiles/instruction';
 import type { AgentChatResponse } from '../../../types/agent';
+import type { BudgetState } from './budget';
 
 /** Патч без указанного файла применяем к точке входа демо-проекта. */
 const DEFAULT_PATCH_FILE = 'src/App.tsx';
+
+/**
+ * Что сказать модели, когда раунды кончились. Отчёт стоит одного дешёвого
+ * запроса, но пользователь получает результат вместо пустого экрана.
+ */
+const EXHAUSTED_NOTE =
+  'Лимит шагов исчерпан. Инструменты больше не вызывай и ответь текстом: что уже сделано, что осталось и какой следующий шаг. Коротко.';
 
 export interface AppliedPatch {
   filePath: string;
@@ -34,6 +42,16 @@ export interface AgentRunResult {
    * диффами с «Применить / Отклонить»; в режиме `apply` список совпадает с `applied`.
    */
   patches: CodePatch[];
+  /**
+   * true — раунды кончились раньше, чем агент закончил: текст ниже — отчёт
+   * «что успел», а не готовая работа. Интерфейс обязан это сказать честно.
+   */
+  truncated?: boolean;
+  /**
+   * Остаток дневной квоты после прогона: последний ответ сервера, в котором она
+   * была. `undefined` — сервер не смог прочитать бюджет (KV недоступен).
+   */
+  budget?: BudgetState;
 }
 
 export interface AgentRunnerOptions {
@@ -64,7 +82,7 @@ function toMessage(error: unknown): string {
 
 async function requestAgent(
   history: AgentMessage[],
-  options: { sessionId?: string; contour?: ContourId },
+  options: { sessionId?: string; contour?: ContourId; final?: boolean },
 ): Promise<AgentChatResponse> {
   const response = await fetch('/api/agent/chat', {
     method: 'POST',
@@ -74,6 +92,8 @@ async function requestAgent(
       ...(options.sessionId ? { sessionId: options.sessionId } : {}),
       // Сервер выбирает по контуру промпт и список инструментов: клиент не решает это сам.
       ...(options.contour ? { contour: options.contour } : {}),
+      // Отчёт после исчерпания раундов: сервер запрещает вызовы инструментов.
+      ...(options.final ? { final: true } : {}),
     }),
   });
 
@@ -146,6 +166,41 @@ async function runTool(
   return executeIdeTool(call.name, call.args, engine);
 }
 
+/**
+ * Финальный текст модели: патчи из него разбираем по тем же правилам, что и в
+ * обычном раунде. Вынесено отдельно, потому что этот путь используют и обычный
+ * ответ, и отчёт после исчерпания шагов.
+ */
+async function finishWithText(
+  text: string,
+  profile: ProfilePolicy,
+  patchMode: 'apply' | 'propose',
+  engine: CodeSageEngine,
+  onChunk: (text: string) => void,
+  extra: { truncated?: boolean; budget?: BudgetState } = {},
+): Promise<AgentRunResult> {
+  if (text) onChunk(text);
+
+  const { patches } = parseAIResponse(text);
+  if (patches.length === 0) return { text, applied: [], patches: [], ...extra };
+
+  // Контур «с преподавателем»: патч — предложение студенту, а не готовое изменение.
+  if (profile.fileAccess === 'suggest') {
+    onChunk(
+      `[patch] ${profile.title}: правки не применяются автоматически — примените их сами (${patches.length} шт.)`,
+    );
+    return { text, applied: [], patches, ...extra };
+  }
+
+  // Интерфейс воркспейса сам решает, когда писать патч в файл.
+  if (patchMode === 'propose') {
+    onChunk(`[patch] предложено правок: ${patches.length} — примените их вручную`);
+    return { text, applied: [], patches, ...extra };
+  }
+
+  return { text, applied: await applyPatches(engine, patches, onChunk), patches, ...extra };
+}
+
 export async function runAgent({
   engine,
   payload,
@@ -167,10 +222,14 @@ export async function runAgent({
 
   if (userMessage) messages.push({ role: 'user', content: userMessage });
 
+  // Остаток квоты после каждого раунда: интерфейсу нужен последний известный.
+  let budget: BudgetState | undefined;
+
   for (let round = 0; round < rounds; round += 1) {
     messages = prepareHistory(messages);
 
     const data = await requestAgent(messages, { sessionId, contour: profile.id });
+    if (data.budget) budget = data.budget;
 
     // Сервер мог сжать старую часть истории своим LLM — подхватываем его факт.
     if (data.compacted) {
@@ -179,29 +238,11 @@ export async function runAgent({
     }
 
     if (data.type === 'text') {
-      const text = data.content ?? '';
-      if (text) onChunk(text);
-
-      const { patches } = parseAIResponse(text);
-      if (patches.length === 0) return { text, applied: [], patches: [] };
-
-      // Контур «с преподавателем»: патч — предложение студенту, а не готовое изменение.
-      if (profile.fileAccess === 'suggest') {
-        onChunk(`[patch] ${profile.title}: правки не применяются автоматически — примените их сами (${patches.length} шт.)`);
-        return { text, applied: [], patches };
-      }
-
-      // Интерфейс воркспейса сам решает, когда писать патч в файл.
-      if (patchMode === 'propose') {
-        onChunk(`[patch] предложено правок: ${patches.length} — примените их вручную`);
-        return { text, applied: [], patches };
-      }
-
-      return { text, applied: await applyPatches(engine, patches, onChunk), patches };
+      return finishWithText(data.content ?? '', profile, patchMode, engine, onChunk, { budget });
     }
 
     const toolCalls = data.toolCalls ?? [];
-    if (toolCalls.length === 0) return { text: '', applied: [], patches: [] };
+    if (toolCalls.length === 0) return { text: '', applied: [], patches: [], budget };
 
     // Модель должна увидеть свой же вызов, иначе второй запрос будет невалидным.
     messages.push({
@@ -221,5 +262,22 @@ export async function runAgent({
     }
   }
 
-  throw new Error(`Агент не завершил задачу за ${rounds} шагов`);
+  // Раунды кончились, а текст модель так и не вернула. Раньше здесь бросалось
+  // исключение — и вся работа (прочитанные файлы, созданные файлы) исчезала из
+  // интерфейса. Теперь просим один короткий отчёт с выключенными инструментами.
+  const report = await requestAgent(
+    [...messages, { role: 'user', content: EXHAUSTED_NOTE }],
+    { sessionId, contour: profile.id, final: true },
+  );
+
+  const text = report.type === 'text' ? (report.content ?? '').trim() : '';
+  if (report.budget) budget = report.budget;
+
+  if (!text) {
+    const fallback = `Лимит шагов (${rounds}) исчерпан: агент не успел закончить и не смог отчитаться. Запустите задачу ещё раз, сузив формулировку.`;
+    onChunk(fallback);
+    return { text: fallback, applied: [], patches: [], truncated: true, budget };
+  }
+
+  return finishWithText(text, profile, patchMode, engine, onChunk, { truncated: true, budget });
 }

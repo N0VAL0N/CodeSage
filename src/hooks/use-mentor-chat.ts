@@ -5,6 +5,7 @@ import { useCallback, useRef, useState } from "react";
 import { getActiveCode } from "@/lib/client/editor-state";
 import { drainSse } from "@/lib/client/sse";
 import { readProjectEnvelope } from "@/lib/client/session-storage";
+import type { BudgetState } from "@/lib/core/agent/budget";
 import {
   addUsage,
   cacheHitRate,
@@ -53,6 +54,7 @@ export function useMentorChat(sessionId: string | null) {
   const [totals, setTotals] = useState<Usage>(emptyUsage);
   const [usageLog, setUsageLog] = useState<UsageEntry[]>([]);
   const [attempt, setAttempt] = useState<MentorAttempt | null>(null);
+  const [budget, setBudget] = useState<BudgetState | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const streamingRef = useRef(false);
@@ -75,6 +77,7 @@ export function useMentorChat(sessionId: string | null) {
     setUsageLog([]);
     setTotals(emptyUsage());
     setAttempt(null);
+    setBudget(null);
     setError(null);
     setIsStreaming(false);
   }, []);
@@ -108,6 +111,17 @@ export function useMentorChat(sessionId: string | null) {
             setAttempt(JSON.parse(data) as MentorAttempt);
           } catch {
             // Событие информативное: без него чат продолжает работать.
+          }
+          return;
+        }
+
+        if (event === "budget") {
+          // Остаток дневной квоты после этого ответа; заголовком его не отдать —
+          // стрим уже открыт.
+          try {
+            setBudget(JSON.parse(data) as BudgetState);
+          } catch {
+            // Без бюджета чат работает: шкала просто не обновится.
           }
           return;
         }
@@ -245,5 +259,5 @@ export function useMentorChat(sessionId: string | null) {
     [patchMessage, sessionId],
   );
 
-  return { messages, isStreaming, error, totals, usageLog, attempt, send, stop, reset };
+  return { messages, isStreaming, error, totals, usageLog, attempt, budget, send, stop, reset };
 }

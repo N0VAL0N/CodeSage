@@ -1,4 +1,5 @@
 import type { PlanStep } from '../lib/core/types';
+import type { BudgetState } from '../lib/core/agent/budget';
 
 // Запрос от клиента к /api/agent/chat
 export interface AgentChatRequest {
@@ -34,6 +35,11 @@ export interface AgentChatResponse {
     prompt_cache_hit_tokens: number;
     prompt_cache_miss_tokens: number;
   };
+  /**
+   * Остаток дневной квоты после этого запроса. Поля нет, если KV недоступен —
+   * тогда интерфейс не рисует шкалу, а не врёт про «безлимит».
+   */
+  budget?: BudgetState;
 }
 
 // Запрос на генерацию плана
