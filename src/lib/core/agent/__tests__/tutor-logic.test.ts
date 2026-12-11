@@ -73,7 +73,9 @@ describe('код студента в промпте', () => {
 
     expect(prompt).toContain('TypeError: count is not defined');
     expect(prompt).toContain('код обрезан');
-    expect(prompt.length).toBeLessThan(long.length);
+    // Проверяем именно обрезку, а не длину промпта: служебный текст растёт отдельно.
+    expect(prompt).not.toContain('x'.repeat(MAX_STUDENT_CODE_CHARS + 1));
+    expect(prompt.match(/x+/)?.[0].length).toBe(MAX_STUDENT_CODE_CHARS);
   });
 
   it('без кода не добавляет пустой блок', () => {

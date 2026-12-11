@@ -5,9 +5,23 @@ import { loaderFor, resolveVfsRequest } from './resolve';
 import type { VirtualFileSystem } from './vfs';
 
 let isInitialized = false;
+/**
+ * Один и тот же промис на всех вызывающих. Без него два параллельных init
+ * (гонка `ensureEngine` + StrictMode в dev) вызывают `esbuild.initialize`
+ * дважды, и wasm отвечает «Cannot call initialize more than once».
+ */
+let initPromise: Promise<void> | null = null;
 
 function toMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * HMR в dev перезагружает модуль, но wasm-инстанс esbuild живёт в window —
+ * значит `initialize` уже был. Это не ошибка: переиспользуем готовый инстанс.
+ */
+function alreadyInitialized(error: unknown): boolean {
+  return /more than once|already been called|already initialized/i.test(toMessage(error));
 }
 
 /** esbuild-wasm работает только в браузере: на сервере нет ни wasm-модуля, ни DOM. */
@@ -17,24 +31,40 @@ function assertBrowser(context: string) {
   }
 }
 
-export async function initCompiler() {
+export async function initCompiler(): Promise<void> {
   if (isInitialized) return;
   assertBrowser('Сборка проекта');
 
+  if (!initPromise) {
+    initPromise = runInit().catch((error: unknown) => {
+      // Неудачный старт не залипает: следующая сборка попробует ещё раз.
+      initPromise = null;
+      throw error;
+    });
+  }
+
+  await initPromise;
+}
+
+async function runInit(): Promise<void> {
   try {
     await esbuild.initialize({
       wasmURL: '/esbuild/esbuild.wasm', // Локальный путь
     });
-    isInitialized = true;
     console.log('[Compiler] esbuild-wasm загружен');
-  } catch (error) {
-    console.error('[Compiler] Ошибка загрузки esbuild:', error);
-    throw error;
+  } catch (error: unknown) {
+    if (!alreadyInitialized(error)) {
+      console.error('[Compiler] Ошибка загрузки esbuild:', error);
+      throw error;
+    }
+    console.log('[Compiler] esbuild-wasm уже инициализирован — переиспользуем инстанс');
   }
+
+  isInitialized = true;
 }
 
 export async function buildProject(vfs: VirtualFileSystem, entryPoint: string = 'src/main.tsx'): Promise<string> {
-  if (!isInitialized) await initCompiler();
+  await initCompiler();
 
   try {
     const result = await esbuild.build({

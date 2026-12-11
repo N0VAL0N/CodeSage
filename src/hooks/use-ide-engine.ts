@@ -68,6 +68,8 @@ function dump(engine: CodeSageEngine): Array<[string, string]> {
  */
 export function useIdeEngine() {
   const engineRef = useRef<CodeSageEngine | null>(null);
+  /** Единственный запуск движка: параллельные вызовы ждут один и тот же промис. */
+  const enginePromiseRef = useRef<Promise<CodeSageEngine> | null>(null);
   const folderRef = useRef<DirectoryHandleLike | null>(null);
   const [status, setStatus] = useState<IdeStatus>(IDLE_STATUS);
   const [files, setFiles] = useState<string[]>([]);
@@ -91,11 +93,24 @@ export function useIdeEngine() {
   const ensureEngine = useCallback(async (): Promise<CodeSageEngine> => {
     if (engineRef.current) return engineRef.current;
 
-    const { CodeSageEngine } = await import("@/lib/ide/engine");
-    const engine = new CodeSageEngine(setStatus);
-    engineRef.current = engine;
-    await engine.init();
-    return engine;
+    // Гонка реальна: bootstrap и refreshGit стартуют одновременно, и без общего
+    // промиса создаются два движка — второй повторно инициализирует esbuild-wasm.
+    if (!enginePromiseRef.current) {
+      enginePromiseRef.current = (async () => {
+        const { CodeSageEngine } = await import("@/lib/ide/engine");
+        const engine = new CodeSageEngine(setStatus);
+        engineRef.current = engine;
+        await engine.init();
+        return engine;
+      })().catch((error: unknown) => {
+        // Неудачный старт не залипает: следующая попытка создаст движок заново.
+        enginePromiseRef.current = null;
+        engineRef.current = null;
+        throw error;
+      });
+    }
+
+    return enginePromiseRef.current;
   }, []);
 
   const syncFiles = useCallback((engine: CodeSageEngine) => {

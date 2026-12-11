@@ -103,6 +103,17 @@ export function PricingTeaser() {
         <p className="mt-8 text-sm text-muted-foreground">
           Оплата в рублях через СБП. Цены уточняются: MVP в разработке.
         </p>
+        <div className="mt-6 flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
+          <p className="text-sm text-muted-foreground">
+            Тарифов будет больше: образование, self-hosted, корпоративный контур.
+          </p>
+          <Link
+            href="/pricing"
+            className="text-sm font-medium underline underline-offset-4 hover:no-underline"
+          >
+            Другие тарифы
+          </Link>
+        </div>
       </div>
     </section>
   );

@@ -15,7 +15,7 @@ export const fsTools = [
     type: "function" as const,
     function: {
       name: "create_file",
-      description: "Создает новый файл. ВАЖНО: Все файлы, кроме package.json и конфигов, ОБЯЗАТЕЛЬНО клади в папку 'src/' (например, 'src/App.tsx', 'src/main.tsx'). Не пиши их в корень.",
+      description: "Создаёт НОВЫЙ файл. Существующий файл этим инструментом не перезаписывается — для правок верни SEARCH/REPLACE-патч. ВАЖНО: все файлы, кроме package.json и конфигов, ОБЯЗАТЕЛЬНО клади в папку 'src/' (например, 'src/App.tsx', 'src/main.tsx'). Не пиши их в корень.",
       parameters: {
         type: "object",
         properties: { 

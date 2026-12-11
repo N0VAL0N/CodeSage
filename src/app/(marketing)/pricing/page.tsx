@@ -181,6 +181,24 @@ export default function PricingPage() {
             Цены в рублях, включая НДС. Для компаний — счёт и договор, оплата по факту закрывающих
             документов.
           </p>
+          <div className="mt-6 flex flex-col gap-3 rounded-2xl border border-dashed border-border/60 p-6 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="text-sm font-medium">Другие тарифы</p>
+              <p className="mt-1 max-w-xl text-sm leading-6 text-muted-foreground">
+                Список не ограничивается тремя: образование, self-hosted и корпоративный контур
+                добавляются по запросу — под них мы считаем цену отдельно.
+              </p>
+            </div>
+            <Link
+              href="/business"
+              className={cn(
+                buttonVariants({ variant: "outline", size: "lg" }),
+                "h-11 shrink-0 px-6",
+              )}
+            >
+              Спросить про свой тариф
+            </Link>
+          </div>
         </div>
       </section>
 

@@ -52,8 +52,8 @@ export function buildStudentDynamicPrompt(
   const code = userCode.trim();
 
   const parts: string[] = [
-    `=== ТЕКУЩЕЕ СОСТОЯНИЕ ===`,
-    `Попытка студента: ${attempts}. Уровень подсказки: ${level} из ${MAX_HINT_LEVEL} (${rule.description}).`,
+    `=== СОСТОЯНИЕ ПОПЫТКИ ===`,
+    `Пользователь обратился за помощью: ${attempts}-й раз. Уровень подсказки: ${level} из ${MAX_HINT_LEVEL} (${rule.description}).`,
   ];
 
   if (errorMessage && errorMessage.trim().length > 0) {
@@ -66,7 +66,11 @@ export function buildStudentDynamicPrompt(
     parts.push(`=== ТЕКУЩИЙ КОД СТУДЕНТА ===\n\`\`\`\n${clipped}${suffix}\n\`\`\``);
   }
 
-  parts.push(`=== ТВОЯ ЗАДАЧА СЕЙЧАС ===\n${rule.promptInstruction}`);
+  parts.push(
+    `=== ФОРМАТ ОТВЕТА (уровень ${level}) ===\n` +
+      `Это ограничение на форму ответа, а не тема разговора: тему задаёт вопрос пользователя.\n` +
+      rule.promptInstruction,
+  );
 
   if (attempts > FREE_ATTEMPTS) {
     const neighbour = options.nextStepTitle

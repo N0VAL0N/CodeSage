@@ -1,6 +1,14 @@
 import OpenAI from 'openai';
 import type { ContextPayload, PlanStep } from '../types';
 import { buildContext } from '../context/builder';
+import { getProfile, type ContourId } from '../profiles';
+import { buildMentorInstruction } from '../profiles/instruction';
+
+/**
+ * Чат наставника идёт в контуре «учёба с преподавателем»: роль, формат ответа и
+ * запрет на готовый код берутся из реестра контуров, а не из текста роута.
+ */
+const MENTOR_CONTOUR: ContourId = 'learn_with_teacher';
 
 export interface LLMResponse {
   content: string;
@@ -37,24 +45,41 @@ function buildMessages(
   userMessage: string,
   tutorDynamic?: string,
 ) {
+  const profile = getProfile(MENTOR_CONTOUR);
+
+  // cachePrefix не трогаем, чтобы не сбить кэш; роль наставника — второй
+  // system-месседж, стабильный внутри контура.
   const messages: OpenAI.Chat.ChatCompletionMessageParam[] = [
     { role: 'system', content: payload.cachePrefix },
+    { role: 'system', content: buildMentorInstruction(profile) },
   ];
 
   // Динамическая часть: собираем на лету, добавляя текущий шаг.
-  // cachePrefix не трогаем, чтобы не сбить кэш.
   const dynamic = buildContext({
     skeleton: { modules: [], totalFiles: 0, totalFunctions: 0 },
     skeletonText: '',
     currentStep: step,
   });
 
-  const combinedDynamic = [payload.dynamicPart, dynamic.dynamicPart, tutorDynamic]
-    .filter(Boolean)
-    .join('\n\n');
+  // Шаг мог уже попасть в payload сессии — второй раз его не дублируем.
+  const background =
+    step && payload.dynamicPart.includes(`[STEP ${step.seq}]`)
+      ? payload.dynamicPart
+      : [payload.dynamicPart, dynamic.dynamicPart].filter(Boolean).join('\n\n');
 
-  if (combinedDynamic) {
-    messages.push({ role: 'user', content: combinedDynamic });
+  if (background || tutorDynamic) {
+    messages.push({
+      role: 'user',
+      content: [
+        '=== ФОН (это не задача) ===',
+        'Ниже шаг плана и состояние попытки. Это контекст для ответа, а не тема разговора:',
+        'вопрос пользователя придёт следующим сообщением — отвечай на него.',
+        background,
+        tutorDynamic,
+      ]
+        .filter(Boolean)
+        .join('\n\n'),
+    });
   }
 
   messages.push({ role: 'user', content: userMessage });

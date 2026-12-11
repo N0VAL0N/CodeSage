@@ -1,0 +1,66 @@
+import { describe, expect, it } from 'vitest';
+
+import { executeIdeTool } from '../executor';
+import type { CodeSageEngine } from '../../engine';
+
+interface FakeEngine {
+  engine: CodeSageEngine;
+  store: Record<string, string>;
+}
+
+function createEngine(files: Record<string, string>): FakeEngine {
+  const store = { ...files };
+  // Как и настоящий движок: ведущий слеш в пути не делает файл другим.
+  const clean = (path: string) => (path.startsWith('/') ? path.slice(1) : path);
+
+  const engine = {
+    readFile: async (path: string) => store[clean(path)] ?? null,
+    readFileSync: (path: string) => store[clean(path)] ?? null,
+    writeFile: async (path: string, content: string) => {
+      store[clean(path)] = content;
+      return { exitCode: 0, output: `Файл ${path} создан.` };
+    },
+  };
+
+  return { engine: engine as unknown as CodeSageEngine, store };
+}
+
+describe('create_file', () => {
+  it('создаёт файл, которого нет в песочнице', async () => {
+    const { engine, store } = createEngine({ 'src/App.tsx': 'код' });
+
+    const result = await executeIdeTool('create_file', { path: 'src/useCount.ts', content: 'export {}' }, engine);
+
+    expect(result).toContain('создан');
+    expect(store['src/useCount.ts']).toBe('export {}');
+  });
+
+  it('не перезаписывает существующий файл и просит патч', async () => {
+    const { engine, store } = createEngine({ 'src/App.tsx': 'важный код' });
+
+    const result = await executeIdeTool('create_file', { path: 'src/App.tsx', content: 'пустышка' }, engine);
+
+    // Молчаливая перезапись — потеря кода: инструмент обязан отказать.
+    expect(result).toContain('уже есть');
+    expect(result).toContain('SEARCH/REPLACE');
+    expect(store['src/App.tsx']).toBe('важный код');
+  });
+
+  it('путь со ведущим слешем сравнивается с тем же файлом', async () => {
+    const { engine, store } = createEngine({ 'src/App.tsx': 'важный код' });
+
+    const result = await executeIdeTool('create_file', { path: '/src/App.tsx', content: 'пустышка' }, engine);
+
+    // Движок сам нормализует слеш при чтении, поэтому защита срабатывает и здесь.
+    expect(result).toContain('уже есть');
+    expect(store['src/App.tsx']).toBe('важный код');
+  });
+});
+
+describe('read_file', () => {
+  it('без аргумента пути отвечает ошибкой, а не падением', async () => {
+    const { engine } = createEngine({});
+
+    await expect(executeIdeTool('read_file', {}, engine)).resolves.toBe('Ошибка: не указан path.');
+  });
+});

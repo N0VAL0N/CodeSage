@@ -20,6 +20,14 @@ export async function executeIdeTool(
       case "create_file": {
         const path = asText(args.path);
         if (!path) return 'Ошибка: не указан path.';
+
+        // Модель любит «создавать» файл, который уже есть в проекте: это молчаливая
+        // перезапись чужого кода. Существующий файл меняется только патчем.
+        const existing = await engine.readFile(path);
+        if (existing !== null) {
+          return `Ошибка: файл ${path} уже есть в песочнице — не перезаписывай его целиком. Верни SEARCH/REPLACE-патч с точным фрагментом из файла.`;
+        }
+
         const res = await engine.writeFile(path, asText(args.content));
         return res.exitCode === 0 ? `Успех: файл ${path} создан.` : `Ошибка: ${res.output}`;
       }
