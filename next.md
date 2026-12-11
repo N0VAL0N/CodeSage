@@ -5,7 +5,7 @@
 
 ## 0. Где мы сейчас (факт, не план)
 
-- **Агент:** tool-calling по DeepSeek, история с кэш-префиксом (`cachePrefix` + `SYSTEM_INSTRUCTION` не меняются), дедуп чтений файлов, Auto Compact (LLM на сервере + детерминированный локальный фолбэк), патчи `SEARCH/REPLACE` **с путём файла** в заголовке блока (формат Cline), батч-инструменты (несколько `tool_calls` за один ответ).
+- **Агент:** tool-calling по DeepSeek, история с кэш-префиксом (`cachePrefix` + промпт контура внутри контура не меняются), дедуп чтений файлов, Auto Compact (LLM на сервере + детерминированный локальный фолбэк), патчи `SEARCH/REPLACE` **с путём файла** в заголовке блока (формат Cline), батч-инструменты (несколько `tool_calls` за один ответ).
 - **Память:** короткая история и длинная память (сжатые факты) в KV (Upstash Redis / Vercel KV), TTL 7 дней, лимиты 120 сообщений / 5 фактов. Без ключей — память процесса + предупреждение в лог. SQLite-таблицы `chat_history`/`agent_memory` удалены: в serverless файл БД не переживает перезапуск.
 - **Песочница:** memfs + esbuild-wasm, предпросмотр в iframe, **настоящий git** (isomorphic-git: init/add/commit/log/status), снимок проекта в `localStorage`, импорт/экспорт **папки на компьютере** через File System Access API (handle в IndexedDB, разрешение запрашивается по жесту).
 - **Защита API:** `same-origin` + rate limit на `/api/agent/chat`, `/api/agent/history`, `/api/mentor/chat`; лимиты на длину истории и сообщения.
@@ -30,7 +30,7 @@
 
 - `src/lib/core/profiles/types.ts` — `ContourId`, `ProfilePolicy` (tools, лимиты, стиль промпта, права на файлы, режим памяти).
 - `src/lib/core/profiles/registry.ts` — четыре профиля как данные; профиль выбирается один раз на сессию и попадает в `cachePrefix` (стабильный префикс кэша на контур).
-- `buildContext()` получает профиль: `tools` фильтруются по политике, `userId`-часть промпта собирается из профиля.
+- `buildContext()` не трогаем: `cachePrefix` остаётся скелетом проекта. Промпт контура собирает `src/lib/core/profiles/instruction.ts` (`buildSystemInstruction`) и вставляет его вторым system-сообщением.
 - Клиент присылает только `contour`, сервер сам решает, какие инструменты разрешены — иначе это обходится через devtools.
 
 **Сделано (блок 12):** `src/lib/core/profiles/{types,registry,instruction,index}.ts`. `filterTools` и `enforceSystemMessages` вызываются в `/api/agent/chat` (неизвестный контур → 400), `runAgent` перепроверяет разрешение инструмента перед выполнением и не применяет патчи в контуре с `fileAccess: 'suggest'`. Переключатель — в шапке `/playground`.
