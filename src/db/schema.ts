@@ -1,0 +1,138 @@
+import { pgTable, text, uuid, timestamp, primaryKey, pgEnum, boolean, integer } from "drizzle-orm/pg-core";
+import { relations } from "drizzle-orm";
+
+// Роли в контексте класса
+export const memberRoleEnum = pgEnum("member_role", ["teacher", "student"]);
+
+// 1. Пользователи (Аккаунты)
+export const users = pgTable("users", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  email: text("email").notNull().unique(),
+  name: text("name"),
+  avatarUrl: text("avatar_url"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// 2. Классы (Учебные группы)
+export const classes = pgTable("classes", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),
+  description: text("description"),
+  inviteCode: text("invite_code").unique().notNull(), // По этой ссылке заходят студенты
+  ownerId: uuid("owner_id").references(() => users.id).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// 3. Участники класса (Связь ролей: один юзер может быть учителем в одном и студентом в другом)
+export const classMembers = pgTable("class_members", {
+  classId: uuid("class_id").references(() => classes.id, { onDelete: "cascade" }).notNull(),
+  userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }).notNull(),
+  role: memberRoleEnum("role").notNull(),
+  joinedAt: timestamp("joined_at").defaultNow().notNull(),
+}, (table) => ({
+  pk: primaryKey({ columns: [table.classId, table.userId] }),
+}));
+
+// 4. Задания (привязаны к классу)
+export const assignments = pgTable("assignments", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  classId: uuid("class_id").references(() => classes.id, { onDelete: "cascade" }).notNull(),
+  title: text("title").notNull(),
+  description: text("description"),
+  initialCode: text("initial_code"),
+  dueDate: timestamp("due_date"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// 5. Сдачи заданий (Студенты)
+export const submissions = pgTable("submissions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  assignmentId: uuid("assignment_id").references(() => assignments.id, { onDelete: "cascade" }).notNull(),
+  studentId: uuid("student_id").references(() => users.id).notNull(),
+  code: text("code").notNull(),
+  status: text("status").default("in_progress").notNull(), // in_progress, passed, failed
+  tokensUsed: text("tokens_used").default("0"), // Для аналитики эффективности
+  submittedAt: timestamp("submitted_at").defaultNow().notNull(),
+});
+
+// 6. Организации (Вузы, школы, компании)
+export const organizations = pgTable("organizations", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),
+  domain: text("domain"), // Например, msu.ru (для авто-валидации почты)
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// 7. Лицензии организации (Купленные пакеты мест)
+export const orgLicenses = pgTable("org_licenses", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  orgId: uuid("org_id").references(() => organizations.id, { onDelete: "cascade" }).notNull(),
+  plan: text("plan").notNull(), // "student_pro", "student_edu"
+  totalSeats: integer("total_seats").notNull(), // Сколько всего мест куплено (например, 100)
+  usedSeats: integer("used_seats").default(0).notNull(), // Сколько уже активировано
+  validUntil: timestamp("valid_until").notNull(), // Срок действия лицензии
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// 8. Активационные ключи (Для раздачи студентам)
+export const activationKeys = pgTable("activation_keys", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  licenseId: uuid("license_id").references(() => orgLicenses.id, { onDelete: "cascade" }).notNull(),
+  keyCode: text("key_code").unique().notNull(), // Сам код (например, CODESAGE-UNI-8F2A-99X)
+  isUsed: boolean("is_used").default(false).notNull(),
+  usedByUserId: uuid("used_by_user_id").references(() => users.id), // Кто активировал
+  usedAt: timestamp("used_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// --- Связи ---
+// Нужны для `db.query.*.findFirst({ with: ... })`. Без них Drizzle считает
+// вложенную сущность `never`, и relational-запросы не типизируются.
+
+export const usersRelations = relations(users, ({ many }) => ({
+  classes: many(classes),
+  memberships: many(classMembers),
+  submissions: many(submissions),
+  activationKeys: many(activationKeys),
+}));
+
+export const classesRelations = relations(classes, ({ one, many }) => ({
+  owner: one(users, { fields: [classes.ownerId], references: [users.id] }),
+  members: many(classMembers),
+  assignments: many(assignments),
+}));
+
+export const classMembersRelations = relations(classMembers, ({ one }) => ({
+  class: one(classes, { fields: [classMembers.classId], references: [classes.id] }),
+  user: one(users, { fields: [classMembers.userId], references: [users.id] }),
+}));
+
+export const assignmentsRelations = relations(assignments, ({ one, many }) => ({
+  class: one(classes, { fields: [assignments.classId], references: [classes.id] }),
+  submissions: many(submissions),
+}));
+
+export const submissionsRelations = relations(submissions, ({ one }) => ({
+  assignment: one(assignments, {
+    fields: [submissions.assignmentId],
+    references: [assignments.id],
+  }),
+  student: one(users, { fields: [submissions.studentId], references: [users.id] }),
+}));
+
+export const organizationsRelations = relations(organizations, ({ many }) => ({
+  licenses: many(orgLicenses),
+}));
+
+export const orgLicensesRelations = relations(orgLicenses, ({ one, many }) => ({
+  org: one(organizations, { fields: [orgLicenses.orgId], references: [organizations.id] }),
+  keys: many(activationKeys),
+}));
+
+export const activationKeysRelations = relations(activationKeys, ({ one }) => ({
+  license: one(orgLicenses, {
+    fields: [activationKeys.licenseId],
+    references: [orgLicenses.id],
+  }),
+  usedBy: one(users, { fields: [activationKeys.usedByUserId], references: [users.id] }),
+}));

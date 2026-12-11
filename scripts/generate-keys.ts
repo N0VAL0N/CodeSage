@@ -1,0 +1,97 @@
+import crypto from "node:crypto";
+
+import * as dotenv from "dotenv";
+import { eq } from "drizzle-orm";
+
+import { getDb } from "../src/db";
+import { activationKeys, organizations, orgLicenses } from "../src/db/schema";
+
+dotenv.config({ path: ".env.local" });
+
+/**
+ * Генератор ключей для вузов (B2B).
+ * Использование: npx tsx scripts/generate-keys.ts "МГУ" 100
+ *
+ * Ключ живёт в `activation_keys` и привязан к лицензии организации. Студент
+ * активирует его через `/api/billing/activate` — только после входа в аккаунт.
+ */
+
+const ORG_NAME = process.argv[2] || "Тестовый ВУЗ";
+const SEATS_COUNT = Number.parseInt(process.argv[3] || "50", 10);
+
+if (!Number.isInteger(SEATS_COUNT) || SEATS_COUNT <= 0) {
+  console.error("❌ Количество мест должно быть положительным целым числом");
+  process.exit(1);
+}
+
+/** 4 байта энтропии на две группы: CODESAGE-AB12-CD34. */
+function generateKeyCode(): string {
+  const part1 = crypto.randomBytes(2).toString("hex").toUpperCase();
+  const part2 = crypto.randomBytes(2).toString("hex").toUpperCase();
+  return `CODESAGE-${part1}-${part2}`;
+}
+
+async function main(): Promise<void> {
+  const db = getDb();
+
+  console.log(`[Init] Генерация ${SEATS_COUNT} ключей для организации: "${ORG_NAME}"...`);
+
+  let org = await db.query.organizations.findFirst({
+    where: eq(organizations.name, ORG_NAME),
+  });
+
+  if (!org) {
+    const [newOrg] = await db
+      .insert(organizations)
+      .values({ name: ORG_NAME, domain: "edu.ru" })
+      .returning();
+    org = newOrg;
+    console.log(`✅ Создана новая организация: ${org.id}`);
+  } else {
+    console.log(`ℹ️ Организация уже существует: ${org.id}`);
+  }
+
+  const validUntil = new Date();
+  validUntil.setFullYear(validUntil.getFullYear() + 1);
+
+  const [license] = await db
+    .insert(orgLicenses)
+    .values({
+      orgId: org.id,
+      plan: "student_pro",
+      totalSeats: SEATS_COUNT,
+      usedSeats: 0,
+      validUntil,
+    })
+    .returning();
+
+  if (!license) {
+    throw new Error("Не удалось создать лицензию");
+  }
+
+  console.log(`✅ Лицензия создана. ID: ${license.id}, Мест: ${SEATS_COUNT}`);
+
+  // Уникальность проверяем локально: коллизия в 4 байта маловероятна, но
+  // падать на нарушении unique-констрейнта посреди вставки не хочется.
+  const codes = new Set<string>();
+  while (codes.size < SEATS_COUNT) codes.add(generateKeyCode());
+
+  const generatedCodes = [...codes];
+  await db.insert(activationKeys).values(
+    generatedCodes.map((keyCode) => ({ licenseId: license.id, keyCode })),
+  );
+
+  console.log(`\n🎉 Успешно сгенерировано ${generatedCodes.length} ключей!\n`);
+  console.log(`=== СПИСОК КЛЮЧЕЙ ДЛЯ "${ORG_NAME}" ===`);
+  generatedCodes.forEach((code, index) => {
+    console.log(`${index + 1}. ${code}`);
+  });
+  console.log('\nПередайте ключи студентам: они активируют их после входа в аккаунт.');
+}
+
+main()
+  .then(() => process.exit(0))
+  .catch((error: unknown) => {
+    console.error("❌ Ошибка генерации:", error);
+    process.exit(1);
+  });
