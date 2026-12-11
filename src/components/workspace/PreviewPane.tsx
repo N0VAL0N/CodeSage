@@ -1,21 +1,47 @@
 "use client";
 
+import { useRef, useState, type FormEvent } from "react";
+
 import { Button } from "@/components/ui/button";
+import type { BrowserAgentApi, BrowserAgentPhase } from "@/hooks/use-browser-agent";
+
+const PHASE_LABEL: Record<BrowserAgentPhase, string> = {
+  idle: "Прогнать",
+  snapshot: "Снимаю DOM…",
+  plan: "Планирую…",
+  run: "Прогоняю…",
+  report: "Готовлю отчёт…",
+  done: "Прогнать",
+};
 
 interface PreviewPaneProps {
   preview: string | null;
   isBuilding: boolean;
   onBuild: () => void;
+  /** Сценарный прогон: один вызов модели за планом, дальше — harness. */
+  agent: BrowserAgentApi;
 }
 
 /**
- * Предпросмотр собранного проекта в iframe.
+ * Предпросмотр собранного проекта в iframe плюс сценарный прогон.
+ *
+ * Сценарий — это не «чат с агентом по шагам»: модель один раз ставит план, шаги
+ * исполняет мост `postMessage` внутри iframe, а модель получает только сжатый
+ * журнал. Поэтому пользователь видит каждый шаг, а платит за два вызова.
  *
  * Сборка идёт в браузере (esbuild-wasm), поэтому ни один файл проекта не уходит
  * на сервер. Статус сборки объявляется через `role="status"` в шапке центральной
  * панели, а не строкой в логе.
  */
-export function PreviewPane({ preview, isBuilding, onBuild }: PreviewPaneProps) {
+export function PreviewPane({ preview, isBuilding, onBuild, agent }: PreviewPaneProps) {
+  const frameRef = useRef<HTMLIFrameElement>(null);
+  const [scenario, setScenario] = useState("");
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void agent.run(scenario);
+  }
+
   if (!preview) {
     return (
       <div className="flex min-h-[24rem] flex-1 flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-border/60 p-6 text-center">
@@ -43,12 +69,70 @@ export function PreviewPane({ preview, isBuilding, onBuild }: PreviewPaneProps) 
           {isBuilding ? "пересобираю…" : "пересобрать"}
         </button>
       </div>
+
       <iframe
+        ref={frameRef}
         srcDoc={preview}
         title="Предпросмотр проекта"
         sandbox="allow-scripts"
+        onLoad={() => agent.attach(frameRef.current?.contentWindow ?? null)}
         className="min-h-[22rem] w-full flex-1 rounded-2xl border border-border/60 bg-background"
       />
+
+      <form onSubmit={handleSubmit} className="flex flex-wrap items-center gap-2">
+        <label htmlFor="browser-scenario" className="sr-only">
+          Сценарий проверки
+        </label>
+        <input
+          id="browser-scenario"
+          value={scenario}
+          onChange={(event) => setScenario(event.target.value)}
+          placeholder="Сценарий: добавить товар и проверить счётчик"
+          disabled={agent.isRunning}
+          className="min-w-[12rem] flex-1 rounded-xl border border-border/60 bg-background px-2 py-1 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        />
+        <Button
+          type="submit"
+          size="sm"
+          variant="outline"
+          disabled={agent.isRunning || scenario.trim().length === 0}
+        >
+          {PHASE_LABEL[agent.phase]}
+        </Button>
+      </form>
+
+      {agent.steps.length > 0 ? (
+        <ol aria-live="polite" className="space-y-0.5 text-[11px] leading-5 text-muted-foreground">
+          {agent.steps.map((step) => (
+            <li key={step.index} className="flex min-w-0 gap-1.5">
+              <span aria-hidden="true" className={step.ok ? "text-foreground" : "text-destructive"}>
+                {step.ok ? "✓" : "✗"}
+              </span>
+              <span className="shrink-0">{step.label}</span>
+              {step.detail !== "ок" ? <span className="truncate">— {step.detail}</span> : null}
+            </li>
+          ))}
+        </ol>
+      ) : null}
+
+      {agent.notes.length > 0 ? (
+        <p className="text-[11px] leading-5 text-muted-foreground">План: {agent.notes.join("; ")}</p>
+      ) : null}
+
+      {agent.report ? (
+        <p
+          role="status"
+          className="rounded-xl border border-border/60 bg-muted/40 p-2 text-xs leading-5 text-foreground"
+        >
+          {agent.report}
+        </p>
+      ) : null}
+
+      {agent.error ? (
+        <p role="alert" className="text-[11px] leading-5 text-destructive">
+          {agent.error}
+        </p>
+      ) : null}
     </div>
   );
 }

@@ -6,7 +6,12 @@
  * `<iframe sandbox="allow-scripts">` без доступа к нашим CSS-переменным, поэтому
  * палитра ошибки определена в одном месте — `PREVIEW_STYLES`. Ни в одном
  * компоненте воркспейса hex-хардкода нет.
+ *
+ * Второй скрипт — мост для DOM-агента (`PREVIEW_BRIDGE_SCRIPT`): он отвечает на
+ * `postMessage` родительского окна и сам по себе ничего не делает.
  */
+import { PREVIEW_BRIDGE_SCRIPT } from './browser/preview-script';
+
 const PREVIEW_STYLES = `
       body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
       #preview-error {
@@ -48,6 +53,8 @@ export function createPreviewHtml(compiledCode: string): string {
           showError(String(event.reason));
         });
       })();
+    </script>
+    <script>${PREVIEW_BRIDGE_SCRIPT}
     </script>
     <script type="module">
 ${compiledCode}

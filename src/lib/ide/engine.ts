@@ -22,6 +22,12 @@ export class CodeSageEngine {
   private status: IdeStatus = { isReady: false, isRunning: false, error: null };
   private onStatusChange: (status: IdeStatus) => void;
   private gitEngine: GitEngine | null = null;
+  /**
+   * Мост к живому предпросмотру. Движок про iframe ничего не знает: пробу
+   * регистрирует воркспейс, когда предпросмотр открыт. Без пробы инструмент
+   * честно отвечает, что смотреть нечего.
+   */
+  private domProbe: (() => Promise<string | null>) | null = null;
 
   constructor(onStatusChange: (status: IdeStatus) => void) {
     this.onStatusChange = onStatusChange;
@@ -121,6 +127,21 @@ export class CodeSageEngine {
   }
 
   getStatus() { return this.status; }
+
+  /** Регистрация моста к предпросмотру: `null` — предпросмотр закрыт. */
+  setDomProbe(probe: (() => Promise<string | null>) | null): void {
+    this.domProbe = probe;
+  }
+
+  /** Сжатый DOM предпросмотра; `null` — моста нет, смотреть нечего. */
+  async domSnapshot(): Promise<string | null> {
+    if (!this.domProbe) return null;
+    try {
+      return await this.domProbe();
+    } catch {
+      return null;
+    }
+  }
 
   /** Git поверх той же memfs: настоящие коммиты, а не заглушка. */
   private getGit(): GitEngine {

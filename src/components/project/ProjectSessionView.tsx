@@ -18,6 +18,7 @@ import { PreviewPane } from "@/components/workspace/PreviewPane";
 import { TerminalPane } from "@/components/workspace/TerminalPane";
 import { WorkspaceLayout, type WorkspacePane } from "@/components/workspace/WorkspaceLayout";
 import { useIdeEngine, type BootstrapResult } from "@/hooks/use-ide-engine";
+import { useBrowserAgent } from "@/hooks/use-browser-agent";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { useMentorChat } from "@/hooks/use-mentor-chat";
 import { usePlan } from "@/hooks/use-plan";
@@ -67,6 +68,7 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
   const chat = useMentorChat(session.sessionId);
   const plan = usePlan(session.sessionId);
   const ide = useIdeEngine();
+  const browserAgent = useBrowserAgent();
 
   const [chatTab, setChatTab] = useState<ChatTab>("mentor");
   const [centerTab, setCenterTab] = useState<CenterTab>("editor");
@@ -96,6 +98,17 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
   );
 
   const { bootstrap, openFolder, saveFolder, checkpoint, refreshGit, buildPreview, reset, run } = ide;
+  const { readSnapshot } = browserAgent;
+  const { setDomProbe } = ide;
+
+  // Мост к предпросмотру живёт в iframe: пока панель предпросмотра закрыта,
+  // проба возвращает null, и инструмент browser_snapshot честно об этом скажет.
+  useEffect(() => {
+    void setDomProbe(readSnapshot);
+    return () => {
+      void setDomProbe(null);
+    };
+  }, [readSnapshot, setDomProbe]);
 
   // Песочницу наполняем один раз: исходники проекта важнее снимка, иначе — снимок.
   const bootstrappedRef = useRef(false);
@@ -278,7 +291,7 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
                 variant="outline"
                 size="sm"
                 onClick={handleOpenFolder}
-                title="Открыть папку проекта на диске (Chrome или Edge)"
+                title="Открыть папку проекта на диске (Chromium: Chrome, Edge, Яндекс Браузер)"
               >
                 Открыть папку
               </Button>
@@ -442,6 +455,7 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
                 preview={ide.preview}
                 isBuilding={ide.isBuilding}
                 onBuild={handleBuild}
+                agent={browserAgent}
               />
             )}
 

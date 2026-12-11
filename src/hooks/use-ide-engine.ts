@@ -188,7 +188,10 @@ export function useIdeEngine() {
   /** Импорт папки с диска: читаем только текст, служебные каталоги пропускаем. */
   const openFolder = useCallback(async (): Promise<FolderImportResult | null> => {
     if (!isFolderAccessSupported()) {
-      appendLog("Браузер не поддерживает доступ к папкам (нужен Chrome или Edge).");
+      appendLog(
+        "Этот браузер не даёт доступ к папкам: нужен Chromium (Chrome, Edge, Яндекс Браузер) и https либо localhost. " +
+          "Воркспейс работает и без этого — проект можно импортировать файлами.",
+      );
       return null;
     }
 
@@ -280,6 +283,18 @@ export function useIdeEngine() {
 
   const getEngine = useCallback(() => ensureEngine(), [ensureEngine]);
 
+  /**
+   * Мост к живому предпросмотру для DOM-агента. Пробу ставит воркспейс, когда
+   * iframe готов: движок не должен знать про React и `contentWindow`.
+   */
+  const setDomProbe = useCallback(
+    async (probe: (() => Promise<string | null>) | null) => {
+      const engine = await ensureEngine();
+      engine.setDomProbe(probe);
+    },
+    [ensureEngine],
+  );
+
   const readFile = useCallback(
     async (path: string): Promise<string> => {
       const engine = await ensureEngine();
@@ -360,6 +375,7 @@ export function useIdeEngine() {
     checkpoint,
     refreshGit,
     getEngine,
+    setDomProbe,
     readFile,
     writeFile,
     run,
