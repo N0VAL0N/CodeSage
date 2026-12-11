@@ -24,8 +24,10 @@ export type AgentToolName =
   | 'git_init'
   | 'git_commit'
   | 'git_status'
-  | 'git_log';
+  | 'git_log'
+  | 'browser_snapshot';
 
+/** Порядок совпадает с порядком определений в `src/lib/ide/tools/*` — это проверяет тест. */
 export const ALL_TOOL_NAMES: readonly AgentToolName[] = [
   'read_file',
   'create_file',
@@ -35,6 +37,7 @@ export const ALL_TOOL_NAMES: readonly AgentToolName[] = [
   'git_commit',
   'git_status',
   'git_log',
+  'browser_snapshot',
 ];
 
 /**

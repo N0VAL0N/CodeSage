@@ -41,6 +41,10 @@ export function buildSystemInstruction(profile: ProfilePolicy): string {
     rules.push('После правок вызывай start_preview и убедись, что сборка проходит.');
   }
 
+  if (allowed.has('browser_snapshot')) {
+    rules.push('Нужно понять, что реально видно на странице, — вызови browser_snapshot ОДИН раз: снимок сжатый, повторные вызовы ничего не добавят.');
+  }
+
   if (allowed.has('git_commit')) {
     rules.push('Закончил шаг — git_commit с осмысленным сообщением. Что уже закоммичено, подскажет git_status (дешевле, чем перечитывать файлы).');
   } else if (allowed.has('git_status')) {

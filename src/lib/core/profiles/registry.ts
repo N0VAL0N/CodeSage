@@ -16,7 +16,7 @@ const learnWithTeacher: ProfilePolicy = {
   title: 'Учёба с преподавателем',
   audience: 'студент, который разбирает проект под присмотром преподавателя',
   // create_file, терминал и коммиты выключены: код пишет студент, агент объясняет.
-  tools: ['read_file', 'start_preview', 'git_status', 'git_log'],
+  tools: ['read_file', 'start_preview', 'browser_snapshot', 'git_status', 'git_log'],
   fileAccess: 'suggest',
   limits: { maxToolRounds: 3 },
   rules: [
@@ -31,7 +31,7 @@ const learnSolo: ProfilePolicy = {
   id: 'learn_solo',
   title: 'Самоучка',
   audience: 'разработчик, который учится сам и хочет доводить проект руками',
-  tools: ['read_file', 'create_file', 'start_preview', 'git_status', 'git_log'],
+  tools: ['read_file', 'create_file', 'start_preview', 'browser_snapshot', 'git_status', 'git_log'],
   fileAccess: 'edit',
   limits: { maxToolRounds: 4 },
   rules: [
@@ -45,7 +45,7 @@ const devSolo: ProfilePolicy = {
   id: 'dev_solo',
   title: 'Разработка соло',
   audience: 'разработчик, которому нужна готовая фича в своём проекте',
-  tools: ['read_file', 'create_file', 'run_terminal_command', 'start_preview', 'git_init', 'git_commit', 'git_status', 'git_log'],
+  tools: ['read_file', 'create_file', 'run_terminal_command', 'start_preview', 'browser_snapshot', 'git_init', 'git_commit', 'git_status', 'git_log'],
   fileAccess: 'edit',
   limits: { maxToolRounds: 4 },
   rules: ['Работай быстро: меньше объяснений, больше сделанного кода.'],
@@ -56,7 +56,7 @@ const devTeam: ProfilePolicy = {
   id: 'dev_team',
   title: 'Команда',
   audience: 'команда, которой нужны предсказуемость и ИБ-отчётность',
-  tools: ['read_file', 'create_file', 'run_terminal_command', 'start_preview', 'git_init', 'git_commit', 'git_status', 'git_log'],
+  tools: ['read_file', 'create_file', 'run_terminal_command', 'start_preview', 'browser_snapshot', 'git_init', 'git_commit', 'git_status', 'git_log'],
   fileAccess: 'edit',
   limits: { maxToolRounds: 4 },
   rules: [

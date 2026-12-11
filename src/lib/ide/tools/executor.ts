@@ -37,6 +37,14 @@ export async function executeIdeTool(
         return "Успех: проект собран и готов к предпросмотру.";
       }
 
+      case "browser_snapshot": {
+        const snapshot = await engine.domSnapshot();
+        if (!snapshot) {
+          return "Ошибка: предпросмотр не открыт — сначала start_preview и открой панель предпросмотра.";
+        }
+        return snapshot;
+      }
+
       case "git_init": {
         const res = await engine.gitInit();
         return res.exitCode === 0 ? `Успех: ${res.output}` : `Ошибка: ${res.output}`;
