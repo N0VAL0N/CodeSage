@@ -1,15 +1,26 @@
 "use client";
 
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 
+import { AgentPanel } from "@/components/project/AgentPanel";
+import { ChatTabs, type ChatTab } from "@/components/project/ChatTabs";
+import { ContourSelect } from "@/components/project/ContourSelect";
+import { HistoryPanel } from "@/components/project/HistoryPanel";
 import { MentorChat } from "@/components/project/MentorChat";
 import { PlanPanel } from "@/components/project/PlanPanel";
 import { SandboxPanel } from "@/components/project/SandboxPanel";
 import { SkeletonPanel } from "@/components/project/SkeletonPanel";
 import { UsageMeter } from "@/components/project/UsageMeter";
 import { Button } from "@/components/ui/button";
+import { useIdeEngine } from "@/hooks/use-ide-engine";
 import { useMentorChat } from "@/hooks/use-mentor-chat";
 import { usePlan } from "@/hooks/use-plan";
+import {
+  getContourSnapshot,
+  getServerContourSnapshot,
+  saveContour,
+  subscribeContour,
+} from "@/lib/client/agent-session";
 import { recordCompletedStep } from "@/lib/client/progress";
 import {
   clearProjectSource,
@@ -18,6 +29,7 @@ import {
   subscribeProjectSource,
 } from "@/lib/client/project-source";
 import { clearProjectSession, type ProjectSession } from "@/lib/client/session-storage";
+import type { ContourId } from "@/lib/core/profiles";
 import type { PlanStep } from "@/lib/core/types";
 
 const SESSION_EXPIRED = /session not found/i;
@@ -28,6 +40,22 @@ const SESSION_EXPIRED = /session not found/i;
 export function ProjectSessionView({ session }: { session: ProjectSession }) {
   const chat = useMentorChat(session.sessionId);
   const plan = usePlan(session.sessionId);
+  // Движок один на воркспейс: им пользуются песочница, агент, история и шапка.
+  const ide = useIdeEngine();
+
+  const [tab, setTab] = useState<ChatTab>("mentor");
+
+  // Контур — внешний стор: сохранённый выбор появляется после гидратации сам,
+  // setState в эффекте здесь не нужен и запрещён правилами линтера.
+  const contour = useSyncExternalStore(
+    subscribeContour,
+    getContourSnapshot,
+    getServerContourSnapshot,
+  );
+
+  const handleContourChange = useCallback((next: ContourId) => {
+    saveContour(next);
+  }, []);
 
   // Исходники лежат в памяти вкладки, а не в снапшоте сессии: подписываемся на
   // внешний стор, чтобы SSR и клиент рисовали одно и то же без setState в эффекте.
@@ -39,11 +67,20 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
 
   const { send } = chat;
   const { complete, refresh } = plan;
+  const { openFolder, saveFolder } = ide;
 
   const handleReset = useCallback(() => {
     clearProjectSource(session.sessionId);
     clearProjectSession();
   }, [session.sessionId]);
+
+  const handleOpenFolder = useCallback(() => {
+    void openFolder();
+  }, [openFolder]);
+
+  const handleSaveFolder = useCallback(() => {
+    void saveFolder();
+  }, [saveFolder]);
 
   const handleAskStep = useCallback(
     (target: PlanStep) => {
@@ -81,9 +118,36 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
             {(session.totalBytes / 1024).toFixed(0)} КБ прочитано локально
           </p>
         </div>
-        <Button variant="outline" size="sm" onClick={handleReset}>
-          Другой проект
-        </Button>
+        <div className="flex flex-wrap items-end gap-3">
+          <ContourSelect value={contour} onChange={handleContourChange} />
+          <div className="flex flex-col gap-1">
+            <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
+              {ide.folderName ? `папка «${ide.folderName}»` : "папка на диске"}
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleOpenFolder}
+                title="Открыть папку проекта на диске (Chrome или Edge)"
+              >
+                Открыть папку
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleSaveFolder}
+                disabled={!ide.folderName}
+                title="Записать правки из песочницы обратно в папку"
+              >
+                Записать в папку
+              </Button>
+            </div>
+          </div>
+          <Button variant="outline" size="sm" onClick={handleReset}>
+            Другой проект
+          </Button>
+        </div>
       </div>
 
       {expired ? (
@@ -120,25 +184,51 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
         </div>
 
         <div className="flex min-w-0 flex-col gap-4 lg:sticky lg:top-6">
-          <MentorChat
-            messages={chat.messages}
-            isStreaming={chat.isStreaming}
-            error={chat.error}
-            step={plan.step}
-            attempt={chat.attempt}
-            onSend={(message, stepId) => void send(message, stepId)}
-            onStop={chat.stop}
+          <ChatTabs
+            active={tab}
+            onChange={setTab}
+            mentorBadge={chat.messages.length > 0 ? String(chat.messages.length) : null}
           />
-          <UsageMeter
-            totals={chat.totals}
-            usageLog={chat.usageLog}
-            isStreaming={chat.isStreaming}
+
+          {tab === "mentor" ? (
+            <>
+              <MentorChat
+                messages={chat.messages}
+                isStreaming={chat.isStreaming}
+                error={chat.error}
+                step={plan.step}
+                attempt={chat.attempt}
+                onSend={(message, stepId) => void send(message, stepId)}
+                onStop={chat.stop}
+              />
+              <UsageMeter
+                totals={chat.totals}
+                usageLog={chat.usageLog}
+                isStreaming={chat.isStreaming}
+              />
+            </>
+          ) : (
+            <AgentPanel
+              ide={ide}
+              sessionId={session.sessionId}
+              skeletonText={session.skeletonText}
+              policyMd={session.policyMd}
+              contour={contour}
+              step={plan.step}
+            />
+          )}
+
+          <HistoryPanel
+            changes={ide.changes}
+            commits={ide.commits}
+            onCheckpoint={ide.checkpoint}
+            onRefresh={ide.refreshGit}
           />
         </div>
       </div>
 
       <div className="mt-6">
-        <SandboxPanel files={sourceFiles} projectName={session.name} />
+        <SandboxPanel ide={ide} files={sourceFiles} projectName={session.name} />
       </div>
     </div>
   );

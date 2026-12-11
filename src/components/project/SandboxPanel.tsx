@@ -4,12 +4,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { CodeEditor } from "@/components/app/CodeEditor";
 import { Button } from "@/components/ui/button";
-import { useIdeEngine } from "@/hooks/use-ide-engine";
+import type { IdeEngineApi } from "@/hooks/use-ide-engine";
 import { setActiveCode } from "@/lib/client/editor-state";
 import type { ProjectSourceFile } from "@/lib/client/project-source";
 import { cn } from "@/lib/utils";
 
 interface SandboxPanelProps {
+  /** Движок поднят в ProjectSessionView: им же пользуются шапка воркспейса и история. */
+  ide: IdeEngineApi;
   /** Исходники импортированного проекта (живут в памяти вкладки). */
   files: ProjectSourceFile[];
   projectName: string;
@@ -17,15 +19,18 @@ interface SandboxPanelProps {
 
 const QUICK_COMMANDS = ["ls", "ls src", "cat package.json"] as const;
 
+/** Задержка снимка: писать полпроекта в localStorage на каждое нажатие клавиши незачем. */
+const PERSIST_DELAY_MS = 800;
+
 /**
  * Песочница на самописном движке: виртуальная ФС в памяти, мини-терминал,
  * сборка esbuild-wasm и предпросмотр в iframe. Ни один файл не уходит на сервер.
  */
-export function SandboxPanel({ files, projectName }: SandboxPanelProps) {
-  const ide = useIdeEngine();
-  const { loadFiles, readFile, writeFile, run, buildPreview } = ide;
+export function SandboxPanel({ ide, files, projectName }: SandboxPanelProps) {
+  const { readFile, writeFile, run, buildPreview, persist, refreshGit } = ide;
 
   const loadedRef = useRef(false);
+  const persistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const logsRef = useRef<HTMLDivElement>(null);
 
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
@@ -35,12 +40,30 @@ export function SandboxPanel({ files, projectName }: SandboxPanelProps) {
   // Активный файл выводим из состояния движка, а не синхронизируем эффектом.
   const activePath = selectedPath ?? ide.files[0] ?? "";
 
-  // Исходники грузим один раз: после этого правки живут в VFS движка.
+  // Песочницу наполняем один раз: исходники проекта важнее снимка, иначе — снимок.
   useEffect(() => {
-    if (loadedRef.current || files.length === 0) return;
+    if (loadedRef.current) return;
     loadedRef.current = true;
-    void loadFiles(files);
-  }, [files, loadFiles]);
+    void ide.bootstrap(files);
+  }, [files, ide]);
+
+  useEffect(
+    () => () => {
+      if (persistTimerRef.current) clearTimeout(persistTimerRef.current);
+    },
+    [],
+  );
+
+  /** Снимок в localStorage с задержкой: перезагрузка вкладки больше не стирает правки. */
+  const schedulePersist = useCallback(() => {
+    if (persistTimerRef.current) clearTimeout(persistTimerRef.current);
+    persistTimerRef.current = setTimeout(() => {
+      persistTimerRef.current = null;
+      persist("правки в редакторе");
+      // Панель «История» должна видеть правки без ручного «обновить».
+      void refreshGit();
+    }, PERSIST_DELAY_MS);
+  }, [persist, refreshGit]);
 
   useEffect(() => {
     if (!activePath) return;
@@ -69,8 +92,9 @@ export function SandboxPanel({ files, projectName }: SandboxPanelProps) {
       if (!activePath) return;
       void writeFile(activePath, value);
       setActiveCode({ path: activePath, content: value });
+      schedulePersist();
     },
-    [activePath, writeFile],
+    [activePath, schedulePersist, writeFile],
   );
 
   const handleRunCommand = useCallback(async () => {
@@ -79,12 +103,12 @@ export function SandboxPanel({ files, projectName }: SandboxPanelProps) {
     await run(trimmed);
   }, [command, run]);
 
-  if (files.length === 0) {
+  if (ide.files.length === 0) {
     return (
       <section className="rounded-2xl border border-dashed border-border/60 p-4 text-xs leading-5 text-muted-foreground">
-        Песочница пуста: исходники проекта живут в памяти вкладки и очищаются при перезагрузке
-        (тела функций не сохраняются на сервере и не оседают в localStorage). Загрузи проект
-        заново, чтобы открыть его в редакторе с терминалом и предпросмотром.
+        Песочница пуста: в памяти вкладки нет исходников и в браузере нет снимка проекта. Открой
+        папку проекта кнопкой «Открыть папку» в шапке воркспейса (Chrome или Edge) или загрузи
+        проект заново — правки сохраняются снимком в localStorage.
       </section>
     );
   }
@@ -98,10 +122,24 @@ export function SandboxPanel({ files, projectName }: SandboxPanelProps) {
             {ide.files.length} файлов в виртуальной ФС · сборка идёт в браузере
             {ide.status.isRunning ? " · предпросмотр активен" : ""}
           </p>
+          <p className="text-[11px] leading-4 text-muted-foreground">
+            {ide.folderName ? `папка «${ide.folderName}»` : "папка не подключена"}
+            {ide.snapshotInfo
+              ? ` · снимок: ${ide.snapshotInfo.files} файлов${
+                  ide.snapshotInfo.saved ? "" : " (не сохраняется)"
+                }`
+              : " · снимка ещё нет"}
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => void ide.reset()} disabled={ide.isBuilding}>
-            Сбросить
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void ide.reset()}
+            disabled={ide.isBuilding}
+            title="Очистить виртуальную ФС и снимок в браузере"
+          >
+            Очистить
           </Button>
           <Button size="sm" onClick={() => void buildPreview()} disabled={ide.isBuilding}>
             {ide.isBuilding ? "Собираю…" : "Собрать и запустить"}

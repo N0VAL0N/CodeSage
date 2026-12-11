@@ -29,6 +29,11 @@ export interface AgentRunResult {
   text: string;
   /** Что удалось (или не удалось) применить в песочнице. */
   applied: AppliedPatch[];
+  /**
+   * Разобранные, но ещё не применённые патчи. Интерфейс показывает их
+   * диффами с «Применить / Отклонить»; в режиме `apply` список совпадает с `applied`.
+   */
+  patches: CodePatch[];
 }
 
 export interface AgentRunnerOptions {
@@ -42,6 +47,12 @@ export interface AgentRunnerOptions {
   sessionId?: string;
   /** Контур: определяет промпт, набор инструментов и то, применяются ли патчи сразу. */
   contour?: ContourId;
+  /**
+   * Что делать с патчами: `apply` — писать в песочницу сразу (поведение по
+   * умолчанию), `propose` — вернуть их вызывающему коду, чтобы человек нажал
+   * «Применить». В контуре `fileAccess: 'suggest'` патчи всегда предлагаются.
+   */
+  patchMode?: 'apply' | 'propose';
   /** Ручное ограничение раундов; больше, чем разрешает контур, не бывает. */
   maxRounds?: number;
 }
@@ -143,6 +154,7 @@ export async function runAgent({
   history = [],
   sessionId,
   contour,
+  patchMode = 'apply',
   maxRounds,
 }: AgentRunnerOptions): Promise<AgentRunResult> {
   const profile = getProfile(contour);
@@ -171,19 +183,25 @@ export async function runAgent({
       if (text) onChunk(text);
 
       const { patches } = parseAIResponse(text);
-      if (patches.length === 0) return { text, applied: [] };
+      if (patches.length === 0) return { text, applied: [], patches: [] };
 
       // Контур «с преподавателем»: патч — предложение студенту, а не готовое изменение.
       if (profile.fileAccess === 'suggest') {
         onChunk(`[patch] ${profile.title}: правки не применяются автоматически — примените их сами (${patches.length} шт.)`);
-        return { text, applied: [] };
+        return { text, applied: [], patches };
       }
 
-      return { text, applied: await applyPatches(engine, patches, onChunk) };
+      // Интерфейс воркспейса сам решает, когда писать патч в файл.
+      if (patchMode === 'propose') {
+        onChunk(`[patch] предложено правок: ${patches.length} — примените их вручную`);
+        return { text, applied: [], patches };
+      }
+
+      return { text, applied: await applyPatches(engine, patches, onChunk), patches };
     }
 
     const toolCalls = data.toolCalls ?? [];
-    if (toolCalls.length === 0) return { text: '', applied: [] };
+    if (toolCalls.length === 0) return { text: '', applied: [], patches: [] };
 
     // Модель должна увидеть свой же вызов, иначе второй запрос будет невалидным.
     messages.push({

@@ -212,6 +212,41 @@ describe('контуры в runAgent', () => {
     expect(result.applied).toEqual([]);
     expect(store['src/App.tsx']).toBe('const count = 0;');
     expect(logs.some((line) => line.includes('не применяются'))).toBe(true);
+    // Патч не теряется: интерфейс покажет его диффом с кнопкой «Применить».
+    expect(result.patches).toHaveLength(1);
+  });
+
+  it("в режиме propose не пишет файл и отдаёт патчи интерфейсу", async () => {
+    const { engine, store } = createEngine({ 'src/App.tsx': 'const count = 0;' });
+    mockChat([
+      {
+        type: 'text',
+        content: [
+          'Правка готова.',
+          '',
+          'src/App.tsx',
+          '<<<<<<< SEARCH',
+          'const count = 0;',
+          '=======',
+          'const count = 5;',
+          '>>>>>>> REPLACE',
+        ].join('\n'),
+      },
+    ]);
+
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'поставь 5',
+      onChunk: () => {},
+      patchMode: 'propose',
+    });
+
+    expect(result.applied).toEqual([]);
+    expect(result.patches).toEqual([
+      expect.objectContaining({ filePath: 'src/App.tsx', replace: 'const count = 5;' }),
+    ]);
+    expect(store['src/App.tsx']).toBe('const count = 0;');
   });
 });
 

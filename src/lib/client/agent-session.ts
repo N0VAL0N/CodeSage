@@ -1,55 +1,14 @@
 import type { AgentMessage } from '@/lib/core/agent/history';
-import { isContourId, type ContourId } from '@/lib/core/profiles';
+import { DEFAULT_CONTOUR, isContourId, type ContourId } from '@/lib/core/profiles';
 
 /**
- * Сессия агента на клиенте: идентификатор в localStorage + чтение облачной памяти.
+ * Клиентское состояние агента: выбранный контур и чтение облачной памяти.
  *
  * Сам диалог живёт в KV на сервере (src/lib/server/chat-store.ts): так история
  * переживает перезагрузку вкладки и переезд запроса на другой serverless-инстанс.
  */
 
-const STORAGE_KEY = 'codesage:agent-session';
 const CONTOUR_KEY = 'codesage:agent-contour';
-
-/** Тот же алфавит, что проверяет сервер: 32 символа без дефисов. */
-function createSessionId(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID().replace(/-/g, '');
-  }
-
-  // Safari без randomUUID — запасной вариант из Math.random.
-  return Array.from({ length: 32 }, () => Math.floor(Math.random() * 36).toString(36)).join('');
-}
-
-/** null на сервере: страница вызывается только из браузера. */
-export function getAgentSessionId(): string | null {
-  if (typeof window === 'undefined') return null;
-
-  try {
-    const existing = window.localStorage.getItem(STORAGE_KEY);
-    if (existing && /^[A-Za-z0-9_-]{6,64}$/.test(existing)) return existing;
-
-    const created = createSessionId();
-    window.localStorage.setItem(STORAGE_KEY, created);
-    return created;
-  } catch {
-    // Приватный режим: сессия живёт только в памяти вкладки.
-    return createSessionId();
-  }
-}
-
-/** «Новый чат»: новый id означает и новую историю в KV, старое уходит по TTL. */
-export function resetAgentSession(): string {
-  const created = createSessionId();
-
-  try {
-    window.localStorage.setItem(STORAGE_KEY, created);
-  } catch {
-    // ignore
-  }
-
-  return created;
-}
 
 /**
  * Контур помним между перезагрузками: смена контура — явное действие
@@ -66,12 +25,53 @@ export function loadContour(): ContourId | null {
   }
 }
 
+/**
+ * Контур как внешний стор: `useSyncExternalStore` даёт одинаковый первый рендер
+ * на сервере и клиенте (DEFAULT_CONTOUR), а сохранённый выбор подхватывает после
+ * монтирования — без setState в эффекте и без расхождения гидратации.
+ */
+const contourListeners = new Set<() => void>();
+
+/** undefined — значение ещё не читали из localStorage. */
+let cachedContour: ContourId | undefined;
+
 export function saveContour(contour: ContourId): void {
+  cachedContour = contour;
+
   try {
     window.localStorage.setItem(CONTOUR_KEY, contour);
   } catch {
     // Приватный режим: контур проживёт до перезагрузки.
   }
+
+  for (const listener of contourListeners) listener();
+}
+
+export function getContourSnapshot(): ContourId {
+  if (typeof window === 'undefined') return DEFAULT_CONTOUR;
+  cachedContour ??= loadContour() ?? DEFAULT_CONTOUR;
+  return cachedContour;
+}
+
+export function getServerContourSnapshot(): ContourId {
+  return DEFAULT_CONTOUR;
+}
+
+export function subscribeContour(listener: () => void): () => void {
+  contourListeners.add(listener);
+
+  const onStorage = (event: StorageEvent) => {
+    if (event.key !== null && event.key !== CONTOUR_KEY) return;
+    cachedContour = undefined;
+    listener();
+  };
+
+  window.addEventListener('storage', onStorage);
+
+  return () => {
+    contourListeners.delete(listener);
+    window.removeEventListener('storage', onStorage);
+  };
 }
 
 export interface RemoteHistory {

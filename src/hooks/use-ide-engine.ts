@@ -1,26 +1,83 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { CodeSageEngine } from "@/lib/ide/engine";
+import {
+  ensureFolderPermission,
+  isFolderAccessSupported,
+  loadFolderHandle,
+  pickWorkspaceFolder,
+  readFolder,
+  saveFolderHandle,
+  writeFolder,
+  type DirectoryHandleLike,
+} from "@/lib/ide/folder-access";
+import {
+  buildSnapshot,
+  clearWorkspace,
+  isWorkspacePath,
+  loadWorkspace,
+  saveWorkspace,
+} from "@/lib/ide/persistence";
+import type { CodeSageEngine, GitCommitInfo, GitFileStatus } from "@/lib/ide/engine";
 import type { ProjectSourceFile } from "@/lib/client/project-source";
 import type { CommandResult, IdeStatus } from "@/lib/ide/types";
 
 const IDLE_STATUS: IdeStatus = { isReady: false, isRunning: false, error: null };
 
+export interface SnapshotInfo {
+  savedAt: number;
+  files: number;
+  /** false — localStorage недоступен или переполнен: проект живёт только в памяти. */
+  saved: boolean;
+}
+
+export interface BootstrapResult {
+  /** Откуда взялись файлы: из сессии проекта, из снимка в браузере или ниоткуда. */
+  source: "project" | "snapshot" | "empty";
+  loaded: number;
+  skipped: string[];
+}
+
+export interface FolderImportResult {
+  name: string;
+  loaded: number;
+  skipped: number;
+}
+
+export interface FolderSaveResult {
+  written: number;
+  failed: number;
+}
+
+/** Всё содержимое виртуальной ФС парами «путь — содержимое» (без служебных каталогов). */
+function dump(engine: CodeSageEngine): Array<[string, string]> {
+  return engine
+    .getAllFiles()
+    .filter((path) => isWorkspacePath(path))
+    .map((path) => [path, engine.readFileSync(path) ?? ""]);
+}
+
 /**
  * Мост между React и самописным движком IDE (VFS + esbuild-wasm).
  *
- * Движок тянется динамическим импортом: 12 МБ wasm и код сборщика не попадают
- * в начальный бандл страницы, пока пользователь не откроет песочницу.
+ * Кроме запуска кода хук отвечает за то, чтобы работа не пропадала: снимок в
+ * localStorage, папка на диске через File System Access API и git-чекпоинты в
+ * той же виртуальной ФС. Сам движок тянется динамическим импортом — 12 МБ wasm
+ * не попадают в начальный бандл страницы.
  */
 export function useIdeEngine() {
   const engineRef = useRef<CodeSageEngine | null>(null);
+  const folderRef = useRef<DirectoryHandleLike | null>(null);
   const [status, setStatus] = useState<IdeStatus>(IDLE_STATUS);
   const [files, setFiles] = useState<string[]>([]);
   const [logs, setLogs] = useState<string[]>([]);
   const [preview, setPreview] = useState<string | null>(null);
   const [isBuilding, setIsBuilding] = useState(false);
+  const [snapshotInfo, setSnapshotInfo] = useState<SnapshotInfo | null>(null);
+  const [folderName, setFolderName] = useState<string | null>(null);
+  const [changes, setChanges] = useState<GitFileStatus[]>([]);
+  const [commits, setCommits] = useState<GitCommitInfo[]>([]);
 
   const appendLog = useCallback((line: string) => {
     setLogs((previous) => [...previous, line]);
@@ -37,20 +94,182 @@ export function useIdeEngine() {
   }, []);
 
   const syncFiles = useCallback((engine: CodeSageEngine) => {
-    setFiles(engine.getAllFiles());
+    // .git после чекпоинта тоже лежит в VFS, но в списке файлов ему не место.
+    setFiles(engine.getAllFiles().filter((path) => isWorkspacePath(path)));
   }, []);
 
-  const loadFiles = useCallback(
-    async (incoming: readonly ProjectSourceFile[]) => {
+  // Папка, выбранная в прошлый раз, помнится в IndexedDB: разрешение спросим при записи.
+  useEffect(() => {
+    let cancelled = false;
+
+    void (async () => {
+      const handle = await loadFolderHandle();
+      if (cancelled || !handle) return;
+      folderRef.current = handle;
+      setFolderName(handle.name);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  /**
+   * Наполнение песочницы: исходники импортированного проекта важнее снимка —
+   * если они есть, работаем с ними, иначе поднимаем проект из localStorage.
+   */
+  const bootstrap = useCallback(
+    async (sources: readonly ProjectSourceFile[]): Promise<BootstrapResult> => {
       const engine = await ensureEngine();
-      for (const file of incoming) {
-        await engine.writeFile(file.path, file.content);
+
+      if (sources.length > 0) {
+        for (const file of sources) {
+          await engine.writeFile(file.path, file.content);
+        }
+        syncFiles(engine);
+        appendLog(`Загружено файлов из проекта: ${sources.length}`);
+        return { source: "project", loaded: sources.length, skipped: [] };
+      }
+
+      const snapshot = loadWorkspace();
+      const entries = snapshot ? Object.entries(snapshot.files) : [];
+
+      if (!snapshot || entries.length === 0) {
+        syncFiles(engine);
+        appendLog("Песочница пуста: исходников в памяти нет и снимка в браузере тоже.");
+        return { source: "empty", loaded: 0, skipped: [] };
+      }
+
+      for (const [path, content] of entries) {
+        await engine.writeFile(path, content);
       }
       syncFiles(engine);
-      appendLog(`Загружено файлов в песочницу: ${incoming.length}`);
+      setSnapshotInfo({ savedAt: snapshot.savedAt, files: entries.length, saved: true });
+      appendLog(`Проект восстановлен из снимка: ${entries.length} файлов`);
+      return { source: "snapshot", loaded: entries.length, skipped: [] };
     },
     [appendLog, ensureEngine, syncFiles],
   );
+
+  /** Снимок в localStorage: правки переживают перезагрузку вкладки. */
+  const persist = useCallback(
+    (reason: string): SnapshotInfo | null => {
+      const engine = engineRef.current;
+      if (!engine) return null;
+
+      const { snapshot, skipped } = buildSnapshot(dump(engine));
+      const count = Object.keys(snapshot.files).length;
+      const saved = saveWorkspace(snapshot);
+      const info: SnapshotInfo = { savedAt: snapshot.savedAt, files: count, saved };
+      setSnapshotInfo(info);
+
+      appendLog(
+        saved
+          ? `Снимок «${reason}»: ${count} файлов в браузере`
+          : `Снимок «${reason}» не сохранился: localStorage недоступен или переполнен (${count} файлов только в памяти)`,
+      );
+      if (skipped.length > 0) {
+        appendLog(`В снимок не вошли: ${skipped.slice(0, 5).join(", ")}`);
+      }
+
+      return info;
+    },
+    [appendLog],
+  );
+
+  /** Импорт папки с диска: читаем только текст, служебные каталоги пропускаем. */
+  const openFolder = useCallback(async (): Promise<FolderImportResult | null> => {
+    if (!isFolderAccessSupported()) {
+      appendLog("Браузер не поддерживает доступ к папкам (нужен Chrome или Edge).");
+      return null;
+    }
+
+    const handle = await pickWorkspaceFolder();
+    if (!handle) {
+      appendLog("Открытие папки отменено.");
+      return null;
+    }
+
+    if (!(await ensureFolderPermission(handle, "readwrite"))) {
+      appendLog("Браузер не выдал разрешение на запись в папку.");
+      return null;
+    }
+
+    const { files: incoming, skipped } = await readFolder(handle);
+    const entries = Object.entries(incoming);
+    const engine = await ensureEngine();
+
+    for (const [path, content] of entries) {
+      await engine.writeFile(path, content);
+    }
+
+    syncFiles(engine);
+    folderRef.current = handle;
+    setFolderName(handle.name);
+    await saveFolderHandle(handle);
+
+    appendLog(
+      `Папка «${handle.name}»: загружено ${entries.length} файлов` +
+        (skipped.length > 0 ? `, пропущено ${skipped.length}` : ""),
+    );
+    persist("Импорт папки");
+
+    return { name: handle.name, loaded: entries.length, skipped: skipped.length };
+  }, [appendLog, ensureEngine, persist, syncFiles]);
+
+  /** Запись правок обратно в папку: именно это делает воркспейс настоящим редактором. */
+  const saveFolder = useCallback(async (): Promise<FolderSaveResult | null> => {
+    const handle = folderRef.current;
+    if (!handle) {
+      appendLog("Папка не подключена: сначала «Открыть папку».");
+      return null;
+    }
+
+    if (!(await ensureFolderPermission(handle, "readwrite"))) {
+      appendLog("Нет разрешения на запись — браузер спросит его при следующем сохранении.");
+      return null;
+    }
+
+    const engine = await ensureEngine();
+    const files = Object.fromEntries(dump(engine).filter(([path]) => isWorkspacePath(path)));
+    const { written, failed } = await writeFolder(handle, files);
+
+    appendLog(
+      `Записано в «${handle.name}»: ${written.length} файлов` +
+        (failed.length > 0 ? `, ошибок ${failed.length}: ${failed.slice(0, 3).join(", ")}` : ""),
+    );
+
+    return { written: written.length, failed: failed.length };
+  }, [appendLog, ensureEngine]);
+
+  const syncGit = useCallback(async (engine: CodeSageEngine) => {
+    const [nextChanges, nextCommits] = await Promise.all([
+      engine.gitChanges(),
+      engine.gitCommits(),
+    ]);
+    setChanges(nextChanges);
+    setCommits(nextCommits);
+  }, []);
+
+  const refreshGit = useCallback(async () => {
+    const engine = await ensureEngine();
+    await syncGit(engine);
+  }, [ensureEngine, syncGit]);
+
+  /** Git-чекпоинт: коммит в виртуальной ФС песочницы, а не в чужом репозитории. */
+  const checkpoint = useCallback(
+    async (message: string): Promise<CommandResult> => {
+      const engine = await ensureEngine();
+      const result = await engine.gitCommit(message);
+      appendLog(`git: ${result.output}`);
+      await syncGit(engine);
+      persist("чекпоинт");
+      return result;
+    },
+    [appendLog, ensureEngine, persist, syncGit],
+  );
+
+  const getEngine = useCallback(() => ensureEngine(), [ensureEngine]);
 
   const readFile = useCallback(
     async (path: string): Promise<string> => {
@@ -99,12 +318,17 @@ export function useIdeEngine() {
     }
   }, [appendLog, ensureEngine]);
 
+  /** Сброс песочницы: виртуальная ФС и снимок чисты, папка на диске остаётся подключённой. */
   const reset = useCallback(() => {
     engineRef.current = null;
+    clearWorkspace();
     setStatus(IDLE_STATUS);
     setFiles([]);
     setLogs([]);
     setPreview(null);
+    setSnapshotInfo(null);
+    setChanges([]);
+    setCommits([]);
   }, []);
 
   return {
@@ -113,7 +337,17 @@ export function useIdeEngine() {
     logs,
     preview,
     isBuilding,
-    loadFiles,
+    snapshotInfo,
+    folderName,
+    changes,
+    commits,
+    bootstrap,
+    persist,
+    openFolder,
+    saveFolder,
+    checkpoint,
+    refreshGit,
+    getEngine,
     readFile,
     writeFile,
     run,
@@ -122,3 +356,6 @@ export function useIdeEngine() {
     appendLog,
   };
 }
+
+export type IdeEngineApi = ReturnType<typeof useIdeEngine>;
+

@@ -2,8 +2,10 @@ import { VirtualFileSystem } from './vfs';
 import { buildProject, initCompiler } from './compiler';
 import { createPreviewHtml } from './runtime';
 import { runShellCommand } from './shell';
-import { GitEngine } from './git-engine';
+import { GitEngine, type GitCommitInfo, type GitFileStatus } from './git-engine';
 import type { IdeStatus, CommandResult } from './types';
+
+export type { GitCommitInfo, GitFileStatus };
 
 function toMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -152,6 +154,15 @@ export class CodeSageEngine {
 
     const lines = commits.map((commit) => `${commit.shortOid} ${commit.message}`);
     return { exitCode: 0, output: lines.join('\n') };
+  }
+
+  /** Структурированные данные для панели «История»: текст в лог — не единственный вывод. */
+  async gitChanges(): Promise<GitFileStatus[]> {
+    return this.getGit().status();
+  }
+
+  async gitCommits(depth = 10): Promise<GitCommitInfo[]> {
+    return this.getGit().log(depth);
   }
 
 }

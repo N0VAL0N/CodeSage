@@ -10,6 +10,12 @@ const nextConfig: NextConfig = {
     "/api/**": ["./public/wasm/**"],
   },
 
+  // Старая техническая страница жила по адресу /playground. Ссылки в закладках
+  // продолжают работать: постоянный редирект ведёт в настоящий воркспейс.
+  async redirects() {
+    return [{ source: "/playground", destination: "/project", permanent: true }];
+  },
+
   turbopack: {
     resolveAlias: {
       // Заставляем Turbopack игнорировать Node.js модули, которые тянет memfs
