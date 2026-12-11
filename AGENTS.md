@@ -25,6 +25,7 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 | `DEEPSEEK_API_KEY` | LLM-роуты (`/api/agent/chat`, `/api/mentor/chat`, план) | роут отвечает понятной ошибкой, память работает |
 | `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` (или `KV_REST_API_URL` + `KV_REST_API_TOKEN`) | история чата и факты памяти в проде | память живёт на инстанс (в лог уходит предупреждение) |
 | `AGENT_CHAT_RATE_LIMIT`, `MENTOR_CHAT_RATE_LIMIT`, `AGENT_HISTORY_RATE_LIMIT` | лимит запросов в минуту (по умолчанию 20/30/60) | значения по умолчанию |
+| `BROWSER_AGENT_RATE_LIMIT` | сценарии предпросмотра в минуту (`/api/agent/browser`, по умолчанию 12) | значение по умолчанию |
 | `DATABASE_URL` | Postgres (Neon) для аккаунтов, классов и лицензий (`src/db/*`, `/api/billing/activate`) | биллинг отвечает 503, остальной продукт работает |
 | `CODESAGE_DEV_USER_ID` | локальная проверка активации ключа без входа (только вне продакшена) | `/api/billing/activate` отвечает 401 |
 
@@ -34,6 +35,7 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 
 - Кэш-префикс — инвариант: первый system-месседж (`contextPayload.cachePrefix`) не меняется никогда, второй — `buildSystemInstruction(profile)` из `src/lib/core/profiles/instruction.ts`; правка текста промпта меняет префикс у всех контуров, поэтому такие изменения — отдельным коммитом.
 - Контур — это данные: новый режим = запись в `src/lib/core/profiles/registry.ts`, а не `if` в роуте. Список инструментов фильтрует только сервер (`filterTools`), клиентский `contour` — не более чем запрос.
+- DOM-агент — план-harness: модель вызывается **дважды** на сценарий (`/api/agent/browser`, `mode: plan` и `mode: report`), шаги исполняет `runBrowserPlan` в клиенте. Не превращай `click`/`type`/`assert` в `tool_calls` модели: каждый такой шаг — отдельный платный раунд. Лимиты (`MAX_PLAN_STEPS`, `SNAPSHOT_MAX_CHARS`, `STEP_MAX_CHARS`) живут в `src/lib/ide/browser/protocol.ts` и обрезаются и на клиенте, и в роуте.
 - Ключи провайдеров и KV-токены — только серверные модули (`src/lib/server/*`, route handlers). В `"use client"` им нельзя попадать даже транзитом.
 - `wasm`-файлы (`public/wasm`, `public/esbuild`) генерируются `scripts/sync-wasm.js` и не коммитятся.
 - Песочница — `memfs`: удаление файлов не поддерживается, каталоги создаются через `VirtualFileSystem.writeFile`.
