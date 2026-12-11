@@ -14,7 +14,7 @@
 - **Воркспейс `/project`:** импорт → скелет → план → наставник/агент → песочница. В шапке — контур, папка на диске («Открыть папку» / «Записать в папку» через File System Access API), в панели — табы «Наставник / Агент», инлайн-диффы с «Применить / Отклонить» и git-чекпоинты. `/playground` удалён: 308 на `/project`.
 - **Аккаунты и лицензии (B2B-заготовка):** Postgres (Neon) + Drizzle. Таблицы `users`, `classes`, `class_members`, `assignments`, `submissions`, `organizations`, `org_licenses`, `activation_keys` (`src/db/schema.ts`). Клиент БД ленивый — сборка не падает без `DATABASE_URL`. Ключи вуза печатает `npm run keys:generate`, активирует `POST /api/billing/activate` (same-origin, rate limit, без входа — 401, потому что привязывать лицензию к заглушке нельзя).
 - **Учебный контур:** маршрут лежит в `src/content/curriculum/` (5 юнитов, 15 шагов, `check`/`xp` у каждого шага), план сессии — в KV (`plan:{sessionId}`, TTL 7 дней, `src/lib/core/plan/repository.ts` + `src/lib/server/plan-store.ts`), попытки хранятся на шаге и подключены к `/api/mentor/chat` (уровни 1–5 из `src/content/tutor/hints.ts` уходят в `buildStudentDynamicPrompt`), на `/app` видны уровень, XP, стрик и следующий шаг.
-- **Чего нет:** входа в аккаунт (поэтому активация отвечает 401), стрима ответа в UI, чекпоинтов, MCP, индекса репозитория, DOM-агента, e2e, push в настоящий GitHub.
+- **Чего нет:** входа в аккаунт (поэтому активация отвечает 401), стрима ответа агента в UI, автоматических чекпоинтов с откатом (ручной чекпоинт в песочнице уже есть), MCP, индекса репозитория, DOM-агента, e2e, push в настоящий GitHub.
 
 ---
 
