@@ -1,4 +1,5 @@
 import type { CodeSageEngine } from '../engine';
+import { executeSearchTool } from './search';
 
 function asText(value: unknown): string {
   return typeof value === 'string' ? value : '';
@@ -73,6 +74,12 @@ export async function executeIdeTool(
       case "git_log": {
         const res = await engine.gitLog();
         return res.output;
+      }
+
+      case "search_code": {
+        const query = asText(args.query);
+        if (!query) return 'Ошибка: не указан query.';
+        return executeSearchTool({ query }, engine);
       }
 
       default:
