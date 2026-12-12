@@ -44,8 +44,8 @@ npm run dev                  # http://localhost:3000
 | `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` (или `KV_REST_API_URL` + `KV_REST_API_TOKEN`) | история чата, факты памяти, квота | память живёт на инстанс, в лог идёт предупреждение |
 | `FREE_DAILY_TOKENS`, `PRO_DAILY_TOKENS` | дневная квота токенов (сейчас 100k для обоих тарифов) | значения по умолчанию |
 | `AGENT_CHAT_RATE_LIMIT`, `MENTOR_CHAT_RATE_LIMIT`, `AGENT_HISTORY_RATE_LIMIT`, `BROWSER_AGENT_RATE_LIMIT` | лимиты запросов в минуту (20 / 30 / 60 / 12) | значения по умолчанию |
-| `AUTH_RATE_LIMIT`, `CLASSES_RATE_LIMIT` | попытки входа/регистрации и запросы классов в минуту (10 / 30) | значения по умолчанию |
-| `DATABASE_URL` | Postgres (Neon): аккаунты, сессии, классы, лицензии | вход, классы и биллинг отвечают 503, остальное работает |
+| `AUTH_RATE_LIMIT`, `CLASSES_RATE_LIMIT`, `PROGRESS_RATE_LIMIT` | попытки входа/регистрации, запросы классов и прогресса в минуту (10 / 30 / 60) | значения по умолчанию |
+| `DATABASE_URL` | Postgres (Neon): аккаунты, сессии, прогресс (`learning_progress`), классы, лицензии | вход, классы, биллинг и синхронизация прогресса отвечают 503, остальное работает |
 | `CODESAGE_DEV_USER_ID` | активация ключа и квота без входа (только вне продакшена) | `/api/billing/activate` отвечает 401 |
 
 ## Скрипты
@@ -53,7 +53,7 @@ npm run dev                  # http://localhost:3000
 | Команда | Что делает |
 |---|---|
 | `npm run dev` / `npm run build` / `npm run start` | обычный цикл Next.js (wasm синхронизируется в `predev`/`prebuild`) |
-| `npm test` / `npm run test:watch` | Vitest: сейчас **46 файлов / 352 теста** |
+| `npm test` / `npm run test:watch` | Vitest: сейчас **46 файлов / 355 тестов** |
 | `npm run lint` | ESLint |
 | `npm run test:cache` | проверка кэш-префиксов промптов |
 | `npm run db:push` / `npm run db:studio` | миграции и студия Drizzle (читают `.env.local`) |
@@ -70,6 +70,7 @@ npm run dev                  # http://localhost:3000
 ├─ контекст: скелет, диффы, ошибки ───────▶├─ /api/mentor/chat    — SSE-стрим наставника
 ├─ клиент агента: инструменты, диффы       ├─ /api/agent/history — память диалога в KV
 │  и применение патчей                     ├─ /api/plan/{next,step} — учебный план
+│                                          ├─ /api/progress      — XP, стрик, шаги (Postgres)
 └─ предпросмотр + DOM-мост (postMessage)   ├─ /api/auth/*        — вход, выход, «кто я» (сессии)
                                            ├─ /api/classes[/join] — классы и коды приглашений
                                            └─ /api/billing/activate — ключи лицензий (Postgres)
@@ -113,7 +114,7 @@ src/content              учебный маршрут 2.0 (юниты × шаг
 
 ### 12.12.2026
 
-День входа и классов. Гейт зелёный: `tsc` + `lint` + `test` (46 файлов / 352 теста) + `build`.
+День входа, классов, чата агента и прогресса в БД. Гейт зелёный: `tsc` + `lint` + `test` (46 файлов / 355 тестов) + `build`.
 
 - **Аккаунты** — `users.password_hash` и `users.plan`, таблица `sessions` (хэш токена, 30 дней,
   каскад по пользователю), scrypt через `node:crypto`, httpOnly-cookie `codesage_session`.
@@ -131,7 +132,19 @@ src/content              учебный маршрут 2.0 (юниты × шаг
 - **План как данные** — `src/lib/core/agent/planner.ts` (узлы, переходы) и `preflight.ts`
   (локальный разбор до вызова модели) без `any`: основа для канваса плана в чате.
 - **Юнит-экономика** — `src/lib/billing/pricing.ts` (юани → рубли с наценкой, peak/off-peak)
-  и `src/lib/billing/plan.ts` (лицензия → тариф квоты). Дневная норма выровнена: 100k у всех.
+  и `src/lib/billing/plan.ts` (лицензия → тариф квоты). Дневная норма выровнена: 100k у всех;
+  наценка — 1.8 (типичный раунд ≈ 0.77 ₽), окна peak/off-peak сверены с официальным прайсом.
+- **Чат агента как у наставника** — общие `src/components/chat/{ChatMessages,ChatComposer}.tsx`:
+  шаги инструментов приходят событиями (`AgentToolEvent`), `UsageMeter` и `BudgetMeter` видны
+  в обоих чатах.
+- **План работы агента** — кнопка «План» в меню и в шапке чата открывает канвас
+  (`src/components/project/PlanCanvas.tsx`); статусы обновляются локально на каждом шаге, а на
+  сервер уходит только `planDigest` (KV `codesage:plan-digest:*`) — токены и кэш не тратятся.
+- **Рабочие страницы** — `/home` со списком проектов, `/projects`, `/project/new`, `/classes`,
+  `/profile` (тариф, XP/стрик, ключ вуза) и `/settings` (тема, контур, сбросы); проекты живут в
+  `src/lib/client/projects.ts`, тема — в `src/lib/client/theme.ts`.
+- **Прогресс в БД** — таблица `learning_progress`, `/api/progress` (GET снимок, POST шаг/мерж),
+  `mergeProgress` при входе; localStorage остаётся кэшем и гостевым режимом.
 
 ### 11.12.2026
 

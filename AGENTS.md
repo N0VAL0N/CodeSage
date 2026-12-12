@@ -26,9 +26,9 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 | `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` (или `KV_REST_API_URL` + `KV_REST_API_TOKEN`) | история чата и факты памяти в проде | память живёт на инстанс (в лог уходит предупреждение) |
 | `AGENT_CHAT_RATE_LIMIT`, `MENTOR_CHAT_RATE_LIMIT`, `AGENT_HISTORY_RATE_LIMIT` | лимит запросов в минуту (по умолчанию 20/30/60) | значения по умолчанию |
 | `BROWSER_AGENT_RATE_LIMIT` | сценарии предпросмотра в минуту (`/api/agent/browser`, по умолчанию 12) | значение по умолчанию |
-| `AUTH_RATE_LIMIT`, `CLASSES_RATE_LIMIT` | вход/регистрация и классы в минуту (по умолчанию 10/30) | значения по умолчанию |
+| `AUTH_RATE_LIMIT`, `CLASSES_RATE_LIMIT`, `PROGRESS_RATE_LIMIT` | вход/регистрация, классы и прогресс в минуту (по умолчанию 10/30/60) | значения по умолчанию |
 | `FREE_DAILY_TOKENS`, `PRO_DAILY_TOKENS` | дневная квота токенов (`src/lib/server/token-budget.ts`, по умолчанию 100k/100k) | значения по умолчанию |
-| `DATABASE_URL` | Postgres (Neon) для аккаунтов, сессий, классов и лицензий (`src/db/*`) | вход, классы и биллинг отвечают 503, остальной продукт работает |
+| `DATABASE_URL` | Postgres (Neon) для аккаунтов, сессий, прогресса, классов и лицензий (`src/db/*`) | вход, классы, прогресс и биллинг отвечают 503, остальной продукт работает |
 | `CODESAGE_DEV_USER_ID` | локальная проверка активации ключа и квоты без входа (только вне продакшена) | `/api/billing/activate` отвечает 401 |
 
 **Гейт перед любым коммитом:** `npx tsc --noEmit` → `npm run lint` → `npm test` → `npm run build`.
@@ -44,5 +44,6 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 - Песочница — `memfs`: удаление файлов не поддерживается, каталоги создаются через `VirtualFileSystem.writeFile`.
 - БД: `getDb()` из `src/db` — ленивый клиент, только серверные модули. Драйвер `neon-http` не умеет интерактивные транзакции: многошаговые записи — `db.batch` или условный `UPDATE` (как в `src/lib/billing/license-logic.ts`).
 - Схема БД — `src/db/schema.ts`: таблицы + `relations()`. Без relations relational-запросы (`with: { license: true }`) типизируются как `never`.
+- Прогресс — `learning_progress` (`user_id` PK): XP, стрик и JSON-ключи шагов. Клиент держит кэш в localStorage и синхронизирует через `/api/progress`; мерж — `mergeProgress` из `src/lib/core/plan/progress.ts`.
 - Миграции/ключи: `npm run db:push`, `npm run db:studio`, `npm run keys:generate "<ВУЗ>" <мест>`; `drizzle.config.ts` читает `.env.local`.
 
