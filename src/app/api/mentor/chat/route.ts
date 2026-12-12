@@ -6,6 +6,7 @@ import {
   safeReadBudget,
 } from '@/lib/server/token-budget';
 import { billableTokens, budgetResetSeconds, isBudgetExhausted } from '@/lib/core/agent/budget';
+import { budgetActor } from '@/lib/server/auth';
 import { getPlanRepository } from '@/lib/server/plan-store';
 import { checkRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
 import { getOrRestoreSession } from '@/lib/server/session-store';
@@ -35,8 +36,10 @@ export async function POST(req: Request) {
   }
 
   // Дневная квота общая с агентом: наставник и агент тратят один бюджет.
+  // Ключ — аккаунт, если пользователь вошёл, иначе IP (см. `src/lib/server/auth.ts`).
   const budgetNow = Date.now();
-  const budget = await safeReadBudget(clientKey, { now: budgetNow });
+  const actor = await budgetActor(req);
+  const budget = await safeReadBudget(actor.key, { plan: actor.plan, now: budgetNow });
 
   if (budget && isBudgetExhausted(budget)) {
     return new Response(budgetExhaustedMessage(budget, budgetNow), {
@@ -120,7 +123,8 @@ export async function POST(req: Request) {
 
               // Квоту списываем по факту: заголовки уже отправлены, поэтому
               // остаток уходит отдельным событием SSE.
-              const charged = await safeChargeBudget(clientKey, billableTokens(counters), {
+              const charged = await safeChargeBudget(actor.key, billableTokens(counters), {
+                plan: actor.plan,
                 now: Date.now(),
               });
 

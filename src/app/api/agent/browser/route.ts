@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import OpenAI from 'openai';
 import { checkRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
+import { budgetActor, type BudgetActor } from '@/lib/server/auth';
 import {
   budgetExhaustedMessage,
   safeChargeBudget,
@@ -58,7 +59,7 @@ function asText(value: unknown, limit: number): string {
  */
 async function chargeCall(
   response: OpenAI.Chat.Completions.ChatCompletion,
-  clientKey: string,
+  actor: BudgetActor,
 ): Promise<void> {
   const usage = response.usage;
   if (!usage) return;
@@ -66,13 +67,14 @@ async function chargeCall(
   const deepseek = usage as DeepSeekUsage;
 
   await safeChargeBudget(
-    clientKey,
+    actor.key,
     billableTokens({
       promptTokens: usage.prompt_tokens,
       completionTokens: usage.completion_tokens,
       cacheHitTokens: deepseek.prompt_cache_hit_tokens ?? 0,
       cacheMissTokens: deepseek.prompt_cache_miss_tokens ?? 0,
     }),
+    { plan: actor.plan },
   );
 }
 
@@ -92,7 +94,8 @@ export async function POST(req: Request) {
 
   // Дневная квота общая со всеми LLM-роутами: сценарии — тоже платные вызовы.
   const budgetNow = Date.now();
-  const budget = await safeReadBudget(clientKey, { now: budgetNow });
+  const actor = await budgetActor(req);
+  const budget = await safeReadBudget(actor.key, { plan: actor.plan, now: budgetNow });
 
   if (budget && isBudgetExhausted(budget)) {
     return NextResponse.json(
@@ -135,7 +138,7 @@ export async function POST(req: Request) {
       });
 
       const content = response.choices[0].message.content ?? '';
-      await chargeCall(response, clientKey);
+      await chargeCall(response, actor);
       // Разбираем на сервере: клиент не должен доверять формату ответа модели.
       return NextResponse.json({ plan: parseBrowserPlan(content) });
     }
@@ -164,7 +167,7 @@ export async function POST(req: Request) {
       });
 
       const report = (response.choices[0].message.content ?? '').trim();
-      await chargeCall(response, clientKey);
+      await chargeCall(response, actor);
 
       return NextResponse.json({ report });
     }

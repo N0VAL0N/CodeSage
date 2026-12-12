@@ -13,6 +13,7 @@ import {
   type AgentMessage,
 } from '@/lib/core/agent/history';
 import { checkRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
+import { budgetActor } from '@/lib/server/auth';
 import {
   budgetExhaustedMessage,
   safeChargeBudget,
@@ -155,10 +156,11 @@ export async function POST(req: Request) {
 
   // Дневная квота: раунды больше не ограничивают работу (6–10 шагов), поэтому
   // деньги стережёт бюджет. Проверяем до вызова модели — иначе отказ стоил бы
-  // ещё одного платного запроса. KV недоступен → работаем без квоты (`null`).
+  // ещё одного платного запроса. Ключ: аккаунт или IP гостя. KV недоступен →
+  // работаем без квоты (`null`), но не без ключа.
   const budgetNow = Date.now();
-  const budgetClient = getClientKey(req);
-  const budget = await safeReadBudget(budgetClient, { now: budgetNow });
+  const actor = await budgetActor(req);
+  const budget = await safeReadBudget(actor.key, { plan: actor.plan, now: budgetNow });
 
   if (budget && isBudgetExhausted(budget)) {
     return NextResponse.json(
@@ -230,8 +232,9 @@ export async function POST(req: Request) {
     // Списываем фактический расход этого раунда: в квоту идут промахи кэша и
     // ответ модели, попадания в кэш не считаются (они в 50 раз дешевле).
     const charged = await safeChargeBudget(
-      budgetClient,
+      actor.key,
       billableTokens(toUsageCounters(response.usage)),
+      { plan: actor.plan },
     );
     const budgetField = charged ? { budget: charged } : {};
 
