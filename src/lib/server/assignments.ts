@@ -1,4 +1,4 @@
-import { and, count, desc, eq, inArray } from 'drizzle-orm';
+import { and, count, desc, eq, inArray, ne } from 'drizzle-orm';
 
 import { getDb } from '@/db';
 import { assignments, classMembers, classes, submissions, users } from '@/db/schema';
@@ -11,8 +11,15 @@ import {
   type AssignmentFile,
   type HiddenTest,
 } from '@/lib/classes/assignment-logic';
+import {
+  parseSubmissionReport,
+  summarizeHiddenTests,
+  type HiddenTestResult,
+  type SubmissionReport,
+} from '@/lib/classes/test-results';
 import type { ClassRole } from '@/lib/classes/logic';
 import type { AssignmentPolicy } from '@/lib/core/profiles/assignment';
+import type { HiddenTestRun } from '@/lib/server/hidden-tests';
 
 /**
  * Задания класса: Postgres.
@@ -44,6 +51,8 @@ export interface AssignmentSummary {
   /** Преподаватель: сколько работ сдано из числа студентов класса. */
   submittedCount?: number;
   students?: number;
+  /** Студент: статус последней попытки — `passed`, `failed`, `submitted` или null. */
+  lastStatus?: string | null;
 }
 
 export interface AssignmentDetail extends AssignmentSummary {
@@ -58,11 +67,26 @@ export interface SubmissionSummary {
   studentName: string | null;
   studentEmail: string;
   status: string;
+  /** `false` только у попытки, где скрытые тесты не прошли. */
+  passed: boolean;
   files: number;
+  testsPassed: number;
+  testsTotal: number;
   submittedAt: string;
 }
 
-export type AssignmentErrorCode = 'invalid' | 'not_found' | 'forbidden';
+export interface SubmissionReportDetail extends Omit<SubmissionSummary, 'files'> {
+  files: AssignmentFile[];
+  report: SubmissionReport;
+}
+
+export interface SubmissionOutcome extends Omit<AssignmentSummary, 'tests'> {
+  status: string;
+  passed: boolean;
+  tests: HiddenTestResult[];
+}
+
+export type AssignmentErrorCode = 'invalid' | 'not_found' | 'forbidden' | 'unavailable';
 
 export class AssignmentError extends Error {
   readonly code: AssignmentErrorCode;
@@ -90,6 +114,29 @@ function parseTests(raw: string | null | undefined): HiddenTest[] {
   } catch {
     return [];
   }
+}
+
+function parseStoredReport(raw: string | null | undefined): SubmissionReport {
+  try {
+    return parseSubmissionReport(JSON.parse(raw ?? '{}')) ?? { tests: [] };
+  } catch {
+    return { tests: [] };
+  }
+}
+
+/**
+ * Скрытые тесты для исполнения. `getAssignment` отдаёт их только преподавателю,
+ * а сдающему нужен сам прогон — читаем отдельным запросом после проверки членства.
+ */
+async function loadHiddenTests(assignmentId: string): Promise<HiddenTest[]> {
+  const db = getDb();
+  const [row] = await db
+    .select({ hiddenTests: assignments.hiddenTests })
+    .from(assignments)
+    .where(eq(assignments.id, assignmentId))
+    .limit(1);
+
+  return parseTests(row?.hiddenTests);
 }
 
 function summaryOf(row: {
@@ -179,7 +226,7 @@ export async function listMyAssignments(userId: string, classId?: string): Promi
     db
       .select({ assignmentId: submissions.assignmentId, total: count() })
       .from(submissions)
-      .where(inArray(submissions.assignmentId, ids))
+      .where(and(inArray(submissions.assignmentId, ids), ne(submissions.status, 'failed')))
       .groupBy(submissions.assignmentId),
     db
       .select({ classId: classMembers.classId, total: count() })
@@ -206,10 +253,13 @@ export async function listMyAssignments(userId: string, classId?: string): Promi
     }
 
     const own = myByAssignment.get(row.id);
+    const accepted = Boolean(own && own.status !== 'failed');
+
     return {
       ...summary,
-      submitted: Boolean(own),
+      submitted: accepted,
       submittedAt: own ? own.submittedAt.toISOString() : null,
+      lastStatus: own?.status ?? null,
     };
   });
 }
@@ -322,12 +372,19 @@ export async function getAssignment(userId: string, assignmentId: string): Promi
   return detail;
 }
 
-/** Сдача работы: одна строка на студента, повторная сдача перезаписывает. */
+/**
+ * Сдача работы: сначала скрытые тесты, потом запись.
+ *
+ * Прогон идёт до `INSERT`: сдача с проваленными тестами сохраняется как
+ * `failed` (преподаватель видит попытку и отчёт), но не считается сданной.
+ * Ошибка самого проверщика — `unavailable` и 503: это не вина студента.
+ */
 export async function submitAssignment(
   userId: string,
   assignmentId: string,
   rawFiles: unknown,
-): Promise<AssignmentSummary> {
+  rawReport?: unknown,
+): Promise<SubmissionOutcome> {
   const detail = await getAssignment(userId, assignmentId);
 
   if (detail.role !== 'student') {
@@ -352,8 +409,46 @@ export async function submitAssignment(
     throw new AssignmentError('invalid', `Файл ${file.path} не входит в задание.`);
   }
 
-  const db = getDb();
+  const tests = await loadHiddenTests(assignmentId);
+  let outcome: HiddenTestRun;
+
+  try {
+    // Ленивый импорт: проверщик тянет esbuild-wasm. Агент и список заданий
+    // импортируют этот модуль, но им esbuild не нужен и он не должен попадать
+    // в их serverless-функции.
+    const { runHiddenTests } = await import('@/lib/server/hidden-tests');
+    outcome = await runHiddenTests(files.value, tests);
+  } catch (error: unknown) {
+    if (error instanceof Error && error.name === 'HiddenTestRunnerError') {
+      throw new AssignmentError('unavailable', error.message);
+    }
+    if (error instanceof Error && /hidden-tests|esbuild-wasm|Cannot find module/i.test(error.message)) {
+      throw new AssignmentError(
+        'unavailable',
+        'Проверка скрытых тестов недоступна: сервер не смог загрузить esbuild-wasm.',
+      );
+    }
+    throw error;
+  }
+
   const now = new Date();
+  const status = outcome.tests.length === 0 ? 'submitted' : outcome.passed ? 'passed' : 'failed';
+  const passed = status !== 'failed';
+
+  const clientReport = parseSubmissionReport(rawReport) ?? { source: 'client' as const };
+  const report: SubmissionReport = {
+    ...clientReport,
+    tests: outcome.tests,
+    checkedAt: now.toISOString(),
+    source: 'server',
+  };
+  // Заметку о сборке пишет только сервер: клиентская не должна попасть к преподавателю.
+  if (outcome.notes.length > 0) report.note = outcome.notes.join('\n');
+  else delete report.note;
+
+  const serializedFiles = JSON.stringify(files.value);
+
+  const db = getDb();
 
   await db
     .insert(submissions)
@@ -361,16 +456,30 @@ export async function submitAssignment(
       assignmentId,
       studentId: userId,
       code: '',
-      files: JSON.stringify(files.value),
-      status: 'submitted',
+      files: serializedFiles,
+      report: JSON.stringify(report),
+      status,
       submittedAt: now,
     })
     .onConflictDoUpdate({
       target: [submissions.assignmentId, submissions.studentId],
-      set: { files: JSON.stringify(files.value), status: 'submitted', submittedAt: now },
+      set: {
+        files: serializedFiles,
+        report: JSON.stringify(report),
+        status,
+        submittedAt: now,
+      },
     });
 
-  return { ...detail, submitted: true, submittedAt: now.toISOString() };
+  return {
+    ...detail,
+    submitted: passed,
+    submittedAt: now.toISOString(),
+    lastStatus: status,
+    status,
+    passed,
+    tests: outcome.tests,
+  };
 }
 
 /** Работы по заданию — только преподавателю класса. */
@@ -392,6 +501,7 @@ export async function listSubmissions(
       studentEmail: users.email,
       status: submissions.status,
       files: submissions.files,
+      report: submissions.report,
       submittedAt: submissions.submittedAt,
     })
     .from(submissions)
@@ -399,15 +509,71 @@ export async function listSubmissions(
     .where(eq(submissions.assignmentId, assignmentId))
     .orderBy(desc(submissions.submittedAt));
 
-  return rows.map((row) => ({
+  return rows.map((row) => {
+    const report = parseStoredReport(row.report);
+    const summary = summarizeHiddenTests(report.tests);
+
+    return {
+      id: row.id,
+      studentId: row.studentId,
+      studentName: row.studentName,
+      studentEmail: row.studentEmail,
+      status: row.status,
+      passed: row.status !== 'failed',
+      files: parseFiles(row.files).length,
+      testsPassed: summary.passed,
+      testsTotal: summary.total,
+      submittedAt: row.submittedAt.toISOString(),
+    };
+  });
+}
+
+/** Полный отчёт по одной сдаче — только преподавателю класса. */
+export async function getSubmissionReport(
+  userId: string,
+  assignmentId: string,
+  submissionId: string,
+): Promise<SubmissionReportDetail> {
+  const detail = await getAssignment(userId, assignmentId);
+  if (detail.role !== 'teacher') {
+    throw new AssignmentError('forbidden', 'Отчёт видит только преподаватель класса.');
+  }
+
+  const db = getDb();
+  const [row] = await db
+    .select({
+      id: submissions.id,
+      studentId: submissions.studentId,
+      studentName: users.name,
+      studentEmail: users.email,
+      status: submissions.status,
+      files: submissions.files,
+      report: submissions.report,
+      submittedAt: submissions.submittedAt,
+    })
+    .from(submissions)
+    .innerJoin(users, eq(submissions.studentId, users.id))
+    .where(and(eq(submissions.id, submissionId), eq(submissions.assignmentId, assignmentId)))
+    .limit(1);
+
+  if (!row) throw new AssignmentError('not_found', 'Сдача не найдена.');
+
+  const report = parseStoredReport(row.report);
+  const summary = summarizeHiddenTests(report.tests);
+
+  return {
     id: row.id,
     studentId: row.studentId,
     studentName: row.studentName,
     studentEmail: row.studentEmail,
     status: row.status,
-    files: parseFiles(row.files).length,
+    passed: row.status !== 'failed',
+    files: parseFiles(row.files),
+    testsPassed: summary.passed,
+    testsTotal: summary.total,
     submittedAt: row.submittedAt.toISOString(),
-  }));
+    report,
+  };
 }
 
 /**

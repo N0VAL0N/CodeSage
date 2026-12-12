@@ -197,6 +197,14 @@ export function ClassesPanel() {
               <p className="mt-2 text-xs text-muted-foreground">
                 Код: <span className="font-mono text-foreground">{item.inviteCode}</span>
               </p>
+              {item.role === "teacher" ? (
+                <Link
+                  href={`/classes/${item.id}/admin`}
+                  className="mt-2 inline-block text-xs text-foreground underline underline-offset-4"
+                >
+                  Помощник преподавателя →
+                </Link>
+              ) : null}
             </li>
           ))}
         </ul>

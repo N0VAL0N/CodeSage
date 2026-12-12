@@ -22,10 +22,11 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 
 | Переменная | Зачем | Без неё |
 |---|---|---|
-| `DEEPSEEK_API_KEY` | LLM-роуты (`/api/agent/chat`, `/api/mentor/chat`, план) | роут отвечает понятной ошибкой, память работает |
+| `DEEPSEEK_API_KEY` | LLM-роуты (`/api/agent/chat`, `/api/mentor/chat`, план, `/api/lessons/generate`) | роут отвечает понятной ошибкой, память работает |
 | `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` (или `KV_REST_API_URL` + `KV_REST_API_TOKEN`) | история чата и факты памяти в проде | память живёт на инстанс (в лог уходит предупреждение) |
 | `AGENT_CHAT_RATE_LIMIT`, `MENTOR_CHAT_RATE_LIMIT`, `AGENT_HISTORY_RATE_LIMIT` | лимит запросов в минуту (по умолчанию 20/30/60) | значения по умолчанию |
 | `BROWSER_AGENT_RATE_LIMIT` | сценарии предпросмотра в минуту (`/api/agent/browser`, по умолчанию 12) | значение по умолчанию |
+| `LESSONS_RATE_LIMIT` | генерация черновиков заданий в минуту (`/api/lessons/generate`, по умолчанию 10) | значение по умолчанию |
 | `AUTH_RATE_LIMIT`, `CLASSES_RATE_LIMIT`, `PROGRESS_RATE_LIMIT` | вход/регистрация, классы и задания, прогресс в минуту (по умолчанию 10/30/60) | значения по умолчанию |
 | `FREE_DAILY_TOKENS`, `PRO_DAILY_TOKENS` | дневная квота токенов (`src/lib/server/token-budget.ts`, по умолчанию 100k/100k) | значения по умолчанию |
 | `DATABASE_URL` | Postgres (Neon) для аккаунтов, сессий, прогресса, классов, заданий и лицензий (`src/db/*`) | вход, классы, задания, прогресс и биллинг отвечают 503, остальной продукт работает |
@@ -45,7 +46,9 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 - БД: `getDb()` из `src/db` — ленивый клиент, только серверные модули. Драйвер `neon-http` не умеет интерактивные транзакции: многошаговые записи — `db.batch` или условный `UPDATE` (как в `src/lib/billing/license-logic.ts`).
 - Схема БД — `src/db/schema.ts`: таблицы + `relations()`. Без relations relational-запросы (`with: { license: true }`) типизируются как `never`.
 - Прогресс — `learning_progress` (`user_id` PK): XP, стрик и JSON-ключи шагов. Клиент держит кэш в localStorage и синхронизирует через `/api/progress`; мерж — `mergeProgress` из `src/lib/core/plan/progress.ts`.
-- Задания класса — `src/lib/server/assignments.ts`: скрытые тесты отдаются **только** преподавателю (студенту — 404 на чужое задание), сдача идемпотентна (уникальный индекс `assignment_id + student_id`), файлы сдачи проверяются на принадлежность заданию. Правила ввода и анти-оффтоп — чистые функции в `src/lib/classes/assignment-logic.ts`.
+- Задания класса — `src/lib/server/assignments.ts`: скрытые тесты отдаются **только** преподавателю (студенту — 404 на чужое задание), сдача идемпотентна (уникальный индекс `assignment_id + student_id`), файлы сдачи проверяются на принадлежность заданию. Сдача прогоняет скрытые тесты **до** записи: провал — `422 tests_failed` и статус `failed` (в «сдано X из Y» не считается), ошибка проверщика — 503. Полный отчёт (план, запросы, шаги, результаты) лежит в `submissions.report` и отдаётся только преподавателю через `GET /api/assignments/[id]/submission/[submissionId]`. Правила ввода и анти-оффтоп — чистые функции в `src/lib/classes/assignment-logic.ts`.
+- Скрытые тесты — `src/lib/server/hidden-tests.ts` (только сервер): `esbuild-wasm` собирает каждый файл в CJS, `node:vm` исполняет код в отдельном контексте от тестового harness с таймаутом (1 с тест, 6 с сдача). Не пробрасывай в контекст модуля `expect`, `__scope` или функции из основного realm — это способ подменить проверку. `esbuild-wasm` помечен `serverExternalPackages`, его файлы добавлены в `outputFileTracingIncludes` для `/api/assignments/**`.
+- Помощник преподавателя — `/classes/[id]/admin` + `POST /api/lessons/generate`: только сессия и `role === 'teacher'` для этого `classId`; rate limit `LESSONS_RATE_LIMIT` и дневная квота обязательны, ключ DeepSeek инициализируется лениво (без ключа падает только генерация).
 - Режим задания — `withAssignmentPolicy` из `src/lib/core/profiles/assignment.ts`: терминал/коммиты выключены, `create_file` только при `allowCreateFiles`, патчи вне файлов задания отбрасываются. Квота в этом режиме не списывается, но rate limit и проверка членства остаются; включать иначе, чем через `assignmentId` из БД, нельзя.
 - Индекс символов — `src/lib/ide/index/symbols.ts`: кэш по содержимому файла; не вызывай `parseSource` на каждый запрос и не поднимай `SYMBOL_FILES_LIMIT` без замеров — индекс живёт в памяти вкладки.
 - Изменения схемы (`src/db/schema.ts`) требуют `npm run db:push` против `.env.local`; без этого новые колонки/таблицы дают 503 в заданиях и входе.

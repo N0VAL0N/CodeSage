@@ -13,6 +13,7 @@ const STATUS_BY_CODE: Record<AssignmentError['code'], number> = {
   invalid: 400,
   not_found: 404,
   forbidden: 403,
+  unavailable: 503,
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

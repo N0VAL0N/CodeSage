@@ -4,10 +4,22 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
 
+  // esbuild-wasm на сервере запускает свой wasm-загрузчик через Node, а не
+  // бандлится в функцию: бандлер ломает относительный путь к bin/esbuild.
+  serverExternalPackages: ["esbuild-wasm"],
+
   // Грамматики tree-sitter читаются с диска (public/wasm), поэтому их надо
   // протащить в serverless-бандл: иначе на Vercel анализ не разберёт ни один файл.
+  // Скрытые тесты сдачи исполняются esbuild-wasm — его файлы нужны роуту
+  // `/api/assignments/*` в рантайме, а не только на этапе сборки.
   outputFileTracingIncludes: {
     "/api/**": ["./public/wasm/**"],
+    "/api/assignments/**": [
+      "./node_modules/esbuild-wasm/lib/**",
+      "./node_modules/esbuild-wasm/bin/**",
+      "./node_modules/esbuild-wasm/wasm_exec_node.js",
+      "./node_modules/esbuild-wasm/esbuild.wasm",
+    ],
   },
 
   // Старая техническая страница жила по адресу /playground. Ссылки в закладках

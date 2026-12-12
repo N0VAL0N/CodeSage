@@ -4,7 +4,9 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
+import { SubmissionReportView } from "@/components/classes/SubmissionReport";
 import { useProjectAnalyze } from "@/hooks/use-project-analyze";
+import type { SubmissionReport } from "@/lib/classes/test-results";
 import { parseStarterFileDraft } from "@/lib/classes/assignment-logic";
 import { setProjectSource } from "@/lib/client/project-source";
 import { saveProjectRecord, touchProject } from "@/lib/client/projects";
@@ -36,6 +38,7 @@ interface AssignmentItem {
   role: "teacher" | "student";
   submitted: boolean;
   submittedAt: string | null;
+  lastStatus?: string | null;
   submittedCount?: number;
   students?: number;
 }
@@ -51,11 +54,29 @@ interface AssignmentDetail extends AssignmentItem {
 
 interface SubmissionItem {
   id: string;
+  studentId: string;
   studentName: string | null;
   studentEmail: string;
   status: string;
+  passed: boolean;
   files: number;
+  testsPassed: number;
+  testsTotal: number;
   submittedAt: string;
+}
+
+interface SubmissionReportResponse {
+  id: string;
+  studentId: string;
+  studentName: string | null;
+  studentEmail: string;
+  status: string;
+  passed: boolean;
+  files: StarterFile[];
+  testsPassed: number;
+  testsTotal: number;
+  submittedAt: string;
+  report: SubmissionReport;
 }
 
 type LoadState = "loading" | "ready" | "guest" | "error";
@@ -95,6 +116,8 @@ export function AssignmentsPanel() {
   const [allowCreateFiles, setAllowCreateFiles] = useState(false);
 
   const [openSubmissions, setOpenSubmissions] = useState<Record<string, SubmissionItem[] | null>>({});
+  const [reports, setReports] = useState<Record<string, SubmissionReportResponse | null>>({});
+  const [reportBusy, setReportBusy] = useState<string | null>(null);
 
   const load = useCallback(async (): Promise<{
     state: LoadState;
@@ -289,6 +312,40 @@ export function AssignmentsPanel() {
     }
   }
 
+  async function toggleReport(item: AssignmentItem, submission: SubmissionItem) {
+    const key = `${item.id}:${submission.id}`;
+
+    if (reports[key]) {
+      setReports((previous) => ({ ...previous, [key]: null }));
+      return;
+    }
+
+    setReportBusy(key);
+    setError(null);
+
+    try {
+      const response = await fetch(
+        `/api/assignments/${item.id}/submission/${submission.id}`,
+        { cache: "no-store" },
+      );
+      const data = (await response.json()) as {
+        submission?: SubmissionReportResponse;
+        error?: string;
+      };
+
+      if (!response.ok || !data.submission) {
+        setError(data.error ?? "Не удалось загрузить отчёт.");
+        return;
+      }
+
+      setReports((previous) => ({ ...previous, [key]: data.submission ?? null }));
+    } catch {
+      setError("Сеть недоступна: проверьте соединение.");
+    } finally {
+      setReportBusy(null);
+    }
+  }
+
   if (state === "guest") {
     return (
       <div className="rounded-xl border border-border/60 p-4 text-sm text-muted-foreground">
@@ -345,8 +402,10 @@ export function AssignmentsPanel() {
                 {item.role === "student"
                   ? item.submitted
                     ? ` · сдано ${formatDate(item.submittedAt)}`
-                    : " · ещё не сдано"
-                  : ` · сдано ${item.submittedCount ?? 0} из ${item.students ?? 0}`}
+                    : item.lastStatus === "failed"
+                      ? " · тесты не прошли — сдайте снова"
+                      : " · ещё не сдано"
+                  : ` · принято ${item.submittedCount ?? 0} из ${item.students ?? 0}`}
               </p>
 
               <div className="mt-2 flex flex-wrap items-center gap-3">
@@ -372,20 +431,46 @@ export function AssignmentsPanel() {
               {openSubmissions[item.id] ? (
                 openSubmissions[item.id]!.length > 0 ? (
                   <ul className="mt-2 space-y-1 text-xs text-muted-foreground">
-                    {openSubmissions[item.id]!.map((submission) => (
-                      <li
-                        key={submission.id}
-                        className="flex flex-wrap justify-between gap-2 rounded-lg bg-muted/50 px-2 py-1.5"
-                      >
-                        <span className="text-foreground">
-                          {submission.studentName ?? submission.studentEmail}
-                        </span>
-                        <span>
-                          {submission.status} · файлов: {submission.files} ·{" "}
-                          {formatDate(submission.submittedAt)}
-                        </span>
-                      </li>
-                    ))}
+                    {openSubmissions[item.id]!.map((submission) => {
+                      const reportKey = `${item.id}:${submission.id}`;
+                      const report = reports[reportKey];
+
+                      return (
+                        <li
+                          key={submission.id}
+                          className="rounded-lg bg-muted/50 px-2 py-1.5"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-foreground">
+                              {submission.studentName ?? submission.studentEmail}
+                            </span>
+                            <span>
+                              {submission.status === "failed"
+                                ? "тесты не пройдены"
+                                : submission.status === "passed"
+                                  ? "принято"
+                                  : "сдано"}{" "}
+                              · тесты {submission.testsPassed}/{submission.testsTotal} · файлов:{" "}
+                              {submission.files} · {formatDate(submission.submittedAt)}
+                            </span>
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              onClick={() => void toggleReport(item, submission)}
+                              disabled={reportBusy === reportKey}
+                            >
+                              {reportBusy === reportKey
+                                ? "Загружаю…"
+                                : report
+                                  ? "Скрыть отчёт"
+                                  : "Отчёт"}
+                            </Button>
+                          </div>
+
+                          {report ? <SubmissionReportView submission={report} /> : null}
+                        </li>
+                      );
+                    })}
                   </ul>
                 ) : (
                   <p className="mt-2 text-xs text-muted-foreground">Пока никто не сдал.</p>

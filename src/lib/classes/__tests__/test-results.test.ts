@@ -1,0 +1,90 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  firstTestFailure,
+  parseSubmissionReport,
+  summarizeHiddenTests,
+} from '../test-results';
+
+describe('parseSubmissionReport', () => {
+  it('нормализует план, запросы и обрезает лишние поля', () => {
+    const report = parseSubmissionReport({
+      plan: {
+        startNodeId: 'research',
+        nodes: {
+          research: {
+            id: 'research',
+            title: 'Исследование',
+            instruction: 'Изучи файлы',
+            files: ['src/App.tsx'],
+            status: 'done',
+            onSuccess: 'fix',
+            unknown: true,
+          },
+        },
+      },
+      requests: [
+        { role: 'user', text: 'найди ошибку', at: 1 },
+        { role: 'system', text: 'не должно попасть' },
+        { role: 'assistant', text: 'вижу проблему' },
+      ],
+      events: [{ name: 'read_file', detail: 'src/App.tsx' }],
+      usage: { promptTokens: 120, completionTokens: 30, cacheHitTokens: 100, cacheMissTokens: 20 },
+      secret: 'x',
+    });
+
+    expect(report).not.toBeNull();
+    expect(report?.plan?.nodes.research?.status).toBe('done');
+    expect(report?.requests).toHaveLength(2);
+    expect(report?.events).toEqual([{ name: 'read_file', detail: 'src/App.tsx' }]);
+    expect(report?.usage).toEqual({
+      promptTokens: 120,
+      completionTokens: 30,
+      cacheHitTokens: 100,
+      cacheMissTokens: 20,
+    });
+    expect(report?.source).toBe('client');
+    expect('secret' in (report as object)).toBe(false);
+  });
+
+  it('сохраняет note, checkedAt и серверный источник', () => {
+    const report = parseSubmissionReport({
+      source: 'server',
+      note: 'src/math.ts: ошибка сборки',
+      checkedAt: '2026-12-12T10:00:00.000Z',
+      tests: [{ name: 'add', status: 'failed', message: 'ожидалось 3' }],
+    });
+
+    expect(report).toMatchObject({
+      source: 'server',
+      note: 'src/math.ts: ошибка сборки',
+      checkedAt: '2026-12-12T10:00:00.000Z',
+    });
+    expect(report?.tests).toHaveLength(1);
+  });
+
+  it('возвращает null для не-объекта', () => {
+    expect(parseSubmissionReport(null)).toBeNull();
+    expect(parseSubmissionReport('[]')).toBeNull();
+  });
+});
+
+describe('summarizeHiddenTests', () => {
+  it('считает пройденные и проваленные', () => {
+    expect(
+      summarizeHiddenTests([
+        { name: 'a', status: 'passed' },
+        { name: 'b', status: 'failed', message: 'ожидалось 2' },
+      ]),
+    ).toEqual({ total: 2, passed: 1, failed: 1 });
+  });
+
+  it('отдаёт первую ошибку без кода теста', () => {
+    expect(
+      firstTestFailure([
+        { name: 'a', status: 'passed' },
+        { name: 'b', status: 'failed', message: 'ожидалось 2, получено 3' },
+      ]),
+    ).toBe('Тест «b»: ожидалось 2, получено 3');
+  });
+});

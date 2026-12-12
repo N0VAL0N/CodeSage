@@ -9,6 +9,7 @@ import { DiffCard, type PatchStatus } from "@/components/project/DiffCard";
 import { UsageMeter } from "@/components/project/UsageMeter";
 import type { IdeEngineApi } from "@/hooks/use-ide-engine";
 import type { UsageEntry } from "@/hooks/use-mentor-chat";
+import { appendAgentTurn } from "@/lib/client/agent-report";
 import { clearRemoteHistory, loadRemoteHistory } from "@/lib/client/agent-session";
 import { getActiveCode } from "@/lib/client/editor-state";
 import { applyPatchEntry } from "@/lib/client/patch-apply";
@@ -34,6 +35,7 @@ import { PLAN_NODE_IDS, planDigest, planProgressOf } from "@/lib/core/agent/plan
 import { runAgent, type AgentToolEvent } from "@/lib/core/agent/runner";
 import { buildContext } from "@/lib/core/context/builder";
 import { checkAssignmentRequest } from "@/lib/classes/assignment-logic";
+import type { SubmissionEventEntry } from "@/lib/classes/test-results";
 import { patchSummary, toPatchViews, type PatchView } from "@/lib/core/diff/view";
 import { getProfile, type AssignmentPolicy, type ContourId } from "@/lib/core/profiles";
 import type { CodePatch, PlanStep } from "@/lib/core/types";
@@ -112,6 +114,8 @@ export function AgentPanel({
   const seqRef = useRef(0);
   const eventSeqRef = useRef(0);
   const requestSeqRef = useRef(0);
+  // Шаги текущего хода: уходят в отчёт преподавателю вместе с запросом и ответом.
+  const turnEventsRef = useRef<SubmissionEventEntry[]>([]);
   // Короткая память диалога: сервер держит её в KV, клиент отправляет вместе с запросом.
   const historyRef = useRef<AgentMessage[]>([]);
   const profile = getProfile(contour);
@@ -159,6 +163,9 @@ export function AgentPanel({
       const text = raw.trim();
       if (!text || isRunning) return;
 
+      // Новый ход — новый набор шагов: иначе отчёт склеит чужие инструменты.
+      turnEventsRef.current = [];
+
       // В режиме задания оффтоп и инъекции отбиваем до платного запроса.
       // Сервер делает ту же проверку — клиентская нужна для мгновенного ответа.
       if (assignment) {
@@ -184,6 +191,13 @@ export function AgentPanel({
             },
           ]);
           seqRef.current += 2;
+          // Отказ — тоже часть работы студента: преподаватель должен видеть попытку.
+          appendAgentTurn(sessionId, {
+            request: text,
+            response: reason,
+            events: [{ name: "assignment-filter", detail: verdict.code ?? "rejected" }],
+            rejected: true,
+          });
           return;
         }
       }
@@ -231,6 +245,11 @@ export function AgentPanel({
           userMessage: text,
           onChunk: (chunk) => appendToAgent(agentId, (item) => ({ ...item, text: item.text + chunk })),
           onTool: (event: AgentToolEvent) => {
+            turnEventsRef.current.push({
+              name: event.kind === "tool" ? event.name : `patch:${event.name}`,
+              detail: event.detail,
+            });
+
             appendToAgent(agentId, (item) => ({
               ...item,
               events: [
@@ -317,10 +336,27 @@ export function AgentPanel({
             .join("\n\n"),
           status: "done",
         }));
+
+        // Отчёт преподавателю: запрос, ответ и шаги этого хода.
+        appendAgentTurn(sessionId, {
+          request: text,
+          response:
+            result.text ||
+            (proposed.length > 0
+              ? "Правки готовы — проверьте диффы ниже."
+              : "Задача выполнена."),
+          events: [...turnEventsRef.current],
+          usage: result.usage ?? null,
+        });
       } catch (cause) {
         const detail = cause instanceof Error ? cause.message : String(cause);
         setError(detail);
         appendToAgent(agentId, (item) => ({ ...item, text: detail, status: "error" }));
+        appendAgentTurn(sessionId, {
+          request: text,
+          response: `Ошибка: ${detail}`,
+          events: [...turnEventsRef.current],
+        });
       } finally {
         setIsRunning(false);
       }

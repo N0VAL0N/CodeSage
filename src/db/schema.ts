@@ -88,6 +88,11 @@ export const submissions = pgTable("submissions", {
   code: text("code").notNull(),
   /** Снимок файлов решения: JSON `[{ path, content }]`. */
   files: text("files").default("[]").notNull(),
+  /**
+   * Отчёт преподавателю: JSON `{ plan, requests, events, usage, tests, note }`.
+   * План и запросы собирает клиент, результаты скрытых тестов дописывает сервер.
+   */
+  report: text("report").default("{}").notNull(),
   status: text("status").default("submitted").notNull(), // submitted, passed, failed
   tokensUsed: text("tokens_used").default("0"), // Для аналитики эффективности
   submittedAt: timestamp("submitted_at").defaultNow().notNull(),

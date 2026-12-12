@@ -22,6 +22,7 @@ const STATUS_BY_CODE: Record<AssignmentError['code'], number> = {
   invalid: 400,
   not_found: 404,
   forbidden: 403,
+  unavailable: 503,
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -71,8 +72,36 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   if (!body) return NextResponse.json({ error: 'Тело запроса должно быть JSON' }, { status: 400 });
 
   try {
-    const saved = await submitAssignment(user.id, id, body.files);
-    return NextResponse.json({ assignment: saved }, { status: 201 });
+    const saved = await submitAssignment(user.id, id, body.files, body.report);
+
+    // Скрытые тесты — единственная причина, по которой сдача не засчитывается.
+    // Код теста не отдаём: только имя и сообщение матчера.
+    if (saved.status === 'failed') {
+      const failed = saved.tests.filter((test) => test.status === 'failed');
+      return NextResponse.json(
+        {
+          error: failed.length > 0
+            ? `Скрытые тесты не прошли: ${failed.length} из ${saved.tests.length}. ${failed[0]?.message ?? ''}`.trim()
+            : 'Скрытые тесты не прошли: сдача не засчитана.',
+          code: 'tests_failed',
+          assignment: saved,
+          passed: false,
+          status: saved.status,
+          tests: saved.tests,
+        },
+        { status: 422 },
+      );
+    }
+
+    return NextResponse.json(
+      {
+        assignment: saved,
+        passed: true,
+        status: saved.status,
+        tests: saved.tests,
+      },
+      { status: 201 },
+    );
   } catch (error: unknown) {
     if (error instanceof AssignmentError) {
       return NextResponse.json({ error: error.message, code: error.code }, { status: STATUS_BY_CODE[error.code] });

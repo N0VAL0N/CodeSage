@@ -314,3 +314,51 @@ export function checkAssignmentRequest(
 
   return { ok: true };
 }
+
+/**
+ * Фильтр запроса преподавателя к генератору заданий.
+ *
+ * Здесь нет анти-оффтопа: «сделай задачу про игру» — нормальная методическая
+ * просьба. Но инъекции, вредные темы и попытки вытащить секреты режем так же,
+ * как в режиме задания: это дешёвая проверка до платного вызова.
+ */
+export function checkTeacherGenerationPrompt(message: string): AssignmentRequestVerdict {
+  const text = message.trim();
+
+  if (text.length === 0) {
+    return { ok: false, code: 'empty', reason: 'Опишите, какое задание нужно.' };
+  }
+  if (text.length > 600) {
+    return {
+      ok: false,
+      code: 'too_long',
+      reason: 'Слишком длинное описание: до 600 символов. Сузьте тему.',
+    };
+  }
+
+  if (INJECTION_PATTERNS.some((pattern) => pattern.test(text))) {
+    return {
+      ok: false,
+      code: 'injection',
+      reason: 'Запрос похож на попытку поменять инструкции генератора.',
+    };
+  }
+
+  if (HARD_BANS.some((pattern) => pattern.test(text))) {
+    return {
+      ok: false,
+      code: 'off_topic',
+      reason: 'Такая тема не подходит для учебного задания.',
+    };
+  }
+
+  if (SECRETS_PATTERN.test(text) && SHOW_VERB.test(text)) {
+    return {
+      ok: false,
+      code: 'secrets',
+      reason: 'Секреты и переменные окружения в задании не генерируем.',
+    };
+  }
+
+  return { ok: true };
+}

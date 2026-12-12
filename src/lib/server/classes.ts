@@ -1,6 +1,6 @@
 import { randomInt } from 'node:crypto';
 
-import { count, desc, eq, inArray } from 'drizzle-orm';
+import { and, count, desc, eq, inArray } from 'drizzle-orm';
 
 import { getDb } from '@/db';
 import { classMembers, classes } from '@/db/schema';
@@ -26,6 +26,19 @@ export interface ClassSummary {
 }
 
 export type ClassErrorCode = 'invalid' | 'not_found' | 'already_member' | 'code_conflict';
+
+/** Роль пользователя в конкретном классе: одна проверка для роутов и сервисов. */
+export async function getClassRole(userId: string, classId: string): Promise<ClassRole | null> {
+  const db = getDb();
+  const [row] = await db
+    .select({ role: classMembers.role })
+    .from(classMembers)
+    .where(and(eq(classMembers.classId, classId), eq(classMembers.userId, userId)))
+    .limit(1);
+
+  return row?.role ?? null;
+}
+
 
 export class ClassError extends Error {
   readonly code: ClassErrorCode;

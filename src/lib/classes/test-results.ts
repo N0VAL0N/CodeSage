@@ -1,0 +1,246 @@
+import type { RealtimePlan } from '@/lib/core/agent/planner';
+
+/**
+ * Отчёт по сдаче задания: данные без БД, сети и Node.
+ *
+ * Один формат используют три стороны: клиент собирает план и запросы агента,
+ * сервер добавляет результаты скрытых тестов, преподаватель читает всё это в
+ * одном JSON. Поэтому поля ограничены и нормализованы здесь, а не в роуте:
+ * доверять клиентскому отчёту как источнику правды нельзя, но и потерять его
+ * целиком из-за одного лишнего поля тоже неправильно.
+ */
+
+export type HiddenTestStatus = 'passed' | 'failed';
+
+export interface HiddenTestResult {
+  name: string;
+  status: HiddenTestStatus;
+  message?: string;
+  durationMs?: number;
+}
+
+export interface SubmissionRequestEntry {
+  role: 'user' | 'assistant';
+  text: string;
+  at?: number;
+}
+
+export interface SubmissionEventEntry {
+  name: string;
+  detail?: string;
+}
+
+export interface SubmissionUsage {
+  promptTokens: number;
+  completionTokens: number;
+  cacheHitTokens: number;
+  cacheMissTokens: number;
+}
+
+export interface SubmissionReport {
+  /** План агента на момент сдачи: узлы, статусы и инструкции. */
+  plan?: RealtimePlan | null;
+  /** Запросы студента и ответы агента по порядку. */
+  requests?: SubmissionRequestEntry[];
+  /** Шаги инструментов: что именно делал агент. */
+  events?: SubmissionEventEntry[];
+  /** Расход токенов за сессию. */
+  usage?: SubmissionUsage;
+  /** Результаты скрытых тестов. Источник правды — сервер. */
+  tests?: HiddenTestResult[];
+  checkedAt?: string;
+  source?: 'client' | 'server';
+  /** Пояснения сервера: например, какие модули не собрались. */
+  note?: string;
+}
+
+export const SUBMISSION_MAX_REQUESTS = 40;
+export const SUBMISSION_MAX_EVENTS = 120;
+export const SUBMISSION_MAX_TEXT = 4_000;
+export const SUBMISSION_MAX_MESSAGE = 800;
+
+const PLAN_STATUSES = ['pending', 'active', 'done', 'failed'] as const;
+
+function asText(value: unknown, max: number): string {
+  return typeof value === 'string' ? value.slice(0, max) : '';
+}
+
+function asCount(value: unknown): number {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : 0;
+}
+
+function parsePlan(value: unknown): RealtimePlan | null {
+  if (typeof value !== 'object' || value === null) return null;
+
+  const raw = value as { nodes?: unknown; startNodeId?: unknown };
+  if (typeof raw.startNodeId !== 'string' || typeof raw.nodes !== 'object' || raw.nodes === null) {
+    return null;
+  }
+
+  const nodes: RealtimePlan['nodes'] = {};
+  const entries = Object.entries(raw.nodes as Record<string, unknown>).slice(0, 20);
+
+  for (const [id, candidate] of entries) {
+    if (typeof candidate !== 'object' || candidate === null) continue;
+
+    const node = candidate as Record<string, unknown>;
+    const status = PLAN_STATUSES.find((item) => item === node.status);
+    if (!status) continue;
+
+    nodes[id] = {
+      id,
+      title: asText(node.title, 120) || id,
+      instruction: asText(node.instruction, SUBMISSION_MAX_TEXT),
+      files: Array.isArray(node.files)
+        ? node.files.filter((path): path is string => typeof path === 'string').slice(0, 20)
+        : [],
+      status,
+      ...(typeof node.onSuccess === 'string' ? { onSuccess: node.onSuccess } : {}),
+      ...(typeof node.onFailure === 'string' ? { onFailure: node.onFailure } : {}),
+    };
+  }
+
+  if (Object.keys(nodes).length === 0) return null;
+
+  return { startNodeId: raw.startNodeId, nodes };
+}
+
+
+function parseRequests(value: unknown): SubmissionRequestEntry[] {
+  if (!Array.isArray(value)) return [];
+
+  return value
+    .slice(-SUBMISSION_MAX_REQUESTS)
+    .flatMap((item): SubmissionRequestEntry[] => {
+      if (typeof item !== 'object' || item === null) return [];
+      const entry = item as Record<string, unknown>;
+      const role = entry.role === 'user' || entry.role === 'assistant' ? entry.role : null;
+      const text = asText(entry.text, SUBMISSION_MAX_TEXT);
+      if (!role || text.length === 0) return [];
+
+      return [
+        {
+          role,
+          text,
+          ...(typeof entry.at === 'number' && Number.isFinite(entry.at) ? { at: entry.at } : {}),
+        },
+      ];
+    });
+}
+
+function parseEvents(value: unknown): SubmissionEventEntry[] {
+  if (!Array.isArray(value)) return [];
+
+  return value
+    .slice(-SUBMISSION_MAX_EVENTS)
+    .flatMap((item): SubmissionEventEntry[] => {
+      if (typeof item !== 'object' || item === null) return [];
+      const entry = item as Record<string, unknown>;
+      const name = asText(entry.name, 120);
+      if (name.length === 0) return [];
+
+      return [
+        {
+          name,
+          ...(typeof entry.detail === 'string' ? { detail: entry.detail.slice(0, 1_000) } : {}),
+        },
+      ];
+    });
+}
+
+function parseUsage(value: unknown): SubmissionUsage | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const raw = value as Record<string, unknown>;
+
+  return {
+    promptTokens: asCount(raw.promptTokens),
+    completionTokens: asCount(raw.completionTokens),
+    cacheHitTokens: asCount(raw.cacheHitTokens),
+    cacheMissTokens: asCount(raw.cacheMissTokens),
+  };
+}
+
+function parseTests(value: unknown): HiddenTestResult[] {
+  if (!Array.isArray(value)) return [];
+
+  return value
+    .slice(0, 20)
+    .flatMap((item): HiddenTestResult[] => {
+      if (typeof item !== 'object' || item === null) return [];
+      const entry = item as Record<string, unknown>;
+      const status = entry.status === 'passed' || entry.status === 'failed' ? entry.status : null;
+      const name = asText(entry.name, 120);
+      if (!status || name.length === 0) return [];
+
+      return [
+        {
+          name,
+          status,
+          ...(typeof entry.message === 'string'
+            ? { message: entry.message.slice(0, SUBMISSION_MAX_MESSAGE) }
+            : {}),
+          ...(typeof entry.durationMs === 'number' && Number.isFinite(entry.durationMs)
+            ? { durationMs: Math.max(0, Math.round(entry.durationMs)) }
+            : {}),
+        },
+      ];
+    });
+}
+
+/** Нормализует клиентский отчёт: лишние поля отбрасываются, строки обрезаются. */
+export function parseSubmissionReport(input: unknown): SubmissionReport | null {
+  if (typeof input !== 'object' || input === null) return null;
+
+  const raw = input as Record<string, unknown>;
+  const report: SubmissionReport = {
+    source: raw.source === 'server' ? 'server' : 'client',
+  };
+
+  const plan = parsePlan(raw.plan);
+  if (plan) report.plan = plan;
+
+  const requests = parseRequests(raw.requests);
+  if (requests.length > 0) report.requests = requests;
+
+  const events = parseEvents(raw.events);
+  if (events.length > 0) report.events = events;
+
+  const usage = parseUsage(raw.usage);
+  if (usage) report.usage = usage;
+
+  const tests = parseTests(raw.tests);
+  if (tests.length > 0) report.tests = tests;
+
+  if (typeof raw.checkedAt === 'string') report.checkedAt = raw.checkedAt.slice(0, 40);
+  if (typeof raw.note === 'string' && raw.note.trim().length > 0) {
+    report.note = raw.note.slice(0, SUBMISSION_MAX_TEXT);
+  }
+
+  return report;
+}
+
+export interface TestSummary {
+  total: number;
+  passed: number;
+  failed: number;
+}
+
+export function summarizeHiddenTests(tests: readonly HiddenTestResult[] | undefined): TestSummary {
+  const list = tests ?? [];
+
+  return {
+    total: list.length,
+    passed: list.filter((test) => test.status === 'passed').length,
+    failed: list.filter((test) => test.status === 'failed').length,
+  };
+}
+
+/** Первая ошибка — для сообщения студенту; код теста при этом не раскрывается. */
+export function firstTestFailure(tests: readonly HiddenTestResult[] | undefined): string | null {
+  const failed = (tests ?? []).find((test) => test.status === 'failed');
+  if (!failed) return null;
+
+  const detail = failed.message?.trim();
+  return detail ? `Тест «${failed.name}»: ${detail}` : `Тест «${failed.name}» не прошёл.`;
+}

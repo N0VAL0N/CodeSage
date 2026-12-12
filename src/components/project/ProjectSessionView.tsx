@@ -30,6 +30,7 @@ import {
   saveContour,
   subscribeContour,
 } from "@/lib/client/agent-session";
+import { getAgentReportSnapshot } from "@/lib/client/agent-report";
 import { buildCommands, type Command } from "@/lib/client/commands";
 import { hydrateLearningProgress, recordCompletedStep } from "@/lib/client/progress";
 import {
@@ -45,6 +46,7 @@ import {
 } from "@/lib/client/project-source";
 import { clearProjectSession, type ProjectSession } from "@/lib/client/session-storage";
 import { resetLayout } from "@/lib/client/workspace-layout";
+import type { HiddenTestResult } from "@/lib/classes/test-results";
 import { planProgressOf } from "@/lib/core/agent/planner";
 import { CONTOURS, type ContourId } from "@/lib/core/profiles";
 import type { PlanStep } from "@/lib/core/types";
@@ -90,10 +92,16 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
   // Канвас плана: открывается из меню и из шапки агента.
   const [planOpen, setPlanOpen] = useState(false);
   // Сдача задания: одна кнопка, но с честным статусом (ошибка/готово).
-  const [submitState, setSubmitState] = useState<{ busy: boolean; message: string | null; error: boolean }>({
+  const [submitState, setSubmitState] = useState<{
+    busy: boolean;
+    message: string | null;
+    error: boolean;
+    tests: HiddenTestResult[];
+  }>({
     busy: false,
     message: null,
     error: false,
+    tests: [],
   });
 
   // Ниже lg редактор — только для чтения: об этом честно написано в панели.
@@ -189,43 +197,68 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
 
   const assignment = session.assignment;
 
-  // Сдача — снимок текущих файлов песочницы. Повторная сдача перезаписывает
-  // решение: сервер держит одну строку на пару «задание + студент».
+  // Сдача — снимок текущих файлов песочницы плюс отчёт: план агента, его
+  // запросы и шаги инструментов. Тесты исполняет сервер, клиент их не видит.
   const handleSubmit = useCallback(async () => {
     if (!assignment) return;
 
-    setSubmitState({ busy: true, message: null, error: false });
+    setSubmitState({ busy: true, message: null, error: false, tests: [] });
 
     try {
       const files = await Promise.all(
         ide.files.map(async (path) => ({ path, content: await ide.readFile(path) })),
       );
+      const agent = getAgentReportSnapshot(session.sessionId);
+      const report = {
+        plan: getWorkPlanSnapshot(session.sessionId),
+        requests: agent.requests,
+        events: agent.events,
+        usage: agent.usage,
+      };
 
       const response = await fetch(`/api/assignments/${assignment.id}/submission`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ files }),
+        body: JSON.stringify({ files, report }),
       });
-      const data = (await response.json()) as { error?: string };
+      const data = (await response.json()) as {
+        error?: string;
+        passed?: boolean;
+        status?: string;
+        tests?: HiddenTestResult[];
+      };
 
       if (!response.ok) {
         setSubmitState({
           busy: false,
           message: data.error ?? "Не удалось сдать работу: попробуйте ещё раз.",
           error: true,
+          tests: Array.isArray(data.tests) ? data.tests : [],
         });
         return;
       }
 
+      const tests = Array.isArray(data.tests) ? data.tests : [];
+      const passed = tests.filter((test) => test.status === "passed").length;
+
       setSubmitState({
         busy: false,
-        message: `Работа сдана: ${files.length} файлов. Повторная сдача перезапишет решение.`,
+        message:
+          tests.length > 0
+            ? `Работа сдана: ${files.length} файлов, скрытые тесты ${passed}/${tests.length}.`
+            : `Работа сдана: ${files.length} файлов. Повторная сдача перезапишет решение.`,
         error: false,
+        tests,
       });
     } catch {
-      setSubmitState({ busy: false, message: "Сеть недоступна: проверьте соединение.", error: true });
+      setSubmitState({
+        busy: false,
+        message: "Сеть недоступна: проверьте соединение.",
+        error: true,
+        tests: [],
+      });
     }
-  }, [assignment, ide]);
+  }, [assignment, ide, session.sessionId]);
 
   const handleBuild = useCallback(() => {
     setCenterTab("preview");
@@ -417,6 +450,24 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
             </Button>
           </div>
         </div>
+      ) : null}
+
+      {submitState.tests.length > 0 ? (
+        <ul className="mt-2 space-y-1 rounded-xl border border-border/60 px-3 py-2 text-[11px] leading-5">
+          {submitState.tests.map((test) => (
+            <li key={test.name} className="flex flex-wrap gap-2">
+              <span
+                className={cn(
+                  "font-medium",
+                  test.status === "passed" ? "text-foreground" : "text-destructive",
+                )}
+              >
+                {test.status === "passed" ? "✓" : "✕"} {test.name}
+              </span>
+              {test.message ? <span className="text-muted-foreground">{test.message}</span> : null}
+            </li>
+          ))}
+        </ul>
       ) : null}
 
       {expired ? (
