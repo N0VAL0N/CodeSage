@@ -49,10 +49,10 @@ describe('calculateRoundCost', () => {
     expect(calculateRoundCost(-1_000, -1_000, -1_000, SATURDAY_NOON)).toBe(0);
   });
 
-  it('типичный раунд (14k промахов, 2k ответа) стоит около рубля', () => {
+  it('типичный раунд (14k промахов, 2k ответа) стоит меньше рубля', () => {
     const cost = calculateRoundCost(0, 14_000, 2_000, SATURDAY_NOON);
 
-    // (14k × 1¥ + 2k × 4¥) / 1M × 19.5 ₽ × 3 ≈ 1.29 ₽
-    expect(cost).toBeCloseTo(1.287, 3);
+    // (14k × 1¥ + 2k × 4¥) / 1M × 19.5 ₽ × 1.8 ≈ 0.77 ₽
+    expect(cost).toBeCloseTo(0.7722, 4);
   });
 });

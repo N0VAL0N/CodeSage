@@ -96,6 +96,32 @@ export function registerStep(
   };
 }
 
+/**
+ * Объединяет два снимка прогресса: локальный кэш и сервер.
+ *
+ * XP — максимум, ключи — объединение, стрик — максимум: переход
+ * «гость → аккаунт» не теряет ни закрытых шагов, ни дней активности. Одинаковый
+ * ключ в обоих снимках не даёт XP дважды, потому что XP здесь не суммируется.
+ */
+export function mergeProgress(
+  local: LearningProgress,
+  remote: LearningProgress,
+): LearningProgress {
+  return {
+    xp: Math.max(local.xp, remote.xp),
+    completedKeys: [...new Set([...local.completedKeys, ...remote.completedKeys])],
+    streakDays: Math.max(local.streakDays, remote.streakDays),
+    lastActiveDay: laterDay(local.lastActiveDay, remote.lastActiveDay),
+  };
+}
+
+function laterDay(left: string | null, right: string | null): string | null {
+  // День в формате `YYYY-MM-DD` сравнивается лексикографически.
+  if (!left) return right;
+  if (!right) return left;
+  return left >= right ? left : right;
+}
+
 /** Первый незакрытый шаг маршрута — то, что видно на дашборде. */
 export function nextCurriculumStep(
   progress: LearningProgress,

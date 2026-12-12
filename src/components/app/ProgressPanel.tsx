@@ -1,12 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 
 import { buttonVariants } from "@/components/ui/button";
 import {
   getLearningSnapshot,
   getServerLearningSnapshot,
+  hydrateLearningProgress,
   subscribeLearning,
 } from "@/lib/client/progress";
 import {
@@ -30,6 +31,11 @@ export function ProgressPanel() {
     getLearningSnapshot,
     getServerLearningSnapshot,
   );
+
+  // После входа прогресс подтягивается из БД один раз на загрузку страницы.
+  useEffect(() => {
+    hydrateLearningProgress();
+  }, []);
 
   const level = levelFromXp(progress.xp);
   const intoLevel = xpIntoLevel(progress.xp);

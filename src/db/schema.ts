@@ -26,6 +26,22 @@ export const sessions = pgTable("sessions", {
   expiresAt: timestamp("expires_at").notNull(),
 }, (table) => [index("sessions_user_idx").on(table.userId)]);
 
+// 1.2 Прогресс ученика: XP, стрик и закрытые шаги маршрута.
+// Хранится строками и JSON-массивом, потому что набор ключей небольшой
+// (сотни), а реляционные запросы к нему не нужны: читаем и пишем целиком.
+export const learningProgress = pgTable("learning_progress", {
+  userId: uuid("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  xp: integer("xp").default(0).notNull(),
+  /** JSON-массив ключей `unitId/stepId`, чтобы шаг не давал XP дважды. */
+  completedKeys: text("completed_keys").default("[]").notNull(),
+  streakDays: integer("streak_days").default(0).notNull(),
+  /** День последней активности в UTC (`YYYY-MM-DD`) — из него растёт стрик. */
+  lastActiveDay: text("last_active_day"),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
 // 2. Классы (Учебные группы)
 export const classes = pgTable("classes", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -102,12 +118,20 @@ export const activationKeys = pgTable("activation_keys", {
 // Нужны для `db.query.*.findFirst({ with: ... })`. Без них Drizzle считает
 // вложенную сущность `never`, и relational-запросы не типизируются.
 
-export const usersRelations = relations(users, ({ many }) => ({
+export const usersRelations = relations(users, ({ many, one }) => ({
   classes: many(classes),
   memberships: many(classMembers),
   submissions: many(submissions),
   activationKeys: many(activationKeys),
   sessions: many(sessions),
+  progress: one(learningProgress, {
+    fields: [users.id],
+    references: [learningProgress.userId],
+  }),
+}));
+
+export const learningProgressRelations = relations(learningProgress, ({ one }) => ({
+  user: one(users, { fields: [learningProgress.userId], references: [users.id] }),
 }));
 
 export const sessionsRelations = relations(sessions, ({ one }) => ({

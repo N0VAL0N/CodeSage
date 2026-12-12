@@ -6,6 +6,7 @@ import {
   XP_PER_LEVEL,
   dayGap,
   levelFromXp,
+  mergeProgress,
   nextCurriculumStep,
   registerStep,
   routeProgress,
@@ -126,5 +127,49 @@ describe('маршрут', () => {
     expect(route.doneSteps).toBe(2);
     expect(route.totalUnits).toBe(units.length);
     expect(route.doneUnits).toBe(0);
+  });
+});
+
+describe('mergeProgress', () => {
+  it('объединяет ключи и не суммирует XP одного и того же шага', () => {
+    const local = {
+      xp: 30,
+      completedKeys: ['unit-a/one'],
+      streakDays: 2,
+      lastActiveDay: '2026-01-02',
+    };
+    const remote = {
+      xp: 50,
+      completedKeys: ['unit-a/one', 'unit-a/two'],
+      streakDays: 5,
+      lastActiveDay: '2026-01-03',
+    };
+
+    const merged = mergeProgress(local, remote);
+
+    expect(merged.xp).toBe(50);
+    expect(merged.completedKeys).toEqual(['unit-a/one', 'unit-a/two']);
+    expect(merged.streakDays).toBe(5);
+    expect(merged.lastActiveDay).toBe('2026-01-03');
+  });
+
+  it('берёт локальный прогресс гостя, если на сервере пусто', () => {
+    const local = {
+      xp: 12,
+      completedKeys: ['unit/step'],
+      streakDays: 1,
+      lastActiveDay: '2026-02-01',
+    };
+
+    expect(mergeProgress(local, EMPTY_PROGRESS)).toEqual(local);
+  });
+
+  it('не теряет день активности, если он есть только в одном снимке', () => {
+    const merged = mergeProgress(
+      { ...EMPTY_PROGRESS, lastActiveDay: '2026-03-10' },
+      { ...EMPTY_PROGRESS, lastActiveDay: null },
+    );
+
+    expect(merged.lastActiveDay).toBe('2026-03-10');
   });
 });
