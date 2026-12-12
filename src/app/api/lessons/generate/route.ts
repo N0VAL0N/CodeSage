@@ -14,6 +14,7 @@ import {
   DEFAULT_TASK_LANGUAGE,
   buildTaskGenerationPrompt,
   defaultEntryFile,
+  extractJsonObject,
   isTaskDifficulty,
   isTaskLanguage,
   taskDifficulty,
@@ -21,33 +22,25 @@ import {
   type TaskDifficulty,
   type TaskLanguage,
 } from '@/lib/classes/task-generation';
-import {
-  billableTokens,
-  budgetResetSeconds,
-  isBudgetExhausted,
-} from '@/lib/core/agent/budget';
 import { databaseUnavailable, readJson, tooManyRequests } from '@/lib/server/api-errors';
 import { getSessionUser } from '@/lib/server/auth';
 import { getClassRole } from '@/lib/server/classes';
 import { checkRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
 import {
   safeConsumeTaskQuota,
+  safeRefundTaskQuota,
   taskQuotaExhaustedMessage,
   type TaskQuotaState,
 } from '@/lib/server/task-quota';
-import {
-  budgetExhaustedMessage,
-  safeChargeBudget,
-  safeReadBudget,
-} from '@/lib/server/token-budget';
 
 /**
  * Генератор учебных задач: личная практика (`/tasks`) и помощник преподавателя.
  *
- * Роут платный, поэтому повторяет правила остальных LLM-роутов: same-origin,
- * сессия, rate limit и дневная квота токенов. Режим преподавателя дополнительно
- * проверяет `classId` по `class_members`; личная практика списывает одну
- * генерацию из дневного лимита Free (`3` по умолчанию, Pro — безлимит).
+ * Стоимость ограничивает количество генераций, а не токены: Free списывает
+ * одну задачу из дневного лимита (`3` по умолчанию, Pro — безлимит), плюс
+ * общий rate limit от спама. Токенную квоту агента и наставника этот роут не
+ * расходует. Режим преподавателя дополнительно проверяет `classId` по
+ * `class_members`.
  */
 
 const RATE_LIMIT = Number(process.env.LESSONS_RATE_LIMIT ?? 10);
@@ -79,6 +72,19 @@ const SYSTEM_PROMPT = `Ты — методист CodeSage и генератор 
     { "name": "сложение", "code": "expect(add(1, 2)).toBe(3)" }
   ]
 }`;
+
+/**
+ * `deepseek-flash` включает thinking по умолчанию: reasoning может занять весь
+ * лимит ответа, оставив `content` пустым. Для JSON-генерации рассуждения не
+ * нужны, поэтому отключаем их явно. В OpenAI SDK такого поля нет — провайдер
+ * принимает его на верхнем уровне тела запроса.
+ *
+ * `max_tokens` не задаём: в non-thinking режиме провайдер по умолчанию даёт 8K,
+ * и задача любого уровня помещается с запасом. Явный лимит только обрезал ответ.
+ */
+type TaskGenerationRequest = OpenAI.Chat.ChatCompletionCreateParamsNonStreaming & {
+  thinking: { type: 'enabled' | 'disabled' };
+};
 
 let client: OpenAI | null = null;
 
@@ -191,6 +197,9 @@ export async function POST(req: Request) {
   const user = await getSessionUser(req);
   if (!user) return NextResponse.json({ error: 'Нужен вход в аккаунт' }, { status: 401 });
 
+  const userId = user.id;
+  const userPlan = user.plan;
+
   const body = await readJson(req);
   if (!body) return NextResponse.json({ error: 'Тело запроса должно быть JSON' }, { status: 400 });
 
@@ -226,7 +235,7 @@ export async function POST(req: Request) {
 
   if (classMode) {
     try {
-      const role = await getClassRole(user.id, classId);
+      const role = await getClassRole(userId, classId);
       if (role !== 'teacher') {
         return NextResponse.json(
           { error: 'Генерировать задания может только преподаватель этого класса.' },
@@ -238,7 +247,7 @@ export async function POST(req: Request) {
     }
   }
 
-  // Без ключа модель не будет вызвана: не списываем ни токены, ни дневную задачу.
+  // Без ключа модель не будет вызвана: дневная задача не тратится.
   if (!process.env.DEEPSEEK_API_KEY) {
     return NextResponse.json(
       { error: 'Генератор заданий не настроен: на сервере нет DEEPSEEK_API_KEY' },
@@ -247,23 +256,11 @@ export async function POST(req: Request) {
   }
 
   const now = Date.now();
-  const actor = { key: `user:${user.id}`, plan: user.plan };
-  const budget = await safeReadBudget(actor.key, { plan: actor.plan, now });
-
-  if (budget && isBudgetExhausted(budget)) {
-    return NextResponse.json(
-      { error: budgetExhaustedMessage(budget, now), budget },
-      {
-        status: 429,
-        headers: { 'Retry-After': String(budgetResetSeconds(budget, now)) },
-      },
-    );
-  }
-
   let taskQuota: TaskQuotaState | null = null;
+  let taskQuotaReserved = false;
 
   if (!classMode) {
-    const reservation = await safeConsumeTaskQuota(user.id, { plan: user.plan, now });
+    const reservation = await safeConsumeTaskQuota(userId, { plan: userPlan, now });
     if (reservation) {
       taskQuota = reservation.state;
       if (!reservation.allowed) {
@@ -277,11 +274,41 @@ export async function POST(req: Request) {
           },
         );
       }
+      taskQuotaReserved = !reservation.state.unlimited;
     }
   }
 
+  /**
+   * Ошибка до выдачи задачи: снимаем резерв, чтобы неудачная попытка не съедала
+   * дневной лимит. Токены не возвращаем — провайдер уже потратил их на запрос.
+   */
+  async function failureResponse(
+    error: string,
+    status: number,
+    retry: string,
+  ): Promise<NextResponse> {
+    let refunded = false;
+
+    if (taskQuotaReserved) {
+      taskQuotaReserved = false;
+      const state = await safeRefundTaskQuota(userId, { plan: userPlan, now });
+      if (state) {
+        taskQuota = state;
+        refunded = true;
+      }
+    }
+
+    return NextResponse.json(
+      {
+        error: refunded ? `${error} Генерация не списана. ${retry}` : `${error} ${retry}`,
+        ...(taskQuota ? { quota: taskQuota } : {}),
+      },
+      { status },
+    );
+  }
+
   try {
-    const response = await getDeepSeek().chat.completions.create({
+    const request: TaskGenerationRequest = {
       model: 'deepseek-flash',
       messages: [
         { role: 'system', content: SYSTEM_PROMPT },
@@ -294,77 +321,70 @@ export async function POST(req: Request) {
           ),
         },
       ],
-      temperature: 0.7,
-      max_tokens: 2_400,
-    });
+      temperature: 0.3,
+      response_format: { type: 'json_object' },
+      thinking: { type: 'disabled' },
+    };
+
+    const response = await getDeepSeek().chat.completions.create(request);
 
     const content = response.choices[0]?.message.content ?? '';
-    const clean = content.replace(/```json/gi, '').replace(/```/g, '').trim();
+    const finishReason = response.choices[0]?.finish_reason;
 
-    // Списываем фактический расход сразу: даже если модель вернула битый JSON,
-    // токены уже потрачены, и квота не должна обходить этот вызов.
-    const usage = response.usage;
-    const charged = usage
-      ? await safeChargeBudget(
-          actor.key,
-          billableTokens({
-            promptTokens: usage.prompt_tokens,
-            completionTokens: usage.completion_tokens,
-            cacheHitTokens:
-              (usage as { prompt_cache_hit_tokens?: number }).prompt_cache_hit_tokens ?? 0,
-            cacheMissTokens:
-              (usage as { prompt_cache_miss_tokens?: number }).prompt_cache_miss_tokens ?? 0,
-          }),
-          { plan: actor.plan },
-        )
-      : null;
+    if (content.trim().length === 0) {
+      return failureResponse('Модель вернула пустой ответ.', 502, 'Попробуйте ещё раз.');
+    }
+
+    if (finishReason === 'length') {
+      console.warn('[Lessons] Ответ модели обрезан по max_tokens', { chars: content.length });
+      return failureResponse('Модель не уложилась в лимит ответа.', 502, 'Попробуйте ещё раз.');
+    }
+
+    const json = extractJsonObject(content);
+    if (!json) {
+      console.warn('[Lessons] В ответе модели нет JSON-объекта', {
+        finishReason,
+        chars: content.length,
+      });
+      return failureResponse('Модель вернула невалидный JSON.', 502, 'Попробуйте ещё раз.');
+    }
 
     let parsed: unknown;
     try {
-      parsed = JSON.parse(clean);
+      parsed = JSON.parse(json);
     } catch {
-      return NextResponse.json(
-        {
-          error: 'Модель вернула невалидный JSON: попробуйте ещё раз',
-          ...(taskQuota ? { quota: taskQuota } : {}),
-        },
-        { status: 502 },
-      );
+      console.warn('[Lessons] Невалидный JSON от модели', {
+        finishReason,
+        chars: json.length,
+      });
+      return failureResponse('Модель вернула невалидный JSON.', 502, 'Попробуйте ещё раз.');
     }
 
     const task = normalizeTask(parsed, difficulty, language);
     if (!task) {
-      return NextResponse.json(
-        {
-          error: 'Модель вернула задание без кода или тестов: попробуйте переформулировать',
-          ...(taskQuota ? { quota: taskQuota } : {}),
-        },
-        { status: 502 },
+      return failureResponse(
+        'Модель вернула задание без кода или тестов.',
+        502,
+        'Попробуйте переформулировать.',
       );
     }
 
     return NextResponse.json({
       task,
       ...(taskQuota ? { quota: taskQuota } : {}),
-      ...(charged ? { budget: charged } : {}),
     });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : String(error);
 
     if (/DEEPSEEK_API_KEY/.test(message)) {
-      return NextResponse.json(
-        { error: 'Генератор заданий не настроен: на сервере нет DEEPSEEK_API_KEY' },
-        { status: 503 },
+      return failureResponse(
+        'Генератор заданий не настроен: на сервере нет DEEPSEEK_API_KEY.',
+        503,
+        'Сообщите администратору.',
       );
     }
 
     console.error('[Lessons] Не удалось сгенерировать задание:', error);
-    return NextResponse.json(
-      {
-        error: 'Модель недоступна: попробуйте позже',
-        ...(taskQuota ? { quota: taskQuota } : {}),
-      },
-      { status: 502 },
-    );
+    return failureResponse('Модель недоступна.', 502, 'Попробуйте позже.');
   }
 }

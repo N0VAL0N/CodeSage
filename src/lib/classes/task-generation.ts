@@ -138,3 +138,48 @@ export function buildTaskGenerationPrompt(
 export function defaultEntryFile(language: TaskLanguage): string {
   return `src/task.${taskLanguage(language).extension}`;
 }
+
+/**
+ * Вырезает первый цельный JSON-объект из ответа модели.
+ *
+ * `JSON.parse` падает, если модель добавила «Вот задание:» перед объектом или
+ * markdown-ограничители вокруг него. Ищем границы по скобкам, но не считаем
+ * скобки внутри строк: иначе `}` в тексте задания оборвал бы объект раньше
+ * времени. Возвращаем `null`, если объекта нет или он не закрыт — вызывающий
+ * код превращает это в понятную ошибку без списания генерации.
+ */
+export function extractJsonObject(text: string): string | null {
+  const source = text.replace(/^\uFEFF/, '').trim();
+  const start = source.indexOf('{');
+  if (start === -1) return null;
+
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (let index = start; index < source.length; index += 1) {
+    const char = source[index];
+
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (char === '\\') {
+        escaped = true;
+      } else if (char === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (char === '"') {
+      inString = true;
+    } else if (char === '{') {
+      depth += 1;
+    } else if (char === '}') {
+      depth -= 1;
+      if (depth === 0) return source.slice(start, index + 1);
+    }
+  }
+
+  return null;
+}

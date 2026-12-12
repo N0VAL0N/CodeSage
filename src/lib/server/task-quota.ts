@@ -4,9 +4,9 @@ import { getKv, type KvStore } from './kv';
 /**
  * Дневной лимит генераций задач для личной практики.
  *
- * Денежный сторож — квота токенов, но она не мешает бесплатному тарифу
- * сгенерировать десяток задач и съесть общий дневной пул. Поэтому у Free есть
- * отдельный счётчик «3 задачи в сутки», а Pro не ограничен. Счётчик живёт в KV
+ * Генератор задач ограничен количеством, а не токенами: у Free есть отдельный
+ * счётчик «3 задачи в сутки», Pro не ограничен. Поэтому длинная Senior-задача
+ * не упирается в дневную квоту токенов агента и наставника. Счётчик живёт в KV
  * по тем же правилам, что и бюджет токенов: UTC-сутки, ключ на пользователя,
  * TTL до сброса с запасом.
  *
@@ -126,6 +126,35 @@ export async function consumeTaskQuota(
   return { allowed: true, state: stateOf(plan, limit, next, now) };
 }
 
+/**
+ * Возвращает один резерв, если генерация не дошла до пользователя.
+ *
+ * Резерв ставится до вызова модели, поэтому при `502`, битом JSON или пустом
+ * ответе его нужно снять: иначе неудачная попытка съедает дневной лимит.
+ * Токены при этом не возвращаются — провайдер уже потратил их на запрос.
+ */
+export async function refundTaskQuota(
+  userId: string,
+  options: TaskQuotaOptions = {},
+): Promise<TaskQuotaState> {
+  const { plan, now, store, limit } = resolve(options);
+  if (limit === null) return stateOf(plan, null, 0, now);
+
+  const key = taskQuotaKey(userId, plan, now);
+  const used = await readUsed(store, key);
+  if (used === 0) return stateOf(plan, limit, 0, now);
+
+  const next = Math.max(used - 1, 0);
+  if (next === 0) {
+    // Нулевой счётчик не храним: иначе старый ключ живёт до TTL без пользы.
+    await store.del(key);
+  } else {
+    await store.set(key, String(next), taskQuotaTtlSec(now));
+  }
+
+  return stateOf(plan, limit, next, now);
+}
+
 export function taskQuotaExhaustedMessage(state: TaskQuotaState, now: number): string {
   const resetSeconds = Math.max(1, Math.ceil((state.resetAt - now) / 1000));
   const hours = Math.floor(resetSeconds / 3600);
@@ -162,6 +191,18 @@ export async function safeConsumeTaskQuota(
     return await consumeTaskQuota(userId, options);
   } catch (error: unknown) {
     console.warn('[TaskQuota] Не удалось списать лимит задач:', error);
+    return null;
+  }
+}
+
+export async function safeRefundTaskQuota(
+  userId: string,
+  options: TaskQuotaOptions = {},
+): Promise<TaskQuotaState | null> {
+  try {
+    return await refundTaskQuota(userId, options);
+  } catch (error: unknown) {
+    console.warn('[TaskQuota] Не удалось вернуть лимит задач:', error);
     return null;
   }
 }

@@ -5,7 +5,9 @@ import {
   consumeTaskQuota,
   freeDailyTasksLimit,
   readTaskQuota,
+  refundTaskQuota,
   safeConsumeTaskQuota,
+  safeRefundTaskQuota,
   taskQuotaExhaustedMessage,
   taskQuotaKey,
 } from '../task-quota';
@@ -80,6 +82,30 @@ describe('дневной лимит генераций задач', () => {
     expect(freeDailyTasksLimit()).toBe(3);
   });
 
+  it('неудачная генерация возвращает резерв и не блокирует следующую попытку', async () => {
+    const store = createMemoryKv();
+
+    const first = await consumeTaskQuota('user-refund', { store, now: NOW, freeLimit: 3 });
+    const second = await consumeTaskQuota('user-refund', { store, now: NOW, freeLimit: 3 });
+    const refunded = await refundTaskQuota('user-refund', { store, now: NOW, freeLimit: 3 });
+    const third = await consumeTaskQuota('user-refund', { store, now: NOW, freeLimit: 3 });
+
+    expect(first.allowed).toBe(true);
+    expect(second.allowed).toBe(true);
+    expect(refunded).toMatchObject({ used: 1, remaining: 2 });
+    expect(third.allowed).toBe(true);
+    expect(third.state).toMatchObject({ used: 2, remaining: 1 });
+  });
+
+  it('возврат на нулевом счётчике не уходит в минус', async () => {
+    const store = createMemoryKv();
+
+    const state = await refundTaskQuota('user-empty', { store, now: NOW, freeLimit: 3 });
+
+    expect(state).toMatchObject({ used: 0, remaining: 3 });
+    await expect(store.get(taskQuotaKey('user-empty', 'free', NOW))).resolves.toBeNull();
+  });
+
   it('падение KV не роняет генерацию: safe-вариант возвращает null', async () => {
     const broken: KvStore = {
       backend: 'memory',
@@ -94,6 +120,7 @@ describe('дневной лимит генераций задач', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
     await expect(safeConsumeTaskQuota('user-6', { store: broken, now: NOW })).resolves.toBeNull();
+    await expect(safeRefundTaskQuota('user-6', { store: broken, now: NOW })).resolves.toBeNull();
     warn.mockRestore();
   });
 

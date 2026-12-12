@@ -7,6 +7,7 @@ import {
   TASK_LANGUAGES,
   buildTaskGenerationPrompt,
   defaultEntryFile,
+  extractJsonObject,
   isTaskDifficulty,
   isTaskLanguage,
   taskDifficulty,
@@ -53,5 +54,23 @@ describe('параметры генератора задач', () => {
   it('неизвестные id не ломают конфиг', () => {
     expect(taskLanguage('javascript').label).toBe('JavaScript');
     expect(taskDifficulty('senior').minutes).toBeGreaterThan(20);
+  });
+
+  it('вырезает JSON из markdown и пояснений вокруг объекта', () => {
+    const answer = 'Вот задание:\n```json\n{"title":"Задача","files":[]}\n```';
+
+    expect(extractJsonObject(answer)).toBe('{"title":"Задача","files":[]}');
+  });
+
+  it('не обрывает JSON на скобке внутри строки', () => {
+    const answer = '{"description":"верни } и { как есть","ok":true}';
+
+    expect(extractJsonObject(answer)).toBe(answer);
+  });
+
+  it('возвращает null для пустого или незакрытого ответа', () => {
+    expect(extractJsonObject('   ')).toBeNull();
+    expect(extractJsonObject('{"title":"без конца"')).toBeNull();
+    expect(extractJsonObject('```json\n```')).toBeNull();
   });
 });
