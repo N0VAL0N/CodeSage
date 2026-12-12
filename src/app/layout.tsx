@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono, Inter } from "next/font/google";
 import "./globals.css";
+import { ThemeBoot } from "@/components/app/ThemeBoot";
 import { cn } from "@/lib/utils";
 
 const inter = Inter({subsets:['latin'],variable:'--font-sans'});
@@ -30,7 +31,19 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       lang="ru"
       className={cn("h-full", "antialiased", geistSans.variable, geistMono.variable, "font-sans", inter.variable)}
     >
-      <body className="min-h-full flex flex-col">{children}</body>
+      <head>
+        {/* Тема до первой отрисовки: без этого сохранённая тёмная схема мигает светлой. */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html:
+              "try{if(localStorage.getItem('codesage:theme')==='dark')document.documentElement.classList.add('dark')}catch(e){}",
+          }}
+        />
+      </head>
+      <body className="min-h-full flex flex-col">
+        <ThemeBoot />
+        {children}
+      </body>
     </html>
   );
 }

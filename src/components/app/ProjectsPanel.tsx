@@ -1,0 +1,199 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useCallback, useState, useSyncExternalStore } from "react";
+
+import { Button, buttonVariants } from "@/components/ui/button";
+import {
+  getProjectsSnapshot,
+  getServerProjectsSnapshot,
+  loadProjectSnapshot,
+  removeProject,
+  subscribeProjects,
+  touchProject,
+  type ProjectRecord,
+} from "@/lib/client/projects";
+import {
+  clearProjectSession,
+  getProjectSessionSnapshot,
+  getServerProjectSessionSnapshot,
+  saveProjectSession,
+  subscribeProjectSession,
+} from "@/lib/client/session-storage";
+import { cn } from "@/lib/utils";
+
+interface ProjectsPanelProps {
+  /** Сколько проектов показать: на главной хватает трёх-четырёх. */
+  limit?: number;
+  /** Полный список на /projects сам рисует заголовок страницы. */
+  showHeader?: boolean;
+}
+
+function formatDate(timestamp: number): string {
+  if (!timestamp) return "—";
+  return new Date(timestamp).toLocaleDateString("ru-RU", { day: "numeric", month: "short" });
+}
+
+function formatSize(bytes: number): string {
+  if (bytes <= 0) return "0 КБ";
+  const kb = bytes / 1024;
+  return kb >= 1024 ? `${(kb / 1024).toFixed(1)} МБ` : `${kb.toFixed(0)} КБ`;
+}
+
+/**
+ * Список проектов на устройстве: открыть, удалить, создать новый.
+ *
+ * Данные лежат в localStorage, поэтому сервер отдаёт пустой снимок, а клиент
+ * дорисовывает список после гидратации — разметка при этом совпадает.
+ */
+export function ProjectsPanel({ limit, showHeader = true }: ProjectsPanelProps) {
+  const router = useRouter();
+  const projects = useSyncExternalStore(
+    subscribeProjects,
+    getProjectsSnapshot,
+    getServerProjectsSnapshot,
+  );
+  const active = useSyncExternalStore(
+    subscribeProjectSession,
+    getProjectSessionSnapshot,
+    getServerProjectSessionSnapshot,
+  );
+
+  const [error, setError] = useState<string | null>(null);
+
+  const visible = limit ? projects.slice(0, limit) : projects;
+
+  const handleOpen = useCallback(
+    (record: ProjectRecord) => {
+      setError(null);
+
+      // Активный проект уже в памяти вкладки: исходники и раскладка на месте.
+      if (active?.sessionId === record.sessionId) {
+        touchProject(record.sessionId);
+        router.push("/project");
+        return;
+      }
+
+      const session = loadProjectSnapshot(record.sessionId);
+      if (!session) {
+        setError(
+          `Скелет проекта «${record.name}» не сохранился на устройстве. Загрузите папку заново — ` +
+            "исходники не покидают браузер и в список не входят.",
+        );
+        return;
+      }
+
+      saveProjectSession(session);
+      touchProject(record.sessionId);
+      router.push("/project");
+    },
+    [active, router],
+  );
+
+  const handleRemove = useCallback(
+    (record: ProjectRecord) => {
+      removeProject(record.sessionId);
+
+      // Удаляем именно открытый проект: сессию тоже нужно очистить, иначе
+      // `/project` снова покажет удалённый список файлов.
+      if (active?.sessionId === record.sessionId) {
+        clearProjectSession();
+      }
+    },
+    [active],
+  );
+
+
+  return (
+    <div className="flex flex-col gap-3">
+      {showHeader ? (
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="text-lg font-medium">Проекты</h2>
+          <p className="font-mono text-[11px] text-muted-foreground">
+            {projects.length} на устройстве
+          </p>
+        </div>
+      ) : null}
+
+      {error ? (
+        <p role="alert" className="rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm leading-6 text-destructive">
+          {error}
+        </p>
+      ) : null}
+
+      {visible.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-border/60 p-5">
+          <p className="text-sm font-medium">Пока ни одного проекта</p>
+          <p className="mt-1 max-w-xl text-sm leading-6 text-muted-foreground">
+            Импортируйте папку с кодом: скелет собирается в браузере, секреты маскируются, а
+            проект появится в этом списке.
+          </p>
+          <Link
+            href="/project/new"
+            className={cn(buttonVariants({ size: "sm" }), "mt-4 inline-flex")}
+          >
+            Загрузить проект
+          </Link>
+        </div>
+      ) : (
+        <ul className="flex flex-col gap-2">
+          {visible.map((record) => {
+            const isActive = active?.sessionId === record.sessionId;
+
+            return (
+              <li
+                key={record.sessionId}
+                className={cn(
+                  "flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3",
+                  isActive ? "border-foreground/40 bg-muted/40" : "border-border/60",
+                )}
+              >
+                <div className="min-w-0">
+                  <p className="flex items-center gap-2 truncate font-medium">
+                    {record.name}
+                    {isActive ? (
+                      <span className="rounded-full border border-border/60 px-2 py-0.5 text-[10px] uppercase tracking-wide text-muted-foreground">
+                        открыт
+                      </span>
+                    ) : null}
+                  </p>
+                  <p className="mt-1 font-mono text-[11px] text-muted-foreground">
+                    {record.files} файлов · ~{record.estimatedTokens} токенов ·{" "}
+                    {formatSize(record.totalBytes)} · {formatDate(record.openedAt)}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant={isActive ? "default" : "outline"}
+                    onClick={() => handleOpen(record)}
+                  >
+                    {isActive ? "Продолжить" : "Открыть"}
+                  </Button>
+                  <button
+                    type="button"
+                    onClick={() => handleRemove(record)}
+                    className="text-[11px] text-muted-foreground underline underline-offset-4 hover:text-destructive"
+                  >
+                    удалить
+                  </button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {limit && projects.length > visible.length ? (
+        <Link
+          href="/projects"
+          className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
+        >
+          Все проекты ({projects.length})
+        </Link>
+      ) : null}
+    </div>
+  );
+}
