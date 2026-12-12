@@ -33,8 +33,9 @@ import type { AgentMessage } from "@/lib/core/agent/history";
 import { PLAN_NODE_IDS, planDigest, planProgressOf } from "@/lib/core/agent/planner";
 import { runAgent, type AgentToolEvent } from "@/lib/core/agent/runner";
 import { buildContext } from "@/lib/core/context/builder";
+import { checkAssignmentRequest } from "@/lib/classes/assignment-logic";
 import { patchSummary, toPatchViews, type PatchView } from "@/lib/core/diff/view";
-import { getProfile, type ContourId } from "@/lib/core/profiles";
+import { getProfile, type AssignmentPolicy, type ContourId } from "@/lib/core/profiles";
 import type { CodePatch, PlanStep } from "@/lib/core/types";
 
 
@@ -58,6 +59,8 @@ interface AgentPanelProps {
   step: PlanStep | null;
   /** Открыть канвас плана: состояние плана живёт здесь, показ — в ProjectSessionView. */
   onOpenPlan: () => void;
+  /** Режим задания класса: границы файлов и запрет оффтопа. */
+  assignment?: AssignmentPolicy;
 }
 
 interface PatchEntry {
@@ -84,6 +87,7 @@ export function AgentPanel({
   contour,
   step,
   onOpenPlan,
+  assignment,
 }: AgentPanelProps) {
   const [items, setItems] = useState<ChatItem[]>([]);
   const [patches, setPatches] = useState<PatchEntry[]>([]);
@@ -155,6 +159,35 @@ export function AgentPanel({
       const text = raw.trim();
       if (!text || isRunning) return;
 
+      // В режиме задания оффтоп и инъекции отбиваем до платного запроса.
+      // Сервер делает ту же проверку — клиентская нужна для мгновенного ответа.
+      if (assignment) {
+        const verdict = checkAssignmentRequest(text, {
+          title: assignment.title,
+          description: assignment.description,
+        });
+
+        if (!verdict.ok) {
+          const reason = verdict.reason ?? "Запрос отклонён.";
+          setError(reason);
+          setDraft("");
+          setItems((previous) => [
+            ...previous,
+            { id: `user-${seqRef.current + 1}`, role: "user", author: "ты", text, status: "done" },
+            {
+              id: `agent-${seqRef.current + 2}`,
+              role: "assistant",
+              author: "агент",
+              text: reason,
+              status: "done",
+              events: [],
+            },
+          ]);
+          seqRef.current += 2;
+          return;
+        }
+      }
+
       setDraft("");
       setError(null);
 
@@ -224,6 +257,7 @@ export function AgentPanel({
           contour,
           sessionId,
           patchMode: "propose",
+          ...(assignment ? { assignment } : {}),
         });
 
         // Ход диалога — в короткую память: следующий запрос увидит предыдущие.
@@ -291,7 +325,7 @@ export function AgentPanel({
         setIsRunning(false);
       }
     },
-    [appendToAgent, contour, ide, isRunning, policyMd, sessionId, skeletonText, step],
+    [appendToAgent, assignment, contour, ide, isRunning, policyMd, sessionId, skeletonText, step],
   );
 
   const apply = useCallback(
@@ -370,6 +404,7 @@ export function AgentPanel({
           <h2 className="text-sm font-medium">Агент</h2>
           <p className="mt-0.5 text-[11px] leading-4 text-muted-foreground">
             {profile.title} · инструментов {profile.tools.length} · правки подтверждает человек
+            {assignment ? ` · задание: ${assignment.title}` : ""}
             {memoryCount > 0 ? ` · память: ${memoryCount} сообщ.` : ""}
           </p>
         </div>
@@ -396,12 +431,19 @@ export function AgentPanel({
         </div>
       </div>
 
-      {budget ? (
+      {budget && !assignment ? (
         <BudgetMeter
           budget={budget}
           note={`Квота общая с наставником. Шагов на задачу: ${profile.limits.maxToolRounds}.`}
           className="mx-4 mt-3"
         />
+      ) : null}
+
+      {assignment ? (
+        <p className="mx-4 mt-3 rounded-lg border border-border/60 bg-muted px-3 py-2 text-[11px] leading-5 text-muted-foreground">
+          Режим задания: только файлы задания{assignment.allowCreateFiles ? "" : ", новые файлы запрещены"}.
+          Токены не списываются — подписка «вуз/школа» покрывает работы над заданиями.
+        </p>
       ) : null}
 
       <ChatMessages

@@ -3,6 +3,7 @@ import { buildProject, initCompiler } from './compiler';
 import { createPreviewHtml } from './runtime';
 import { runShellCommand } from './shell';
 import { GitEngine, type GitCommitInfo, type GitFileStatus } from './git-engine';
+import { SymbolIndex, formatSymbolMatches, isIndexableFile } from './index/symbols';
 import type { IdeStatus, CommandResult } from './types';
 
 export type { GitCommitInfo, GitFileStatus };
@@ -22,6 +23,8 @@ export class CodeSageEngine {
   private status: IdeStatus = { isReady: false, isRunning: false, error: null };
   private onStatusChange: (status: IdeStatus) => void;
   private gitEngine: GitEngine | null = null;
+  /** Кэш символов по содержимому файлов: переживает правки одного файла. */
+  private symbolIndex: SymbolIndex | null = null;
   /**
    * Мост к живому предпросмотру. Движок про iframe ничего не знает: пробу
    * регистрирует воркспейс, когда предпросмотр открыт. Без пробы инструмент
@@ -127,6 +130,26 @@ export class CodeSageEngine {
   }
 
   getStatus() { return this.status; }
+
+  /**
+   * Индекс символов: строится один раз и обновляется по содержимому файлов.
+   * `find_symbol` не ходит в сеть и не тратит токены — модель получает адрес
+   * объявления вместо чтения файлов наугад.
+   */
+  async findSymbol(query: string): Promise<string> {
+    const clean = query.trim();
+    if (clean.length < 2) return 'Ошибка: запрос слишком короткий — нужно минимум 2 символа.';
+
+    this.symbolIndex ??= new SymbolIndex();
+
+    const files = this.getAllFiles()
+      .filter(isIndexableFile)
+      .map((path) => ({ path, content: this.readFileSync(path) ?? '' }));
+
+    await this.symbolIndex.update(files);
+
+    return formatSymbolMatches(clean, this.symbolIndex.search(clean), this.symbolIndex.filesCount);
+  }
 
   /** Регистрация моста к предпросмотру: `null` — предпросмотр закрыт. */
   setDomProbe(probe: (() => Promise<string | null>) | null): void {

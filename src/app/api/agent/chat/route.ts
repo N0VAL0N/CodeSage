@@ -13,15 +13,17 @@ import {
   type AgentMessage,
 } from '@/lib/core/agent/history';
 import { checkRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
-import { budgetActor } from '@/lib/server/auth';
+import { getSessionUser, GUEST_PLAN } from '@/lib/server/auth';
 import {
   budgetExhaustedMessage,
   safeChargeBudget,
   safeReadBudget,
 } from '@/lib/server/token-budget';
 import { billableTokens, budgetResetSeconds, isBudgetExhausted } from '@/lib/core/agent/budget';
-import { CONTOUR_IDS, filterTools, getProfile, isContourId } from '@/lib/core/profiles';
+import { CONTOUR_IDS, filterTools, getProfile, isContourId, withAssignmentPolicy } from '@/lib/core/profiles';
 import { enforceSystemMessages } from '@/lib/core/profiles/instruction';
+import { checkAssignmentRequest } from '@/lib/classes/assignment-logic';
+import { AssignmentError, loadAssignmentForAgent } from '@/lib/server/assignments';
 import {
   isValidSessionId,
   loadFacts,
@@ -159,19 +161,13 @@ export async function POST(req: Request) {
   // деньги стережёт бюджет. Проверяем до вызова модели — иначе отказ стоил бы
   // ещё одного платного запроса. Ключ: аккаунт или IP гостя. KV недоступен →
   // работаем без квоты (`null`), но не без ключа.
+  // В режиме задания квота не действует: подписка «вуз/школа» даёт вечную работу
+  // над заданиями препода, а границы держат политика файлов и анти-оффтоп.
+  const user = await getSessionUser(req);
+  const actor = user
+    ? { key: `user:${user.id}`, plan: user.plan }
+    : { key: `ip:${getClientKey(req)}`, plan: GUEST_PLAN };
   const budgetNow = Date.now();
-  const actor = await budgetActor(req);
-  const budget = await safeReadBudget(actor.key, { plan: actor.plan, now: budgetNow });
-
-  if (budget && isBudgetExhausted(budget)) {
-    return NextResponse.json(
-      { error: budgetExhaustedMessage(budget, budgetNow), budget },
-      {
-        status: 429,
-        headers: { 'Retry-After': String(budgetResetSeconds(budget, budgetNow)) },
-      },
-    );
-  }
 
   try {
     const body = (await req.json()) as {
@@ -180,6 +176,7 @@ export async function POST(req: Request) {
       contour?: unknown;
       final?: unknown;
       planHash?: unknown;
+      assignmentId?: unknown;
     };
 
     // Неизвестный контур — ошибка клиента, а не повод молча работать «как получится»:
@@ -191,7 +188,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const profile = getProfile(body.contour);
+    const baseProfile = getProfile(body.contour);
 
     if (Array.isArray(body.history) && body.history.length > MAX_HISTORY_MESSAGES) {
       return NextResponse.json(
@@ -204,6 +201,64 @@ export async function POST(req: Request) {
     if (!history) {
       return NextResponse.json({ error: 'history обязателен: массив сообщений диалога' }, { status: 400 });
     }
+
+    // Режим задания: сервер сам проверяет членство в классе и собирает политику.
+    // Клиент присылает только id — разрешения на файлы берутся из БД.
+    const assignmentId = typeof body.assignmentId === 'string' ? body.assignmentId : null;
+    let assignment: Awaited<ReturnType<typeof loadAssignmentForAgent>> | null = null;
+
+    if (assignmentId) {
+      if (!user) {
+        return NextResponse.json({ error: 'Режим задания доступен после входа' }, { status: 401 });
+      }
+
+      try {
+        assignment = await loadAssignmentForAgent(user.id, assignmentId);
+      } catch (error: unknown) {
+        if (error instanceof AssignmentError) {
+          return NextResponse.json(
+            { error: error.message, code: error.code },
+            { status: error.code === 'not_found' ? 404 : 403 },
+          );
+        }
+
+        console.error('[Agent] Задание недоступно:', error);
+        return NextResponse.json(
+          { error: 'База данных недоступна: режим задания временно выключен' },
+          { status: 503 },
+        );
+      }
+
+      // Анти-оффтоп до платного вызова: проверяем последнее сообщение студента.
+      const lastUser = [...history].reverse().find((message) => message.role === 'user');
+      const verdict = checkAssignmentRequest(
+        typeof lastUser?.content === 'string' ? lastUser.content : '',
+        { title: assignment.title, description: assignment.description },
+      );
+
+      if (!verdict.ok) {
+        return NextResponse.json(
+          { error: verdict.reason, code: verdict.code },
+          { status: 422 },
+        );
+      }
+    }
+
+    if (!assignment) {
+      const budget = await safeReadBudget(actor.key, { plan: actor.plan, now: budgetNow });
+
+      if (budget && isBudgetExhausted(budget)) {
+        return NextResponse.json(
+          { error: budgetExhaustedMessage(budget, budgetNow), budget },
+          {
+            status: 429,
+            headers: { 'Retry-After': String(budgetResetSeconds(budget, budgetNow)) },
+          },
+        );
+      }
+    }
+
+    const profile = assignment ? withAssignmentPolicy(baseProfile, assignment.policy) : baseProfile;
 
     // Без валидного sessionId работаем как раньше — вся память на клиенте.
     const sessionId = isValidSessionId(body.sessionId) ? body.sessionId : null;
@@ -243,11 +298,12 @@ export async function POST(req: Request) {
 
     // Списываем фактический расход этого раунда: в квоту идут промахи кэша и
     // ответ модели, попадания в кэш не считаются (они в 50 раз дешевле).
-    const charged = await safeChargeBudget(
-      actor.key,
-      billableTokens(toUsageCounters(response.usage)),
-      { plan: actor.plan },
-    );
+    // В режиме задания расход не списываем: задания вуза/школы без лимита.
+    const charged = assignment
+      ? null
+      : await safeChargeBudget(actor.key, billableTokens(toUsageCounters(response.usage)), {
+          plan: actor.plan,
+        });
     const budgetField = charged ? { budget: charged } : {};
 
     // Если модель хочет вызвать инструменты

@@ -1,26 +1,48 @@
 import type { CodeSageEngine } from '../engine';
+import { checkAssignmentFileAccess } from '@/lib/classes/assignment-logic';
 import { executeSearchTool } from './search';
+
+/** Границы файлов в режиме задания: приходят из политики преподавателя. */
+export interface ToolScope {
+  allowCreateFiles: boolean;
+  allowedPaths: readonly string[];
+}
 
 function asText(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }
 
+/** Возвращает текст отказа или null, если путь можно трогать. */
+function guardPath(path: string, scope: ToolScope | undefined, mode: 'read' | 'write' | 'create'): string | null {
+  if (!scope) return null;
+
+  const verdict = checkAssignmentFileAccess(path, scope, mode);
+  return verdict.ok ? null : `Ошибка: ${verdict.error}`;
+}
+
 export async function executeIdeTool(
   toolName: string,
   args: Record<string, unknown>,
-  engine: CodeSageEngine
+  engine: CodeSageEngine,
+  scope?: ToolScope
 ): Promise<string> {
   try {
     switch (toolName) {
       case "read_file": {
         const path = asText(args.path);
         if (!path) return 'Ошибка: не указан path.';
+        const denied = guardPath(path, scope, 'read');
+        if (denied) return denied;
         return (await engine.readFile(path)) ?? `Файл ${path} не найден.`;
       }
 
       case "create_file": {
         const path = asText(args.path);
         if (!path) return 'Ошибка: не указан path.';
+
+        // В режиме задания новый файл — отдельное разрешение преподавателя.
+        const denied = guardPath(path, scope, 'create');
+        if (denied) return denied;
 
         // Модель любит «создавать» файл, который уже есть в проекте: это молчаливая
         // перезапись чужого кода. Существующий файл меняется только патчем.
@@ -80,6 +102,12 @@ export async function executeIdeTool(
         const query = asText(args.query);
         if (!query) return 'Ошибка: не указан query.';
         return executeSearchTool({ query }, engine);
+      }
+
+      case "find_symbol": {
+        const query = asText(args.query);
+        if (!query) return 'Ошибка: не указан query.';
+        return engine.findSymbol(query);
       }
 
       default:

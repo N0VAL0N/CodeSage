@@ -87,8 +87,14 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
   const [boot, setBoot] = useState<BootstrapResult | null>(null);
   // Меню сверху, а не колонка слева: проводник открывается по требованию.
   const [leftVisible, setLeftVisible] = useState(false);
-  // Канвас плана: открывается из меню и из шапки чата агента.
+  // Канвас плана: открывается из меню и из шапки агента.
   const [planOpen, setPlanOpen] = useState(false);
+  // Сдача задания: одна кнопка, но с честным статусом (ошибка/готово).
+  const [submitState, setSubmitState] = useState<{ busy: boolean; message: string | null; error: boolean }>({
+    busy: false,
+    message: null,
+    error: false,
+  });
 
   // Ниже lg редактор — только для чтения: об этом честно написано в панели.
   const isMobile = useMediaQuery("(max-width: 1023px)");
@@ -180,6 +186,46 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
   const handleSaveFolder = useCallback(() => {
     void saveFolder();
   }, [saveFolder]);
+
+  const assignment = session.assignment;
+
+  // Сдача — снимок текущих файлов песочницы. Повторная сдача перезаписывает
+  // решение: сервер держит одну строку на пару «задание + студент».
+  const handleSubmit = useCallback(async () => {
+    if (!assignment) return;
+
+    setSubmitState({ busy: true, message: null, error: false });
+
+    try {
+      const files = await Promise.all(
+        ide.files.map(async (path) => ({ path, content: await ide.readFile(path) })),
+      );
+
+      const response = await fetch(`/api/assignments/${assignment.id}/submission`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ files }),
+      });
+      const data = (await response.json()) as { error?: string };
+
+      if (!response.ok) {
+        setSubmitState({
+          busy: false,
+          message: data.error ?? "Не удалось сдать работу: попробуйте ещё раз.",
+          error: true,
+        });
+        return;
+      }
+
+      setSubmitState({
+        busy: false,
+        message: `Работа сдана: ${files.length} файлов. Повторная сдача перезапишет решение.`,
+        error: false,
+      });
+    } catch {
+      setSubmitState({ busy: false, message: "Сеть недоступна: проверьте соединение.", error: true });
+    }
+  }, [assignment, ide]);
 
   const handleBuild = useCallback(() => {
     setCenterTab("preview");
@@ -343,6 +389,35 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
         {session.estimatedTokens} токенов · {(session.totalBytes / 1024).toFixed(0)} КБ прочитано
         локально
       </p>
+
+      {assignment ? (
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/60 bg-muted/40 px-3 py-2">
+          <p className="min-w-0 text-xs leading-5">
+            Задание: <span className="font-medium">{assignment.title}</span> · {assignment.className} ·{" "}
+            {assignment.allowCreateFiles ? "новые файлы разрешены" : "только существующие файлы"}
+          </p>
+          <div className="flex min-w-0 items-center gap-3">
+            {submitState.message ? (
+              <span
+                role="status"
+                className={cn(
+                  "min-w-0 truncate text-[11px]",
+                  submitState.error ? "text-destructive" : "text-muted-foreground",
+                )}
+              >
+                {submitState.message}
+              </span>
+            ) : null}
+            <Button
+              size="sm"
+              onClick={() => void handleSubmit()}
+              disabled={submitState.busy || ide.files.length === 0}
+            >
+              {submitState.busy ? "Сдаю…" : "Сдать задание"}
+            </Button>
+          </div>
+        </div>
+      ) : null}
 
       {expired ? (
         <div className="mt-4 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm leading-6 text-destructive">
@@ -516,6 +591,17 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
                 contour={contour}
                 step={plan.step}
                 onOpenPlan={() => setPlanOpen(true)}
+                assignment={
+                  assignment
+                    ? {
+                        id: assignment.id,
+                        title: assignment.title,
+                        description: assignment.description,
+                        allowCreateFiles: assignment.allowCreateFiles,
+                        allowedPaths: assignment.allowedPaths,
+                      }
+                    : undefined
+                }
               />
             )}
 

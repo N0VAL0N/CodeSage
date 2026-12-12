@@ -12,6 +12,38 @@ export interface ProjectSession {
   totalBytes: number;
   policyMd?: string;
   createdAt: number;
+  /**
+   * Сессия открыта из задания класса: дальше агент работает в режиме задания,
+   * а в воркспейсе появляется кнопка «Сдать».
+   */
+  assignment?: AssignmentSession;
+}
+
+export interface AssignmentSession {
+  id: string;
+  title: string;
+  className: string;
+  description?: string | null;
+  allowCreateFiles: boolean;
+  allowedPaths: string[];
+}
+
+function parseAssignment(value: unknown): AssignmentSession | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+
+  const raw = value as Partial<AssignmentSession>;
+  if (typeof raw.id !== "string" || raw.id.length === 0) return undefined;
+
+  return {
+    id: raw.id,
+    title: typeof raw.title === "string" && raw.title.length > 0 ? raw.title : "Задание",
+    className: typeof raw.className === "string" ? raw.className : "Класс",
+    description: typeof raw.description === "string" ? raw.description : null,
+    allowCreateFiles: raw.allowCreateFiles === true,
+    allowedPaths: Array.isArray(raw.allowedPaths)
+      ? raw.allowedPaths.filter((path): path is string => typeof path === "string")
+      : [],
+  };
 }
 
 const STORAGE_KEY = "codesage:project-session";
@@ -31,6 +63,8 @@ function parseSession(raw: string | null): ProjectSession | null {
     const parsed = JSON.parse(raw) as Partial<ProjectSession>;
     if (!parsed.sessionId || typeof parsed.skeletonText !== "string") return null;
 
+    const assignment = parseAssignment(parsed.assignment);
+
     return {
       sessionId: parsed.sessionId,
       name: parsed.name ?? "Без названия",
@@ -41,6 +75,7 @@ function parseSession(raw: string | null): ProjectSession | null {
       totalBytes: parsed.totalBytes ?? 0,
       policyMd: parsed.policyMd,
       createdAt: parsed.createdAt ?? 0,
+      ...(assignment ? { assignment } : {}),
     };
   } catch {
     return null;

@@ -29,3 +29,5 @@ export {
   buildSystemMessages,
   enforceSystemMessages,
 } from './instruction';
+
+export { withAssignmentPolicy, type AssignmentPolicy } from './assignment';

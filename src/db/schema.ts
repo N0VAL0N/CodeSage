@@ -1,4 +1,4 @@
-import { pgTable, text, uuid, timestamp, primaryKey, pgEnum, boolean, integer, index } from "drizzle-orm/pg-core";
+import { pgTable, text, uuid, timestamp, primaryKey, pgEnum, boolean, integer, index, uniqueIndex } from "drizzle-orm/pg-core";
 import { relations } from "drizzle-orm";
 
 // Роли в контексте класса
@@ -69,20 +69,32 @@ export const assignments = pgTable("assignments", {
   title: text("title").notNull(),
   description: text("description"),
   initialCode: text("initial_code"),
+  /** Стартовые файлы задания: JSON `[{ path, content }]`, студент получает их в песочницу. */
+  starterFiles: text("starter_files").default("[]").notNull(),
+  /** Скрытые тесты преподавателя: JSON `[{ name, code }]`. Студенту не отдаются. */
+  hiddenTests: text("hidden_tests").default("[]").notNull(),
+  /** Разрешил ли преподаватель агенту создавать новые файлы внутри задания. */
+  allowCreateFiles: boolean("allow_create_files").default(false).notNull(),
   dueDate: timestamp("due_date"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
-// 5. Сдачи заданий (Студенты)
+// 5. Сдачи заданий (Студенты). Одна строка на пару «задание + студент».
 export const submissions = pgTable("submissions", {
   id: uuid("id").primaryKey().defaultRandom(),
   assignmentId: uuid("assignment_id").references(() => assignments.id, { onDelete: "cascade" }).notNull(),
   studentId: uuid("student_id").references(() => users.id).notNull(),
+  /** Старое поле: оставлено для совместимости, решение живёт в `files`. */
   code: text("code").notNull(),
-  status: text("status").default("in_progress").notNull(), // in_progress, passed, failed
+  /** Снимок файлов решения: JSON `[{ path, content }]`. */
+  files: text("files").default("[]").notNull(),
+  status: text("status").default("submitted").notNull(), // submitted, passed, failed
   tokensUsed: text("tokens_used").default("0"), // Для аналитики эффективности
   submittedAt: timestamp("submitted_at").defaultNow().notNull(),
-});
+}, (table) => [
+  index("submissions_assignment_student_idx").on(table.assignmentId, table.studentId),
+  uniqueIndex("submissions_assignment_student_uq").on(table.assignmentId, table.studentId),
+]);
 
 // 6. Организации (Вузы, школы, компании)
 export const organizations = pgTable("organizations", {

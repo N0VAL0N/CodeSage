@@ -1,0 +1,56 @@
+import { describe, expect, it } from 'vitest';
+
+import { buildSystemInstruction } from '../instruction';
+import { withAssignmentPolicy } from '../assignment';
+import { getProfile } from '../registry';
+
+const assignment = {
+  id: 'a1',
+  title: 'Починить корзину',
+  allowCreateFiles: false,
+  allowedPaths: ['src/App.tsx', 'src/cart.ts'],
+};
+
+describe('режим задания', () => {
+  it('сужает инструменты и убирает терминал/коммиты', () => {
+    const profile = withAssignmentPolicy(getProfile('dev_solo'), assignment);
+
+    expect(profile.tools).toContain('read_file');
+    expect(profile.tools).toContain('find_symbol');
+    expect(profile.tools).not.toContain('create_file');
+    expect(profile.tools).not.toContain('run_terminal_command');
+    expect(profile.tools).not.toContain('git_commit');
+    expect(profile.tools).not.toContain('git_init');
+  });
+
+  it('create_file возвращается только с разрешения преподавателя', () => {
+    const allowed = withAssignmentPolicy(getProfile('dev_solo'), {
+      ...assignment,
+      allowCreateFiles: true,
+    });
+
+    expect(allowed.tools).toContain('create_file');
+  });
+
+  it('правила задания стабильны и попадают в промпт', () => {
+    const profile = withAssignmentPolicy(getProfile('dev_solo'), assignment);
+    const instruction = buildSystemInstruction(profile);
+
+    expect(instruction).toContain('Починить корзину');
+    expect(instruction).toContain('src/App.tsx');
+    expect(instruction).toContain('Создавать новые файлы запрещено');
+    expect(buildSystemInstruction(profile)).toBe(instruction);
+  });
+
+  it('учебный контур остаётся с предложением правок, а не автоприменением', () => {
+    const profile = withAssignmentPolicy(getProfile('learn_with_teacher'), {
+      ...assignment,
+      allowCreateFiles: true,
+    });
+
+    // create_file в базовом контуре нет: разрешение преподавателя не отменяет
+    // правило «код пишет студент», а только снимает запрет там, где он был.
+    expect(profile.tools).not.toContain('create_file');
+    expect(profile.fileAccess).toBe('suggest');
+  });
+});

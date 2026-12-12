@@ -26,9 +26,9 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 | `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` (или `KV_REST_API_URL` + `KV_REST_API_TOKEN`) | история чата и факты памяти в проде | память живёт на инстанс (в лог уходит предупреждение) |
 | `AGENT_CHAT_RATE_LIMIT`, `MENTOR_CHAT_RATE_LIMIT`, `AGENT_HISTORY_RATE_LIMIT` | лимит запросов в минуту (по умолчанию 20/30/60) | значения по умолчанию |
 | `BROWSER_AGENT_RATE_LIMIT` | сценарии предпросмотра в минуту (`/api/agent/browser`, по умолчанию 12) | значение по умолчанию |
-| `AUTH_RATE_LIMIT`, `CLASSES_RATE_LIMIT`, `PROGRESS_RATE_LIMIT` | вход/регистрация, классы и прогресс в минуту (по умолчанию 10/30/60) | значения по умолчанию |
+| `AUTH_RATE_LIMIT`, `CLASSES_RATE_LIMIT`, `PROGRESS_RATE_LIMIT` | вход/регистрация, классы и задания, прогресс в минуту (по умолчанию 10/30/60) | значения по умолчанию |
 | `FREE_DAILY_TOKENS`, `PRO_DAILY_TOKENS` | дневная квота токенов (`src/lib/server/token-budget.ts`, по умолчанию 100k/100k) | значения по умолчанию |
-| `DATABASE_URL` | Postgres (Neon) для аккаунтов, сессий, прогресса, классов и лицензий (`src/db/*`) | вход, классы, прогресс и биллинг отвечают 503, остальной продукт работает |
+| `DATABASE_URL` | Postgres (Neon) для аккаунтов, сессий, прогресса, классов, заданий и лицензий (`src/db/*`) | вход, классы, задания, прогресс и биллинг отвечают 503, остальной продукт работает |
 | `CODESAGE_DEV_USER_ID` | локальная проверка активации ключа и квоты без входа (только вне продакшена) | `/api/billing/activate` отвечает 401 |
 
 **Гейт перед любым коммитом:** `npx tsc --noEmit` → `npm run lint` → `npm test` → `npm run build`.
@@ -45,5 +45,9 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 - БД: `getDb()` из `src/db` — ленивый клиент, только серверные модули. Драйвер `neon-http` не умеет интерактивные транзакции: многошаговые записи — `db.batch` или условный `UPDATE` (как в `src/lib/billing/license-logic.ts`).
 - Схема БД — `src/db/schema.ts`: таблицы + `relations()`. Без relations relational-запросы (`with: { license: true }`) типизируются как `never`.
 - Прогресс — `learning_progress` (`user_id` PK): XP, стрик и JSON-ключи шагов. Клиент держит кэш в localStorage и синхронизирует через `/api/progress`; мерж — `mergeProgress` из `src/lib/core/plan/progress.ts`.
+- Задания класса — `src/lib/server/assignments.ts`: скрытые тесты отдаются **только** преподавателю (студенту — 404 на чужое задание), сдача идемпотентна (уникальный индекс `assignment_id + student_id`), файлы сдачи проверяются на принадлежность заданию. Правила ввода и анти-оффтоп — чистые функции в `src/lib/classes/assignment-logic.ts`.
+- Режим задания — `withAssignmentPolicy` из `src/lib/core/profiles/assignment.ts`: терминал/коммиты выключены, `create_file` только при `allowCreateFiles`, патчи вне файлов задания отбрасываются. Квота в этом режиме не списывается, но rate limit и проверка членства остаются; включать иначе, чем через `assignmentId` из БД, нельзя.
+- Индекс символов — `src/lib/ide/index/symbols.ts`: кэш по содержимому файла; не вызывай `parseSource` на каждый запрос и не поднимай `SYMBOL_FILES_LIMIT` без замеров — индекс живёт в памяти вкладки.
+- Изменения схемы (`src/db/schema.ts`) требуют `npm run db:push` против `.env.local`; без этого новые колонки/таблицы дают 503 в заданиях и входе.
 - Миграции/ключи: `npm run db:push`, `npm run db:studio`, `npm run keys:generate "<ВУЗ>" <мест>`; `drizzle.config.ts` читает `.env.local`.
 

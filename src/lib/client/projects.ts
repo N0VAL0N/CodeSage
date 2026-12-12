@@ -173,6 +173,7 @@ export function loadProjectSnapshot(sessionId: string): ProjectSession | null {
       totalBytes: parsed.totalBytes ?? 0,
       policyMd: parsed.policyMd,
       createdAt: parsed.createdAt ?? 0,
+      ...(parsed.assignment ? { assignment: parsed.assignment } : {}),
     };
   } catch {
     return null;

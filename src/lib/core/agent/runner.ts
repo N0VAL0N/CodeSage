@@ -1,6 +1,7 @@
 import type { CodePatch, ContextPayload } from '../types';
 import type { CodeSageEngine } from '../../ide/engine';
-import { executeIdeTool } from '../../ide/tools/executor';
+import { executeIdeTool, type ToolScope } from '../../ide/tools/executor';
+import { checkAssignmentFileAccess } from '../../classes/assignment-logic';
 import { parseAIResponse } from '../diff/parser';
 import { applyPatch } from '../diff/applier';
 import {
@@ -11,7 +12,14 @@ import {
   splitForCompaction,
   type AgentMessage,
 } from './history';
-import { getProfile, isToolAllowed, type ContourId, type ProfilePolicy } from '../profiles';
+import {
+  getProfile,
+  isToolAllowed,
+  withAssignmentPolicy,
+  type AssignmentPolicy,
+  type ContourId,
+  type ProfilePolicy,
+} from '../profiles';
 import { buildSystemMessages } from '../profiles/instruction';
 import type { AgentChatResponse } from '../../../types/agent';
 import type { BudgetState } from './budget';
@@ -105,6 +113,11 @@ export interface AgentRunnerOptions {
    * относится разговор, и не просит модель пересказывать план заново.
    */
   planHash?: string;
+  /**
+   * Режим задания: профиль сужается до файлов задания, `create_file` — только с
+   * разрешения преподавателя, а сервер дополнительно проверяет оффтоп.
+   */
+  assignment?: AssignmentPolicy;
 }
 
 function toMessage(error: unknown): string {
@@ -114,7 +127,7 @@ function toMessage(error: unknown): string {
 
 async function requestAgent(
   history: AgentMessage[],
-  options: { sessionId?: string; contour?: ContourId; final?: boolean; planHash?: string },
+  options: { sessionId?: string; contour?: ContourId; final?: boolean; planHash?: string; assignmentId?: string },
 ): Promise<AgentChatResponse> {
   const response = await fetch('/api/agent/chat', {
     method: 'POST',
@@ -128,6 +141,8 @@ async function requestAgent(
       ...(options.final ? { final: true } : {}),
       // Хеш плана — метаданные: в промпт не попадает и кэш не инвалидирует.
       ...(options.planHash ? { planHash: options.planHash } : {}),
+      // Режим задания: сервер сам проверит членство и соберёт политику из БД.
+      ...(options.assignmentId ? { assignmentId: options.assignmentId } : {}),
     }),
   });
 
@@ -157,11 +172,24 @@ async function applyPatches(
   patches: CodePatch[],
   onChunk: (text: string) => void,
   onTool?: (event: AgentToolEvent) => void,
+  scope?: ToolScope,
 ): Promise<AppliedPatch[]> {
   const applied: AppliedPatch[] = [];
 
   for (const patch of patches) {
     const filePath = patch.filePath ?? DEFAULT_PATCH_FILE;
+
+    // Режим задания: патч вне файлов задания не применяем и говорим почему.
+    if (scope) {
+      const verdict = checkAssignmentFileAccess(filePath, scope, 'write');
+      if (!verdict.ok) {
+        applied.push({ filePath, ok: false, error: verdict.error });
+        onChunk(`[patch] ${filePath}: ${verdict.error}`);
+        onTool?.({ kind: 'patch', name: filePath, detail: verdict.error });
+        continue;
+      }
+    }
+
     const source = engine.readFileSync(filePath);
 
     if (source === null) {
@@ -196,12 +224,13 @@ async function runTool(
   profile: ProfilePolicy,
   call: { name: string; args: Record<string, unknown> },
   engine: CodeSageEngine,
+  scope?: ToolScope,
 ): Promise<string> {
   if (!isToolAllowed(profile, call.name)) {
     return `Инструмент ${call.name} недоступен в контуре «${profile.title}». Доступны: ${profile.tools.join(', ')}.`;
   }
 
-  return executeIdeTool(call.name, call.args, engine);
+  return executeIdeTool(call.name, call.args, engine, scope);
 }
 
 /**
@@ -217,10 +246,29 @@ async function finishWithText(
   onChunk: (text: string) => void,
   extra: { truncated?: boolean; budget?: BudgetState; usage?: AgentUsage } = {},
   onTool?: (event: AgentToolEvent) => void,
+  scope?: ToolScope,
 ): Promise<AgentRunResult> {
   if (text) onChunk(text);
 
-  const { patches } = parseAIResponse(text);
+  const parsed = parseAIResponse(text);
+  // Правки вне задания отбрасываем до показа диффа: студент не должен случайно
+  // применить патч к чужому файлу, даже если модель его придумала.
+  const patches = scope
+    ? parsed.patches.filter(
+        (patch) => checkAssignmentFileAccess(patch.filePath ?? DEFAULT_PATCH_FILE, scope, 'write').ok,
+      )
+    : parsed.patches;
+
+  if (parsed.patches.length > patches.length) {
+    const skipped = parsed.patches.length - patches.length;
+    onChunk(`[patch] ${skipped} правок вне задания отброшено`);
+    onTool?.({
+      kind: 'patch',
+      name: 'вне задания',
+      detail: `${skipped} правок вне файлов задания отброшено`,
+    });
+  }
+
   if (patches.length === 0) return { text, applied: [], patches: [], ...extra };
 
   // Контур «с преподавателем»: патч — предложение студенту, а не готовое изменение.
@@ -249,7 +297,7 @@ async function finishWithText(
 
   return {
     text,
-    applied: await applyPatches(engine, patches, onChunk, onTool),
+    applied: await applyPatches(engine, patches, onChunk, onTool, scope),
     patches,
     ...extra,
   };
@@ -267,8 +315,13 @@ export async function runAgent({
   maxRounds,
   onTool,
   planHash,
+  assignment,
 }: AgentRunnerOptions): Promise<AgentRunResult> {
-  const profile = getProfile(contour);
+  const baseProfile = getProfile(contour);
+  const profile = assignment ? withAssignmentPolicy(baseProfile, assignment) : baseProfile;
+  const scope: ToolScope | undefined = assignment
+    ? { allowCreateFiles: assignment.allowCreateFiles, allowedPaths: assignment.allowedPaths }
+    : undefined;
   const rounds = maxRounds ?? profile.limits.maxToolRounds;
 
   let messages: AgentMessage[] = [
@@ -305,7 +358,12 @@ export async function runAgent({
   for (let round = 0; round < rounds; round += 1) {
     messages = prepareHistory(messages);
 
-    const data = await requestAgent(messages, { sessionId, contour: profile.id, planHash });
+    const data = await requestAgent(messages, {
+      sessionId,
+      contour: profile.id,
+      planHash,
+      assignmentId: assignment?.id,
+    });
     if (data.budget) budget = data.budget;
     collectUsage(data.usage);
 
@@ -324,6 +382,7 @@ export async function runAgent({
         onChunk,
         { budget, usage },
         onTool,
+        scope,
       );
     }
 
@@ -342,7 +401,7 @@ export async function runAgent({
     });
 
     for (const call of toolCalls) {
-      const result = await runTool(profile, call, engine);
+      const result = await runTool(profile, call, engine, scope);
       onChunk(`[${call.name}] ${result}`);
       onTool?.({ kind: 'tool', name: call.name, detail: result });
       messages.push({ role: 'tool', tool_call_id: call.id, content: result });
@@ -354,7 +413,7 @@ export async function runAgent({
   // интерфейса. Теперь просим один короткий отчёт с выключенными инструментами.
   const report = await requestAgent(
     [...messages, { role: 'user', content: EXHAUSTED_NOTE }],
-    { sessionId, contour: profile.id, final: true, planHash },
+    { sessionId, contour: profile.id, final: true, planHash, assignmentId: assignment?.id },
   );
 
   const text = report.type === 'text' ? (report.content ?? '').trim() : '';
@@ -375,5 +434,6 @@ export async function runAgent({
     onChunk,
     { truncated: true, budget, usage },
     onTool,
+    scope,
   );
 }

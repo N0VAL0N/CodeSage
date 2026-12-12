@@ -3,6 +3,7 @@ import { terminalTools } from './terminal';
 import { gitTools } from './git';
 import { browserTools } from './browser';
 import { searchTools } from './search';
+import { symbolTools } from './symbols';
 
 export const ideTools = [
   ...fsTools,
@@ -10,5 +11,6 @@ export const ideTools = [
   ...gitTools,
   ...browserTools,
   ...searchTools,
+  ...symbolTools,
 ];
 
