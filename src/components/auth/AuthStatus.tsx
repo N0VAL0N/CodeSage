@@ -1,0 +1,90 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+
+/**
+ * Кто вошёл — в подвале сайдбара.
+ *
+ * Состояние спрашиваем у `/api/auth/me`, а не у серверного layout: layout
+ * статический, а сессия — request-time данные. Один дешёвый GET на страницу
+ * дешевле, чем динамический рендер всего раздела.
+ */
+
+interface MeResponse {
+  user: { email: string; name: string | null; plan: string } | null;
+}
+
+export function AuthStatus() {
+  const router = useRouter();
+  const [me, setMe] = useState<MeResponse | null>(null);
+  const [pending, setPending] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    fetch("/api/auth/me", { cache: "no-store" })
+      .then((response) => response.json() as Promise<MeResponse>)
+      .then((data) => {
+        if (!cancelled) setMe(data);
+      })
+      .catch(() => {
+        if (!cancelled) setMe({ user: null });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function handleLogout() {
+    setPending(true);
+
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+      setMe({ user: null });
+      router.refresh();
+    } finally {
+      setPending(false);
+    }
+  }
+
+  if (!me) {
+    return <p className="text-xs text-muted-foreground">Проверяем вход…</p>;
+  }
+
+  if (!me.user) {
+    return (
+      <div className="text-xs text-muted-foreground">
+        <p className="text-foreground">Гостевой режим</p>
+        <p className="mt-1">100k токенов в сутки на устройство</p>
+        <div className="mt-3 flex gap-3">
+          <Link href="/login" className="text-foreground underline underline-offset-4">
+            Войти
+          </Link>
+          <Link href="/register" className="text-foreground underline underline-offset-4">
+            Регистрация
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="text-xs text-muted-foreground">
+      <p className="truncate text-foreground" title={me.user.email}>
+        {me.user.email}
+      </p>
+      <p className="mt-1">{me.user.plan === "pro" ? "Pro" : "Free"} · 100k токенов в сутки</p>
+      <button
+        type="button"
+        onClick={handleLogout}
+        disabled={pending}
+        className="mt-3 underline underline-offset-4 hover:text-foreground disabled:opacity-50"
+      >
+        {pending ? "Выходим…" : "Выйти"}
+      </button>
+    </div>
+  );
+}

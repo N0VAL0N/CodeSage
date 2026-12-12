@@ -1,4 +1,4 @@
-import { pgTable, text, uuid, timestamp, primaryKey, pgEnum, boolean, integer } from "drizzle-orm/pg-core";
+import { pgTable, text, uuid, timestamp, primaryKey, pgEnum, boolean, integer, index } from "drizzle-orm/pg-core";
 import { relations } from "drizzle-orm";
 
 // Роли в контексте класса
@@ -10,8 +10,21 @@ export const users = pgTable("users", {
   email: text("email").notNull().unique(),
   name: text("name"),
   avatarUrl: text("avatar_url"),
+  /** scrypt-хэш (`src/lib/server/password.ts`). null — аккаунт без пароля (SSO позже). */
+  passwordHash: text("password_hash"),
+  /** Тариф для квоты токенов: `free` | `pro` (`src/lib/billing/plan.ts`). */
+  plan: text("plan").default("free").notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
+
+// 1.1 Сессии: серверная, не JWT — выход и «удалить аккаунт» должны действовать сразу.
+export const sessions = pgTable("sessions", {
+  /** SHA-256 от токена: сам токен живёт только в httpOnly-cookie. */
+  tokenHash: text("token_hash").primaryKey(),
+  userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  expiresAt: timestamp("expires_at").notNull(),
+}, (table) => [index("sessions_user_idx").on(table.userId)]);
 
 // 2. Классы (Учебные группы)
 export const classes = pgTable("classes", {
@@ -94,6 +107,11 @@ export const usersRelations = relations(users, ({ many }) => ({
   memberships: many(classMembers),
   submissions: many(submissions),
   activationKeys: many(activationKeys),
+  sessions: many(sessions),
+}));
+
+export const sessionsRelations = relations(sessions, ({ one }) => ({
+  user: one(users, { fields: [sessions.userId], references: [users.id] }),
 }));
 
 export const classesRelations = relations(classes, ({ one, many }) => ({

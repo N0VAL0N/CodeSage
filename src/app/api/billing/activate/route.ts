@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { LicenseError, activateLicenseKey, type LicenseErrorCode } from "@/lib/billing/license-logic";
+import { getSessionUser } from "@/lib/server/auth";
 import { checkRateLimit, getClientKey, isSameOrigin } from "@/lib/server/rate-limit";
 
 /** Попыток активации в минуту с одного IP: операция редкая, но пишет в БД. */
@@ -15,16 +16,11 @@ const STATUS_BY_CODE: Record<LicenseErrorCode, number> = {
 };
 
 /**
- * Авторизации в проекте ещё нет (блок 9 в `Plan.md`), поэтому роут по умолчанию
- * закрыт: привязывать ключ к «заглушке» нельзя — лицензия уедет в никуда.
- * Для локальной проверки можно явно задать `CODESAGE_DEV_USER_ID` (только вне
- * продакшена), после блока 9 здесь появится сессия пользователя.
+ * Активация ключа вуза/школы. Ключ привязывается к аккаунту, поэтому роут
+ * требует сессию: без входа ответ 401 (не 500 и не «активировано в никуда»).
+ * Локально вместо формы можно задать `CODESAGE_DEV_USER_ID` — эта подстановка
+ * живёт в `src/lib/server/auth.ts` и в продакшене полностью игнорируется.
  */
-function getCurrentUserId(): string | null {
-  if (process.env.NODE_ENV === "production") return null;
-  return process.env.CODESAGE_DEV_USER_ID?.trim() || null;
-}
-
 export async function POST(req: Request) {
   if (!isSameOrigin(req)) {
     return NextResponse.json({ error: "Источник запроса не совпадает с хостом" }, { status: 403 });
@@ -38,8 +34,8 @@ export async function POST(req: Request) {
     );
   }
 
-  const userId = getCurrentUserId();
-  if (!userId) {
+  const user = await getSessionUser(req);
+  if (!user) {
     return NextResponse.json(
       { error: "Активация ключа доступна после входа в аккаунт" },
       { status: 401 },
@@ -59,7 +55,7 @@ export async function POST(req: Request) {
   }
 
   try {
-    const result = await activateLicenseKey(userId, code);
+    const result = await activateLicenseKey(user.id, code);
     return NextResponse.json(result);
   } catch (error: unknown) {
     if (error instanceof LicenseError) {

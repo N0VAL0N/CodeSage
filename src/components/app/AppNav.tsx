@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 
 const items = [
+  { href: "/home", label: "Главная" },
   { href: "/app", label: "Обзор" },
   { href: "/project", label: "Свой проект" },
   { href: "/tasks", label: "Задачи" },

@@ -1,6 +1,7 @@
 import Link from "next/link";
 
 import { AppNav } from "@/components/app/AppNav";
+import { AuthStatus } from "@/components/auth/AuthStatus";
 
 export default function AppLayout({ children }: LayoutProps<"/">) {
   return (
@@ -10,12 +11,11 @@ export default function AppLayout({ children }: LayoutProps<"/">) {
           CodeSage
         </Link>
         <AppNav />
-        <div className="mt-auto pt-6 text-xs text-muted-foreground">
-          <p>Free</p>
-          <p className="mt-1">0 из 3 сессий использовано</p>
+        <div className="mt-auto flex flex-col gap-3 pt-6 text-xs">
+          <AuthStatus />
           <Link
             href="/pricing"
-            className="mt-3 inline-block text-foreground underline underline-offset-4"
+            className="text-muted-foreground underline underline-offset-4 hover:text-foreground"
           >
             Сравнить тарифы
           </Link>
