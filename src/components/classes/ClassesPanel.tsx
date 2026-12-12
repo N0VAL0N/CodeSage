@@ -1,26 +1,19 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 
 import { Button } from "@/components/ui/button";
+import { fetchClasses, type ClassSummary } from "@/lib/client/classes";
 
 /**
  * Классы на главной: список групп и два действия — создать и войти по коду.
  *
  * Данные берём с `/api/classes`: страница статическая, сессия — request-time,
  * поэтому «кто я» решает сервер. Гостю панель честно объясняет, что нужен вход.
+ * Запрос общий с панелью заданий (`src/lib/client/classes.ts`), поэтому на
+ * странице классов список грузится один раз.
  */
-
-interface ClassSummary {
-  id: string;
-  name: string;
-  description: string | null;
-  inviteCode: string;
-  role: "teacher" | "student";
-  members: number;
-  joinedAt: string;
-}
 
 type LoadState = "loading" | "ready" | "guest" | "error";
 
@@ -41,27 +34,6 @@ export function ClassesPanel() {
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const fetchClasses = useCallback(async (): Promise<{
-    state: LoadState;
-    classes: ClassSummary[];
-    error: string | null;
-  }> => {
-    try {
-      const response = await fetch("/api/classes", { cache: "no-store" });
-
-      if (response.status === 401) return { state: "guest", classes: [], error: null };
-
-      const data = (await response.json()) as { classes?: ClassSummary[]; error?: string };
-      if (!response.ok) {
-        return { state: "error", classes: [], error: data.error ?? "Не удалось загрузить классы." };
-      }
-
-      return { state: "ready", classes: data.classes ?? [], error: null };
-    } catch {
-      return { state: "error", classes: [], error: "Сеть недоступна: проверьте соединение." };
-    }
-  }, []);
-
   // setState — только в колбэке промиса: синхронный setState в эффекте даёт
   // каскадный рендер, и правило `react-hooks/set-state-in-effect` это ловит.
   useEffect(() => {
@@ -77,10 +49,10 @@ export function ClassesPanel() {
     return () => {
       cancelled = true;
     };
-  }, [fetchClasses]);
+  }, []);
 
   async function refresh() {
-    const result = await fetchClasses();
+    const result = await fetchClasses({ force: true });
     setClasses(result.classes);
     setError(result.error);
     setState(result.state);

@@ -4,17 +4,16 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
+import { fetchMe, invalidateMe, setCachedMe, type MeResponse } from "@/lib/client/auth";
+
 /**
  * Кто вошёл — в подвале сайдбара.
  *
  * Состояние спрашиваем у `/api/auth/me`, а не у серверного layout: layout
- * статический, а сессия — request-time данные. Один дешёвый GET на страницу
- * дешевле, чем динамический рендер всего раздела.
+ * статический, а сессия — request-time данные. Запрос общий с профилем и
+ * главной (`src/lib/client/auth.ts`), поэтому одна страница не делает
+ * несколько одинаковых обращений к `sessions`.
  */
-
-interface MeResponse {
-  user: { email: string; name: string | null; plan: string } | null;
-}
 
 export function AuthStatus() {
   const router = useRouter();
@@ -24,13 +23,12 @@ export function AuthStatus() {
   useEffect(() => {
     let cancelled = false;
 
-    fetch("/api/auth/me", { cache: "no-store" })
-      .then((response) => response.json() as Promise<MeResponse>)
+    fetchMe()
       .then((data) => {
         if (!cancelled) setMe(data);
       })
       .catch(() => {
-        if (!cancelled) setMe({ user: null });
+        if (!cancelled) setMe({ user: null, dbReady: false });
       });
 
     return () => {
@@ -43,7 +41,9 @@ export function AuthStatus() {
 
     try {
       await fetch("/api/auth/logout", { method: "POST" });
-      setMe({ user: null });
+      invalidateMe();
+      setCachedMe({ user: null, dbReady: me?.dbReady ?? false });
+      setMe({ user: null, dbReady: me?.dbReady ?? false });
       router.refresh();
     } finally {
       setPending(false);

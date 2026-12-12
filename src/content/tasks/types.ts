@@ -4,8 +4,14 @@ export type TaskCategory = "duplicates" | "n-plus-one" | "async" | "leak" | "sta
 
 export type TaskFile = {
   path: string;
-  language: "javascript";
+  language: "javascript" | "typescript" | "tsx";
   content: string;
+};
+
+/** Проверка сгенерированной задачи: код теста исполняет браузерный раннер. */
+export type TaskGeneratedTest = {
+  name: string;
+  code: string;
 };
 
 /** Проверка задачи: бросает исключение, если поведение неверное. */
@@ -29,6 +35,11 @@ export type Task = {
   cases: TaskCase[];
   hints: string[];
   question: string;
+  /**
+   * Тесты сгенерированной задачи. Для статического каталога пусто: там проверки
+   * живут функциями в `cases`, а здесь — строками, которые компилирует раннер.
+   */
+  generatedTests?: TaskGeneratedTest[];
 };
 
 export type TestResult = {

@@ -6,6 +6,13 @@ import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react
 
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
+  fetchMe,
+  invalidateMe,
+  setCachedMe,
+  type MeResponse,
+  type TaskQuotaInfo,
+} from "@/lib/client/auth";
+import {
   getLearningSnapshot,
   getServerLearningSnapshot,
   hydrateLearningProgress,
@@ -19,11 +26,6 @@ import {
   xpToNextLevel,
 } from "@/lib/core/plan/progress";
 import { cn } from "@/lib/utils";
-
-interface MeResponse {
-  user: { email: string; name: string | null; plan: string } | null;
-  dbReady: boolean;
-}
 
 interface ActivationResponse {
   plan?: string;
@@ -64,8 +66,7 @@ export function ProfilePanel() {
     // Прогресс в профиле — тот же стор, что на дашборде: после входа подтягиваем БД.
     hydrateLearningProgress();
 
-    fetch("/api/auth/me", { cache: "no-store" })
-      .then((response) => response.json() as Promise<MeResponse>)
+    fetchMe()
       .then((data) => {
         if (!cancelled) setMe(data);
       })
@@ -81,6 +82,10 @@ export function ProfilePanel() {
   const level = levelFromXp(progress.xp);
   const route = routeProgress(progress);
   const plan = me?.user?.plan === "pro" ? "Pro" : "Free";
+  const quota: TaskQuotaInfo | null = me?.taskQuota ?? null;
+  const freeTasks = quota?.limit ?? 3;
+  const remainingTasks = quota?.remaining ?? freeTasks;
+  const unlimitedTasks = quota?.unlimited ?? me?.user?.plan === "pro";
 
   async function handleActivate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -110,9 +115,9 @@ export function ProfilePanel() {
           (typeof data.seatsLeft === "number" ? `. Мест осталось: ${data.seatsLeft}.` : "."),
       );
 
-      // Тариф в шапке и квоте берётся из БД — перечитываем «кто я».
-      const refreshed = await fetch("/api/auth/me", { cache: "no-store" });
-      if (refreshed.ok) setMe((await refreshed.json()) as MeResponse);
+      // Тариф в шапке и квоте берётся из БД — перечитываем «кто я» и лимит задач.
+      invalidateMe();
+      setMe(await fetchMe({ force: true }));
       router.refresh();
     } catch {
       setError("Сеть недоступна: проверьте соединение.");
@@ -126,7 +131,9 @@ export function ProfilePanel() {
 
     try {
       await fetch("/api/auth/logout", { method: "POST" });
-      setMe({ user: null, dbReady: me?.dbReady ?? false });
+      invalidateMe();
+      setCachedMe({ user: null, dbReady: me?.dbReady ?? false, taskQuota: null });
+      setMe({ user: null, dbReady: me?.dbReady ?? false, taskQuota: null });
       router.refresh();
     } finally {
       setBusy(false);
@@ -191,6 +198,34 @@ export function ProfilePanel() {
           <p className="mt-3 rounded-lg border border-border/60 bg-muted px-3 py-2 text-xs leading-5 text-muted-foreground">
             База данных не настроена: вход, классы и синхронизация прогресса недоступны, остальной
             продукт работает.
+          </p>
+        ) : null}
+      </section>
+
+      <section className={CARD}>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <p className="text-sm font-medium">Генерация задач</p>
+            <p className="mt-1 text-sm leading-6 text-muted-foreground">
+              {me.user
+                ? unlimitedTasks
+                  ? `Тариф ${plan}: без ограничений по количеству задач.`
+                  : `Тариф ${plan}: ${freeTasks} задачи в день. Счётчик обнуляется в UTC-полночь.`
+                : "Генератор задач доступен после входа: лимит считается по аккаунту, а не по браузеру."}
+            </p>
+          </div>
+          {me.user ? (
+            <span className="rounded-full border border-border/60 px-3 py-1 text-xs">
+              {unlimitedTasks
+                ? "Безлимит"
+                : `Осталось сегодня: ${remainingTasks} из ${freeTasks}`}
+            </span>
+          ) : null}
+        </div>
+        {me.user && quota?.degraded ? (
+          <p className="mt-3 text-xs leading-5 text-muted-foreground">
+            Счётчик задач временно недоступен: генерация работает без ограничения, лимит вернётся
+            после восстановления хранилища.
           </p>
         ) : null}
       </section>

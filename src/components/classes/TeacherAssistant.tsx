@@ -28,6 +28,9 @@ interface GeneratedTask {
   description: string;
   code: string;
   tests: string;
+  files?: Array<{ path: string; content: string }>;
+  testCases?: Array<{ name: string; code: string }>;
+  entryFile?: string;
 }
 
 interface ChatMessage {
@@ -152,9 +155,12 @@ export function TeacherAssistant({ classId }: { classId: string }) {
     setError(null);
     setNotice(null);
 
-    const draft = task.code.includes("=== ")
-      ? task.code
-      : `=== ${filePath}\n${task.code}`;
+    const draft =
+      task.files && task.files.length > 0
+        ? task.files.map((file) => `=== ${file.path}\n${file.content}`).join("\n\n")
+        : task.code.includes("=== ")
+          ? task.code
+          : `=== ${filePath}\n${task.code}`;
     const starter = parseStarterFileDraft(draft);
 
     if (!starter.ok) {
@@ -163,10 +169,13 @@ export function TeacherAssistant({ classId }: { classId: string }) {
       return;
     }
 
-    const hiddenTests = task.tests
-      .split("\n")
-      .map((line) => line.trim())
-      .filter(Boolean);
+    const hiddenTests =
+      task.testCases && task.testCases.length > 0
+        ? task.testCases.map((test) => test.code)
+        : task.tests
+            .split("\n")
+            .map((line) => line.trim())
+            .filter(Boolean);
 
     try {
       const response = await fetch("/api/assignments", {

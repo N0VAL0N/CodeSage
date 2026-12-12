@@ -5,7 +5,7 @@ import { useMemo, useState } from "react";
 import { CodeEditor } from "@/components/app/CodeEditor";
 import { buttonVariants } from "@/components/ui/button";
 import { categoryLabels, getTask, severityLabels } from "@/content/tasks";
-import type { TestResult } from "@/content/tasks/types";
+import type { Task, TestResult } from "@/content/tasks/types";
 import { runTaskTests } from "@/lib/sandbox/run";
 import { cn } from "@/lib/utils";
 
@@ -17,8 +17,19 @@ const levels = [
 
 type LevelId = (typeof levels)[number]["id"];
 
-export function TaskWorkspace({ taskId }: { taskId: string }) {
-  const task = useMemo(() => getTask(taskId), [taskId]);
+type TaskWorkspaceProps = {
+  taskId?: string;
+  /** Сгенерированная задача приходит из localStorage, каталог — по `taskId`. */
+  task?: Task;
+  backHref?: string;
+  backLabel?: string;
+};
+
+export function TaskWorkspace({ taskId, task: providedTask, backHref, backLabel }: TaskWorkspaceProps) {
+  const task = useMemo(
+    () => providedTask ?? (taskId ? getTask(taskId) : undefined),
+    [providedTask, taskId],
+  );
   const [code, setCode] = useState<Record<string, string>>(() =>
     task ? Object.fromEntries(task.files.map((file) => [file.path, file.content])) : {},
   );
@@ -37,10 +48,32 @@ export function TaskWorkspace({ taskId }: { taskId: string }) {
 
   const handleRun = async () => {
     setRunning(true);
-    const source = code[task.entryFile] ?? task.files[0]?.content ?? "";
-    const next = await runTaskTests(task, source);
-    setResults(next);
-    setRunning(false);
+
+    try {
+      const files = task.files.map((file) => ({
+        path: file.path,
+        content: code[file.path] ?? file.content,
+      }));
+
+      if (task.generatedTests && task.generatedTests.length > 0) {
+        const { runGeneratedTask } = await import("@/lib/sandbox/generated-run");
+        setResults(await runGeneratedTask(files, task.entryFile, task.generatedTests));
+        return;
+      }
+
+      const source = code[task.entryFile] ?? task.files[0]?.content ?? "";
+      setResults(await runTaskTests(task, source));
+    } catch (error) {
+      setResults([
+        {
+          name: "Проверка",
+          status: "failed",
+          message: error instanceof Error ? error.message : String(error),
+        },
+      ]);
+    } finally {
+      setRunning(false);
+    }
   };
 
   const handleReset = () => {
@@ -52,10 +85,10 @@ export function TaskWorkspace({ taskId }: { taskId: string }) {
   return (
     <div className="mx-auto w-full max-w-6xl">
       <Link
-        href={`/tasks/${task.id}`}
+        href={backHref ?? `/tasks/${task.id}`}
         className="text-sm text-muted-foreground transition-colors hover:text-foreground"
       >
-        ← К описанию задачи
+        {backLabel ?? "← К описанию задачи"}
       </Link>
 
       <div className="mt-5 flex flex-wrap items-center gap-2 text-xs">

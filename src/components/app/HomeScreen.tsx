@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { ProjectsPanel } from "@/components/app/ProjectsPanel";
 import { ClassesPanel } from "@/components/classes/ClassesPanel";
 import { buttonVariants } from "@/components/ui/button";
+import { fetchMe, type MeResponse } from "@/lib/client/auth";
 import { cn } from "@/lib/utils";
 
 /**
@@ -13,11 +14,6 @@ import { cn } from "@/lib/utils";
  * классах состоит пользователь. Прогресс и квота живут на своих страницах,
  * здесь — только вход в продукт.
  */
-
-interface MeResponse {
-  user: { email: string; name: string | null; plan: string } | null;
-  dbReady: boolean;
-}
 
 const DAILY_TOKENS = "100k";
 
@@ -27,8 +23,7 @@ export function HomeScreen() {
   useEffect(() => {
     let cancelled = false;
 
-    fetch("/api/auth/me", { cache: "no-store" })
-      .then((response) => response.json() as Promise<MeResponse>)
+    fetchMe()
       .then((data) => {
         if (!cancelled) setMe(data);
       })

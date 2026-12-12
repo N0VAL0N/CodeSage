@@ -8,6 +8,7 @@ import { SubmissionReportView } from "@/components/classes/SubmissionReport";
 import { useProjectAnalyze } from "@/hooks/use-project-analyze";
 import type { SubmissionReport } from "@/lib/classes/test-results";
 import { parseStarterFileDraft } from "@/lib/classes/assignment-logic";
+import { fetchClasses } from "@/lib/client/classes";
 import { setProjectSource } from "@/lib/client/project-source";
 import { saveProjectRecord, touchProject } from "@/lib/client/projects";
 import { saveProjectSession } from "@/lib/client/session-storage";
@@ -125,22 +126,21 @@ export function AssignmentsPanel() {
     items: AssignmentItem[];
     error: string | null;
   }> => {
-    const [classesResponse, assignmentsResponse] = await Promise.all([
-      fetch("/api/classes", { cache: "no-store" }),
+    const [classesData, assignmentsResponse] = await Promise.all([
+      fetchClasses(),
       fetch("/api/assignments", { cache: "no-store" }),
     ]);
 
-    if (classesResponse.status === 401 || assignmentsResponse.status === 401) {
+    if (classesData.state === "guest" || assignmentsResponse.status === 401) {
       return { state: "guest", classes: [], items: [], error: null };
     }
 
-    const classesData = (await classesResponse.json()) as { classes?: ClassItem[]; error?: string };
     const assignmentsData = (await assignmentsResponse.json()) as {
       assignments?: AssignmentItem[];
       error?: string;
     };
 
-    if (!classesResponse.ok || !assignmentsResponse.ok) {
+    if (classesData.state === "error" || !assignmentsResponse.ok) {
       return {
         state: "error",
         classes: [],
@@ -152,7 +152,7 @@ export function AssignmentsPanel() {
     return {
       state: "ready",
       // Создавать задания может только преподаватель: студенту форма не нужна.
-      classes: (classesData.classes ?? []).filter((item) => item.role === "teacher"),
+      classes: classesData.classes.filter((item) => item.role === "teacher"),
       items: assignmentsData.assignments ?? [],
       error: null,
     };

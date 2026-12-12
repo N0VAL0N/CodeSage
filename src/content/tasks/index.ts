@@ -6,6 +6,7 @@ export type {
   TaskCase,
   TaskCategory,
   TaskFile,
+  TaskGeneratedTest,
   TaskSeverity,
   TestResult,
 } from "@/content/tasks/types";

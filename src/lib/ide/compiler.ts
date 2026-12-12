@@ -46,6 +46,16 @@ export async function initCompiler(): Promise<void> {
   await initPromise;
 }
 
+/**
+ * Тот же wasm-инстанс для песочницы задач: раннеру сгенерированных тестов нужен
+ * `esbuild.build`, но повторный `initialize` в браузере запрещён. Поэтому все
+ * потребители проходят через один `initCompiler`.
+ */
+export async function getBrowserEsbuild(): Promise<typeof esbuild> {
+  await initCompiler();
+  return esbuild;
+}
+
 async function runInit(): Promise<void> {
   try {
     await esbuild.initialize({
