@@ -26,9 +26,10 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 | `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` (или `KV_REST_API_URL` + `KV_REST_API_TOKEN`) | история чата и факты памяти в проде | память живёт на инстанс (в лог уходит предупреждение) |
 | `AGENT_CHAT_RATE_LIMIT`, `MENTOR_CHAT_RATE_LIMIT`, `AGENT_HISTORY_RATE_LIMIT` | лимит запросов в минуту (по умолчанию 20/30/60) | значения по умолчанию |
 | `BROWSER_AGENT_RATE_LIMIT` | сценарии предпросмотра в минуту (`/api/agent/browser`, по умолчанию 12) | значение по умолчанию |
-| `FREE_DAILY_TOKENS`, `PRO_DAILY_TOKENS` | дневная квота токенов на клиента (`src/lib/server/token-budget.ts`, по умолчанию 100k/2M) | значения по умолчанию |
-| `DATABASE_URL` | Postgres (Neon) для аккаунтов, классов и лицензий (`src/db/*`, `/api/billing/activate`) | биллинг отвечает 503, остальной продукт работает |
-| `CODESAGE_DEV_USER_ID` | локальная проверка активации ключа без входа (только вне продакшена) | `/api/billing/activate` отвечает 401 |
+| `AUTH_RATE_LIMIT`, `CLASSES_RATE_LIMIT` | вход/регистрация и классы в минуту (по умолчанию 10/30) | значения по умолчанию |
+| `FREE_DAILY_TOKENS`, `PRO_DAILY_TOKENS` | дневная квота токенов (`src/lib/server/token-budget.ts`, по умолчанию 100k/100k) | значения по умолчанию |
+| `DATABASE_URL` | Postgres (Neon) для аккаунтов, сессий, классов и лицензий (`src/db/*`) | вход, классы и биллинг отвечают 503, остальной продукт работает |
+| `CODESAGE_DEV_USER_ID` | локальная проверка активации ключа и квоты без входа (только вне продакшена) | `/api/billing/activate` отвечает 401 |
 
 **Гейт перед любым коммитом:** `npx tsc --noEmit` → `npm run lint` → `npm test` → `npm run build`.
 
