@@ -1,7 +1,9 @@
 import { and, eq, sql } from "drizzle-orm";
 
 import { getDb } from "@/db";
-import { activationKeys, orgLicenses } from "@/db/schema";
+import { activationKeys, orgLicenses, users } from "@/db/schema";
+import { budgetPlanFromLicense } from "@/lib/billing/plan";
+import type { BudgetPlan } from "@/lib/core/agent/budget";
 
 /** Машинные коды ошибок: роут маппит их в HTTP-статусы, UI — в тексты. */
 export type LicenseErrorCode = "not_found" | "already_used" | "expired" | "no_seats";
@@ -20,6 +22,8 @@ export interface ActivationResult {
   plan: string;
   validUntil: Date;
   seatsLeft: number;
+  /** Тариф квоты, который выставился аккаунту (`users.plan`). */
+  quotaPlan: BudgetPlan;
 }
 
 /**
@@ -90,10 +94,17 @@ export async function activateLicenseKey(userId: string, keyCode: string): Promi
     throw new LicenseError("not_found", "Лицензия не найдена в момент активации.");
   }
 
-  // TODO(блок 9 в Plan.md): выдать Pro-подписку — у `users` пока нет полей тарифа.
+  // Ключ активирован — теперь тариф квоты берётся из аккаунта, а не из гостевого
+  // значения. Отдельным запросом: `neon-http` не умеет транзакции, а неудачный
+  // апдейт тарифа не должен «съедать» уже потраченный ключ — при ошибке человек
+  // видит её и обращается в поддержку, ключ при этом не возвращается.
+  const quotaPlan = budgetPlanFromLicense(updated.plan);
+  await db.update(users).set({ plan: quotaPlan }).where(eq(users.id, userId));
+
   return {
     plan: updated.plan,
     validUntil: updated.validUntil,
     seatsLeft: Math.max(0, updated.totalSeats - updated.usedSeats),
+    quotaPlan,
   };
 }

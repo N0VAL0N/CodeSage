@@ -92,12 +92,18 @@ describe('активация ключа', () => {
     });
   });
 
-  it('активирует ключ и считает остаток мест', async () => {
+  it('активирует ключ, считает остаток мест и поднимает тариф квоты', async () => {
     holder.state.keyRecord = keyRecord();
 
     const result = await activateLicenseKey('user-1', '  codesage-ab12-cd34  ');
 
-    expect(result).toEqual({ plan: 'student_pro', validUntil, seatsLeft: 6 });
-    expect(holder.state.updates).toBe(2);
+    expect(result).toEqual({
+      plan: 'student_pro',
+      validUntil,
+      seatsLeft: 6,
+      quotaPlan: 'pro',
+    });
+    // Три записи: ключ, счётчик мест лицензии, тариф аккаунта.
+    expect(holder.state.updates).toBe(3);
   });
 });
