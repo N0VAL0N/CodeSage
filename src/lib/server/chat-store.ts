@@ -34,6 +34,38 @@ function factsKey(sessionId: string): string {
   return `codesage:memory:${sessionId}`;
 }
 
+function planDigestKey(sessionId: string): string {
+  return `codesage:plan-digest:${sessionId}`;
+}
+
+/** Хеш плана — 8–64 hex-символа: клиент присылает короткий отпечаток, не план. */
+const PLAN_DIGEST_PATTERN = /^[a-f0-9]{8,64}$/;
+
+/**
+ * Отпечаток плана сессии.
+ *
+ * План меняется локально на каждом выполненном шаге, и гонять его целиком в
+ * каждом запросе — это токены. Здесь хранится только хеш: по нему сервер
+ * понимает, к какому плану относится разговор, а `plan.enabled` в промпт не
+ * добавляет ни символа. Кэш-префикс от этого не меняется.
+ */
+export async function savePlanDigest(
+  sessionId: string,
+  digest: string,
+  store: KvStore = getKv(),
+): Promise<void> {
+  if (!isValidSessionId(sessionId) || !PLAN_DIGEST_PATTERN.test(digest)) return;
+  await store.set(planDigestKey(sessionId), digest, HISTORY_TTL_SEC);
+}
+
+export async function loadPlanDigest(
+  sessionId: string,
+  store: KvStore = getKv(),
+): Promise<string | null> {
+  if (!isValidSessionId(sessionId)) return null;
+  return store.get(planDigestKey(sessionId));
+}
+
 /**
  * Приводит сообщение к хранимому виду: system не пишем (префикс принадлежит клиенту),
  * длинный контент режем, ключи всегда в одном порядке — иначе сравнение «то же

@@ -1,21 +1,42 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
-import { DiffCard, type PatchStatus } from "@/components/project/DiffCard";
+import { ChatComposer } from "@/components/chat/ChatComposer";
+import { ChatMessages, type ChatItem } from "@/components/chat/ChatMessages";
 import { BudgetMeter } from "@/components/project/BudgetMeter";
+import { DiffCard, type PatchStatus } from "@/components/project/DiffCard";
+import { UsageMeter } from "@/components/project/UsageMeter";
 import type { IdeEngineApi } from "@/hooks/use-ide-engine";
+import type { UsageEntry } from "@/hooks/use-mentor-chat";
 import { clearRemoteHistory, loadRemoteHistory } from "@/lib/client/agent-session";
 import { getActiveCode } from "@/lib/client/editor-state";
 import { applyPatchEntry } from "@/lib/client/patch-apply";
+import {
+  addUsage,
+  cacheHitRate,
+  emptyUsage,
+  estimateCostUsd,
+  normalizeUsage,
+  type Usage,
+} from "@/lib/client/usage";
+import {
+  advanceWorkPlan,
+  clearWorkPlan,
+  getServerWorkPlanSnapshot,
+  getWorkPlanSnapshot,
+  startWorkPlan,
+  subscribeWorkPlan,
+} from "@/lib/client/work-plan";
 import type { BudgetState } from "@/lib/core/agent/budget";
 import type { AgentMessage } from "@/lib/core/agent/history";
-import { runAgent } from "@/lib/core/agent/runner";
+import { PLAN_NODE_IDS, planDigest, planProgressOf } from "@/lib/core/agent/planner";
+import { runAgent, type AgentToolEvent } from "@/lib/core/agent/runner";
 import { buildContext } from "@/lib/core/context/builder";
 import { patchSummary, toPatchViews, type PatchView } from "@/lib/core/diff/view";
 import { getProfile, type ContourId } from "@/lib/core/profiles";
 import type { CodePatch, PlanStep } from "@/lib/core/types";
-import { cn } from "@/lib/utils";
+
 
 /** Патч без пути в ответе модели применяется к точке входа — как и в runAgent. */
 const DEFAULT_PATCH_FILE = "src/App.tsx";
@@ -26,6 +47,8 @@ const QUICK_TASKS = [
   "Обнови README: коротко опиши проект и как его запустить.",
 ] as const;
 
+const USAGE_LOG_LIMIT = 12;
+
 interface AgentPanelProps {
   ide: IdeEngineApi;
   sessionId: string;
@@ -33,13 +56,8 @@ interface AgentPanelProps {
   policyMd?: string;
   contour: ContourId;
   step: PlanStep | null;
-}
-
-interface AgentEntry {
-  id: string;
-  role: "user" | "agent";
-  text: string;
-  status: "streaming" | "done" | "error";
+  /** Открыть канвас плана: состояние плана живёт здесь, показ — в ProjectSessionView. */
+  onOpenPlan: () => void;
 }
 
 interface PatchEntry {
@@ -51,22 +69,45 @@ interface PatchEntry {
 
 /**
  * Агент с инструментами (файлы, терминал, git) поверх той же песочницы, что и
- * наставник. В отличие от `/playground` здесь нет «лога как единственного
- * вывода»: текст, диффы и история — отдельные элементы интерфейса.
+ * наставник.
+ *
+ * Интерфейс общий с наставником (`ChatMessages` + `ChatComposer`), но у агента
+ * есть шаги: вызовы инструментов и патчи приходят событиями и рисуются под
+ * ответом. План работы обновляется на устройстве после каждого шага, а на
+ * сервер уходит только его хеш — модель не тратит токены на пересказ плана.
  */
-export function AgentPanel({ ide, sessionId, skeletonText, policyMd, contour, step }: AgentPanelProps) {
-  const [entries, setEntries] = useState<AgentEntry[]>([]);
+export function AgentPanel({
+  ide,
+  sessionId,
+  skeletonText,
+  policyMd,
+  contour,
+  step,
+  onOpenPlan,
+}: AgentPanelProps) {
+  const [items, setItems] = useState<ChatItem[]>([]);
   const [patches, setPatches] = useState<PatchEntry[]>([]);
-  const [log, setLog] = useState<string[]>([]);
   const [draft, setDraft] = useState("");
   const [isRunning, setIsRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [memoryCount, setMemoryCount] = useState(0);
   // Дневная квота: приходит с сервера, общий счётчик с наставником.
   const [budget, setBudget] = useState<BudgetState | null>(null);
+  const [totals, setTotals] = useState<Usage>(emptyUsage);
+  const [usageLog, setUsageLog] = useState<UsageEntry[]>([]);
+
+  // План — внешний стор: его обновляет этот компонент, а читает канвас.
+  const getPlanSnapshot = useCallback(() => getWorkPlanSnapshot(sessionId), [sessionId]);
+  const plan = useSyncExternalStore(
+    subscribeWorkPlan,
+    getPlanSnapshot,
+    getServerWorkPlanSnapshot,
+  );
+  const planProgress = plan ? planProgressOf(plan) : null;
 
   const seqRef = useRef(0);
-  const scrollRef = useRef<HTMLDivElement>(null);
+  const eventSeqRef = useRef(0);
+  const requestSeqRef = useRef(0);
   // Короткая память диалога: сервер держит её в KV, клиент отправляет вместе с запросом.
   const historyRef = useRef<AgentMessage[]>([]);
   const profile = getProfile(contour);
@@ -82,7 +123,7 @@ export function AgentPanel({ ide, sessionId, skeletonText, policyMd, contour, st
       historyRef.current = remote.messages;
       setMemoryCount(remote.messages.length);
 
-      const restored: AgentEntry[] = [];
+      const restored: ChatItem[] = [];
       remote.messages.forEach((message, index) => {
         if (message.role !== "user" && message.role !== "assistant") return;
         const text = typeof message.content === "string" ? message.content.trim() : "";
@@ -90,13 +131,14 @@ export function AgentPanel({ ide, sessionId, skeletonText, policyMd, contour, st
 
         restored.push({
           id: `remote-${index}`,
-          role: message.role === "user" ? "user" : "agent",
+          role: message.role === "user" ? "user" : "assistant",
+          author: message.role === "user" ? "ты" : "агент",
           text,
           status: "done",
         });
       });
 
-      if (restored.length > 0) setEntries((previous) => (previous.length > 0 ? previous : restored));
+      if (restored.length > 0) setItems((previous) => (previous.length > 0 ? previous : restored));
     })();
 
     return () => {
@@ -104,11 +146,9 @@ export function AgentPanel({ ide, sessionId, skeletonText, policyMd, contour, st
     };
   }, [sessionId]);
 
-  useEffect(() => {
-    const node = scrollRef.current;
-    if (!node) return;
-    node.scrollTop = node.scrollHeight;
-  }, [entries, patches]);
+  const appendToAgent = useCallback((agentId: string, patch: (item: ChatItem) => ChatItem) => {
+    setItems((previous) => previous.map((item) => (item.id === agentId ? patch(item) : item)));
+  }, []);
 
   const submit = useCallback(
     async (raw: string) => {
@@ -117,22 +157,30 @@ export function AgentPanel({ ide, sessionId, skeletonText, policyMd, contour, st
 
       setDraft("");
       setError(null);
-      setLog([]);
 
       const agentId = `agent-${seqRef.current + 1}`;
       const userId = `user-${seqRef.current + 2}`;
       seqRef.current += 2;
 
-      setEntries((previous) => [
+      setItems((previous) => [
         ...previous,
-        { id: userId, role: "user", text, status: "done" },
-        { id: agentId, role: "agent", text: "", status: "streaming" },
+        { id: userId, role: "user", author: "ты", text, status: "done" },
+        { id: agentId, role: "assistant", author: "агент", text: "", status: "streaming", events: [] },
       ]);
       setIsRunning(true);
 
+      // План строится локально: это данные, а не запрос к модели.
+      const active = getActiveCode();
+      const planFiles = [active?.path, ...ide.files]
+        .filter((path): path is string => typeof path === "string" && path.length > 0)
+        .slice(0, 5);
+      const workPlan = startWorkPlan(sessionId, text, planFiles);
+
+      const requestIndex = requestSeqRef.current + 1;
+      requestSeqRef.current = requestIndex;
+
       try {
         const engine = await ide.getEngine();
-        const active = getActiveCode();
 
         // Тот же конверт, что у наставника: префикс кэша из скелета и политики,
         // активный файл — в динамической части.
@@ -148,8 +196,31 @@ export function AgentPanel({ ide, sessionId, skeletonText, policyMd, contour, st
           engine,
           payload,
           userMessage: text,
-          onChunk: (chunk) => setLog((previous) => [...previous, chunk]),
+          onChunk: (chunk) => appendToAgent(agentId, (item) => ({ ...item, text: item.text + chunk })),
+          onTool: (event: AgentToolEvent) => {
+            appendToAgent(agentId, (item) => ({
+              ...item,
+              events: [
+                ...(item.events ?? []),
+                {
+                  id: `event-${(eventSeqRef.current += 1)}`,
+                  label: event.kind === "tool" ? `[${event.name}]` : `патч ${event.name}`,
+                  detail: event.detail,
+                },
+              ],
+            }));
+
+            // План обновляется сразу по событию, без вызова модели: патч — это
+            // конец исследования, предпросмотр/коммит — конец исправления.
+            if (event.kind === "patch") {
+              advanceWorkPlan(sessionId, PLAN_NODE_IDS.research, true);
+            } else if (event.name === "start_preview" || event.name === "git_commit") {
+              advanceWorkPlan(sessionId, PLAN_NODE_IDS.fix, true);
+            }
+          },
           history: historyRef.current,
+          // Хеш плана — метаданные: план на сервере не пересказывается, кэш цел.
+          planHash: planDigest(workPlan),
           contour,
           sessionId,
           patchMode: "propose",
@@ -165,6 +236,18 @@ export function AgentPanel({ ide, sessionId, skeletonText, policyMd, contour, st
         // Остаток квоты — из последнего ответа сервера (может отсутствовать без KV).
         if (result.budget) setBudget(result.budget);
 
+        if (result.usage) {
+          const usage = normalizeUsage(result.usage);
+          const entry: UsageEntry = {
+            ...usage,
+            index: requestIndex,
+            hitRate: cacheHitRate(usage),
+            costUsd: estimateCostUsd(usage),
+          };
+          setTotals((previous) => addUsage(previous, usage));
+          setUsageLog((previous) => [...previous, entry].slice(-USAGE_LOG_LIMIT));
+        }
+
         const views = toPatchViews(result.patches, DEFAULT_PATCH_FILE);
         const proposed: PatchEntry[] = [];
         result.patches.forEach((patch, index) => {
@@ -177,41 +260,38 @@ export function AgentPanel({ ide, sessionId, skeletonText, policyMd, contour, st
           void ide.refreshGit();
         }
 
-        setEntries((previous) =>
-          previous.map((entry) =>
-            entry.id === agentId
-              ? {
-                  ...entry,
-                  text: [
-                    result.text ||
-                      (proposed.length > 0
-                        ? "Правки готовы — проверьте диффы ниже."
-                        : "Задача выполнена."),
-                    // Честно: текст ниже — отчёт «что успел», а не готовая работа.
-                    result.truncated
-                      ? "⚠ Агент упёрся в лимит шагов: это отчёт о том, что успел сделать. Запустите задачу ещё раз или сузьте формулировку."
-                      : "",
-                  ]
-                    .filter(Boolean)
-                    .join("\n\n"),
-                  status: "done",
-                }
-              : entry,
-          ),
-        );
+        // План: исследование закрыто, дальше исправление. Если правок нет,
+        // исправление тоже закрыто — агент ответил текстом.
+        advanceWorkPlan(sessionId, PLAN_NODE_IDS.research, true);
+        if (proposed.length === 0) {
+          advanceWorkPlan(sessionId, PLAN_NODE_IDS.fix, true);
+        }
+
+        appendToAgent(agentId, (item) => ({
+          ...item,
+          text: [
+            result.text ||
+              (proposed.length > 0
+                ? "Правки готовы — проверьте диффы ниже."
+                : "Задача выполнена."),
+            // Честно: текст ниже — отчёт «что успел», а не готовая работа.
+            result.truncated
+              ? "⚠ Агент упёрся в лимит шагов: это отчёт о том, что успел сделать. Запустите задачу ещё раз или сузьте формулировку."
+              : "",
+          ]
+            .filter(Boolean)
+            .join("\n\n"),
+          status: "done",
+        }));
       } catch (cause) {
         const detail = cause instanceof Error ? cause.message : String(cause);
         setError(detail);
-        setEntries((previous) =>
-          previous.map((entry) =>
-            entry.id === agentId ? { ...entry, text: detail, status: "error" } : entry,
-          ),
-        );
+        appendToAgent(agentId, (item) => ({ ...item, text: detail, status: "error" }));
       } finally {
         setIsRunning(false);
       }
     },
-    [contour, ide, isRunning, policyMd, sessionId, skeletonText, step],
+    [appendToAgent, contour, ide, isRunning, policyMd, sessionId, skeletonText, step],
   );
 
   const apply = useCallback(
@@ -231,9 +311,11 @@ export function AgentPanel({ ide, sessionId, skeletonText, policyMd, contour, st
       if (outcome.ok) {
         ide.persist("правки агента");
         void ide.refreshGit();
+        // Патч применён — исправление закрыто, дальше проверка.
+        advanceWorkPlan(sessionId, PLAN_NODE_IDS.fix, true);
       }
     },
-    [ide, patches],
+    [ide, patches, sessionId],
   );
 
   const applyAll = useCallback(async () => {
@@ -253,8 +335,9 @@ export function AgentPanel({ ide, sessionId, skeletonText, policyMd, contour, st
     if (pending.length > 0) {
       ide.persist("правки агента");
       void ide.refreshGit();
+      advanceWorkPlan(sessionId, PLAN_NODE_IDS.fix, true);
     }
-  }, [ide, patches]);
+  }, [ide, patches, sessionId]);
 
   const reject = useCallback((view: PatchView) => {
     setPatches((previous) =>
@@ -265,19 +348,20 @@ export function AgentPanel({ ide, sessionId, skeletonText, policyMd, contour, st
   }, []);
 
   const reset = useCallback(() => {
-    setEntries([]);
+    setItems([]);
     setPatches([]);
-    setLog([]);
     setError(null);
     historyRef.current = [];
     setMemoryCount(0);
-    // «Новая задача» — чистая память: старое облако этой сессии больше не нужно.
+    // «Новая задача» — чистая память и чистый план: старое облако этой сессии
+    // больше не нужно, канвас не должен показывать прошлый маршрут.
+    clearWorkPlan(sessionId);
     void clearRemoteHistory(sessionId);
   }, [sessionId]);
 
   const summary = patchSummary(patches.map((item) => item.view));
   const pendingCount = patches.filter((item) => item.status === "pending").length;
-
+  const planLabel = planProgress ? `План ${planProgress.done}/${planProgress.total}` : "План";
 
   return (
     <section className="flex min-h-[30rem] flex-1 flex-col rounded-2xl border border-border/60">
@@ -289,17 +373,27 @@ export function AgentPanel({ ide, sessionId, skeletonText, policyMd, contour, st
             {memoryCount > 0 ? ` · память: ${memoryCount} сообщ.` : ""}
           </p>
         </div>
-        {entries.length > 0 ? (
+        <div className="flex items-center gap-3">
           <button
             type="button"
-            onClick={reset}
-            className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
+            onClick={onOpenPlan}
+            className="rounded-lg border border-border/60 px-2 py-1 text-[11px] font-medium transition-colors hover:bg-muted"
+            title="План работы агента"
           >
-            новая задача
+            {planLabel}
           </button>
-        ) : (
-          <p className="text-[11px] text-muted-foreground">диффы применяются вручную</p>
-        )}
+          {items.length > 0 ? (
+            <button
+              type="button"
+              onClick={reset}
+              className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
+            >
+              новая задача
+            </button>
+          ) : (
+            <p className="text-[11px] text-muted-foreground">диффы применяются вручную</p>
+          )}
+        </div>
       </div>
 
       {budget ? (
@@ -310,12 +404,13 @@ export function AgentPanel({ ide, sessionId, skeletonText, policyMd, contour, st
         />
       ) : null}
 
-      <div ref={scrollRef} className="flex-1 space-y-4 overflow-auto px-4 py-4">
-        {entries.length === 0 ? (
+      <ChatMessages
+        items={items}
+        empty={
           <div className="space-y-3">
             <p className="text-sm leading-6 text-muted-foreground">
               Агент читает файлы, работает в терминале и git, но правки возвращает диффами:
-              применить их или отклонить решаешь ты.
+              применить их или отклонить решаешь ты. План работы — на кнопке «План».
             </p>
             <div className="flex flex-wrap gap-2">
               {QUICK_TASKS.map((task) => (
@@ -331,54 +426,26 @@ export function AgentPanel({ ide, sessionId, skeletonText, policyMd, contour, st
               ))}
             </div>
           </div>
-        ) : null}
+        }
+      />
 
-        {entries.map((entry) => (
-          <div
-            key={entry.id}
-            className={cn(
-              "flex flex-col gap-1",
-              entry.role === "user" ? "items-end" : "items-start",
-            )}
-          >
-            <p className="text-[10px] uppercase tracking-wide text-muted-foreground">
-              {entry.role === "user" ? "ты" : "агент"}
+      {patches.length > 0 ? (
+        <div className="space-y-2 border-t border-border/60 px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-medium">
+              Предложенные правки · {summary.files.length} файл(ов), −{summary.removed} +{summary.added}
             </p>
-            <div
-              className={cn(
-                "max-w-[92%] whitespace-pre-wrap break-words rounded-2xl px-3 py-2 text-sm leading-6",
-                entry.role === "user"
-                  ? "bg-muted text-foreground"
-                  : entry.status === "error"
-                    ? "border border-destructive/40 bg-destructive/10 text-destructive"
-                    : "border border-border/60",
-              )}
+            <button
+              type="button"
+              onClick={() => void applyAll()}
+              disabled={pendingCount === 0}
+              className="text-[11px] text-muted-foreground underline underline-offset-4 hover:text-foreground disabled:opacity-40"
             >
-              {entry.text.length > 0 ? entry.text : null}
-              {entry.status === "streaming" && entry.text.length === 0 ? (
-                <span className="inline-block animate-pulse text-muted-foreground">…</span>
-              ) : null}
-            </div>
+              Применить все{pendingCount > 0 ? ` (${pendingCount})` : ""}
+            </button>
           </div>
-        ))}
 
-
-        {patches.length > 0 ? (
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs font-medium">
-                Предложенные правки · {summary.files.length} файл(ов), −{summary.removed} +{summary.added}
-              </p>
-              <button
-                type="button"
-                onClick={() => void applyAll()}
-                disabled={pendingCount === 0}
-                className="text-[11px] text-muted-foreground underline underline-offset-4 hover:text-foreground disabled:opacity-40"
-              >
-                Применить все{pendingCount > 0 ? ` (${pendingCount})` : ""}
-              </button>
-            </div>
-
+          <div className="max-h-72 space-y-2 overflow-auto pr-1">
             {patches.map((entry) => (
               <DiffCard
                 key={entry.view.id}
@@ -391,21 +458,14 @@ export function AgentPanel({ ide, sessionId, skeletonText, policyMd, contour, st
               />
             ))}
           </div>
-        ) : null}
+        </div>
+      ) : null}
 
-        {log.length > 0 ? (
-          <details className="rounded-xl border border-border/60 px-3 py-2">
-            <summary className="cursor-pointer text-[11px] text-muted-foreground">
-              Журнал агента · {log.length} строк
-            </summary>
-            <div className="mt-2 max-h-40 space-y-1 overflow-auto whitespace-pre-wrap break-words font-mono text-[10px] leading-5 text-muted-foreground">
-              {log.map((line, index) => (
-                <p key={`${index}-${line.slice(0, 8)}`}>{line}</p>
-              ))}
-            </div>
-          </details>
-        ) : null}
-      </div>
+      {usageLog.length > 0 ? (
+        <div className="border-t border-border/60 p-3">
+          <UsageMeter totals={totals} usageLog={usageLog} isStreaming={isRunning} />
+        </div>
+      ) : null}
 
       {error ? (
         <p className="mx-4 mb-2 rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs leading-5 text-destructive">
@@ -413,35 +473,20 @@ export function AgentPanel({ ide, sessionId, skeletonText, policyMd, contour, st
         </p>
       ) : null}
 
-      <div className="border-t border-border/60 p-3">
-        <textarea
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-              event.preventDefault();
-              void submit(draft);
-            }
-          }}
-          rows={2}
-          placeholder="Что сделать в проекте? Агент вернёт диффы — применишь сам."
-          className="w-full resize-none rounded-xl border border-border/60 bg-background p-3 text-sm leading-6 outline-none focus-visible:border-ring"
-        />
-        <div className="mt-2 flex items-center justify-between gap-2">
-          <p className="text-[11px] leading-5 text-muted-foreground">
-            {step ? `контекст шага: ${step.title}` : "без привязки к шагу"}
-          </p>
-          <button
-            type="button"
-            onClick={() => void submit(draft)}
-            disabled={isRunning || draft.trim().length === 0}
-            className="rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-opacity disabled:opacity-40"
-          >
-            {isRunning ? "работаю…" : "Запустить"}
-          </button>
-        </div>
-      </div>
+      <ChatComposer
+        value={draft}
+        onChange={setDraft}
+        onSubmit={() => void submit(draft)}
+        streaming={isRunning}
+        placeholder="Что сделать в проекте? Агент вернёт диффы — применишь сам."
+        footnote={
+          step
+            ? `контекст шага: ${step.title}${planProgress ? ` · план ${planProgress.done}/${planProgress.total}` : ""}`
+            : "без привязки к шагу"
+        }
+        submitLabel="Запустить"
+        streamingLabel="работаю…"
+      />
     </section>
   );
 }
-

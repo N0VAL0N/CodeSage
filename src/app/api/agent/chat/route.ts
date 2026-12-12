@@ -26,6 +26,7 @@ import {
   isValidSessionId,
   loadFacts,
   saveFacts,
+  savePlanDigest,
   syncTurnHistory,
 } from '@/lib/server/chat-store';
 
@@ -178,6 +179,7 @@ export async function POST(req: Request) {
       sessionId?: unknown;
       contour?: unknown;
       final?: unknown;
+      planHash?: unknown;
     };
 
     // Неизвестный контур — ошибка клиента, а не повод молча работать «как получится»:
@@ -205,6 +207,16 @@ export async function POST(req: Request) {
 
     // Без валидного sessionId работаем как раньше — вся память на клиенте.
     const sessionId = isValidSessionId(body.sessionId) ? body.sessionId : null;
+
+    // Хеш плана — метаданные сессии. В промпт не уходит, поэтому кэш-префикс
+    // не меняется, а обновлять план можно на каждом шаге бесплатно.
+    if (sessionId && typeof body.planHash === 'string') {
+      try {
+        await savePlanDigest(sessionId, body.planHash);
+      } catch (error: unknown) {
+        console.warn('[Agent] Не удалось сохранить хеш плана:', error);
+      }
+    }
 
     const prepared = await compactIfNeeded(history, sessionId);
 
@@ -278,6 +290,7 @@ export async function POST(req: Request) {
           type: 'tool_calls',
           toolCalls,
           ...(prepared.compacted ? { compacted: prepared.compacted } : {}),
+          usage: toAgentUsage(response.usage),
           ...budgetField,
         } satisfies AgentChatResponse);
       }

@@ -6,6 +6,7 @@ import { AgentPanel } from "@/components/project/AgentPanel";
 import { ChatTabs, type ChatTab } from "@/components/project/ChatTabs";
 import { HistoryPanel } from "@/components/project/HistoryPanel";
 import { MentorChat } from "@/components/project/MentorChat";
+import { PlanCanvas } from "@/components/project/PlanCanvas";
 import { PlanPanel } from "@/components/project/PlanPanel";
 import { SkeletonPanel } from "@/components/project/SkeletonPanel";
 import { UsageMeter } from "@/components/project/UsageMeter";
@@ -30,7 +31,12 @@ import {
   subscribeContour,
 } from "@/lib/client/agent-session";
 import { buildCommands, type Command } from "@/lib/client/commands";
-import { recordCompletedStep } from "@/lib/client/progress";
+import { hydrateLearningProgress, recordCompletedStep } from "@/lib/client/progress";
+import {
+  getServerWorkPlanSnapshot,
+  getWorkPlanSnapshot,
+  subscribeWorkPlan,
+} from "@/lib/client/work-plan";
 import {
   clearProjectSource,
   getProjectSource,
@@ -39,6 +45,7 @@ import {
 } from "@/lib/client/project-source";
 import { clearProjectSession, type ProjectSession } from "@/lib/client/session-storage";
 import { resetLayout } from "@/lib/client/workspace-layout";
+import { planProgressOf } from "@/lib/core/agent/planner";
 import { CONTOURS, type ContourId } from "@/lib/core/profiles";
 import type { PlanStep } from "@/lib/core/types";
 import { cn } from "@/lib/utils";
@@ -80,6 +87,8 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
   const [boot, setBoot] = useState<BootstrapResult | null>(null);
   // Меню сверху, а не колонка слева: проводник открывается по требованию.
   const [leftVisible, setLeftVisible] = useState(false);
+  // Канвас плана: открывается из меню и из шапки чата агента.
+  const [planOpen, setPlanOpen] = useState(false);
 
   // Ниже lg редактор — только для чтения: об этом честно написано в панели.
   const isMobile = useMediaQuery("(max-width: 1023px)");
@@ -91,6 +100,21 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
     getContourSnapshot,
     getServerContourSnapshot,
   );
+
+  // План агента — тот же внешний стор, что читает канвас: кнопка показывает прогресс.
+  const getWorkPlan = useCallback(
+    () => getWorkPlanSnapshot(session.sessionId),
+    [session.sessionId],
+  );
+  const workPlan = useSyncExternalStore(
+    subscribeWorkPlan,
+    getWorkPlan,
+    getServerWorkPlanSnapshot,
+  );
+  const workPlanProgress = workPlan ? planProgressOf(workPlan) : null;
+  const planLabel = workPlanProgress
+    ? `План ${workPlanProgress.done}/${workPlanProgress.total}`
+    : "План";
 
   // Исходники лежат в памяти вкладки, а не в снапшоте сессии: подписываемся на
   // внешний стор, чтобы SSR и клиент рисовали одно и то же без setState в эффекте.
@@ -118,6 +142,9 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
   useEffect(() => {
     if (bootstrappedRef.current) return;
     bootstrappedRef.current = true;
+    // Прогресс в БД догоняет локальный: шаг, закрытый прямо здесь,
+    // синхронизируется, даже если панель маршрута не открывалась.
+    hydrateLearningProgress();
     void bootstrap(sourceFiles).then(setBoot);
   }, [bootstrap, sourceFiles]);
 
@@ -292,6 +319,8 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
         onContourChange={handleContourChange}
         leftVisible={leftVisible}
         onToggleLeft={handleToggleLeft}
+        onTogglePlan={() => setPlanOpen(true)}
+        planLabel={planLabel}
         sessionName={session.name}
         sessionMeta={`${session.files} файлов · ~${session.estimatedTokens} токенов`}
         status={buildStatus}
@@ -486,6 +515,7 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
                 policyMd={session.policyMd}
                 contour={contour}
                 step={plan.step}
+                onOpenPlan={() => setPlanOpen(true)}
               />
             )}
 
@@ -505,6 +535,10 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
           onClose={() => setPaletteOpen(false)}
           onRun={handleCommand}
         />
+      ) : null}
+
+      {planOpen ? (
+        <PlanCanvas sessionId={session.sessionId} onClose={() => setPlanOpen(false)} />
       ) : null}
     </div>
   );

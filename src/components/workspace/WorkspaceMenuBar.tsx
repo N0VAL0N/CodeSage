@@ -28,6 +28,9 @@ interface WorkspaceMenuBarProps {
   /** Скрытая левая панель: она же «проводник» из меню, а не постоянная колонка. */
   leftVisible: boolean;
   onToggleLeft: () => void;
+  /** Канвас плана агента: кнопка видна всегда, состояние — локальное. */
+  onTogglePlan: () => void;
+  planLabel: string;
   sessionName: string;
   sessionMeta: string;
   status: string;
@@ -58,6 +61,8 @@ export function WorkspaceMenuBar({
   onContourChange,
   leftVisible,
   onToggleLeft,
+  onTogglePlan,
+  planLabel,
   sessionName,
   sessionMeta,
   status,
@@ -246,6 +251,14 @@ export function WorkspaceMenuBar({
         >
           {status}
         </span>
+        <button
+          type="button"
+          onClick={onTogglePlan}
+          title="План работы агента"
+          className="rounded-md border border-border/60 px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+        >
+          {planLabel}
+        </button>
         <button
           type="button"
           aria-pressed={leftVisible}
