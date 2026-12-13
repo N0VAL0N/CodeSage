@@ -70,7 +70,11 @@ export function runShellCommand(vfs: VirtualFileSystem, command: string): Comman
 
     case 'ls': {
       const dir = normalize(args[0]);
+      // vfs.ls() на отсутствующем пути возвращает пустой массив, поэтому
+      // проверка существования обязательна: иначе `ls typo` выглядел бы как
+      // пустой каталог и агент шёл бы по ложному следу.
       if (!vfs.exists(dir)) return fail(`ls: ${dir} не найден`);
+      if (vfs.isFile(dir)) return fail(`ls: ${dir} — это файл, а не каталог`);
       const entries = vfs.ls(dir);
       if (entries.length === 0) return ok('(пусто)');
       return ok(entries.sort().join('\n'));
@@ -80,15 +84,28 @@ export function runShellCommand(vfs: VirtualFileSystem, command: string): Comman
       const target = args[0];
       if (!target) return fail('cat: укажите файл');
       const path = normalize(target);
+      if (!vfs.exists(path)) return fail(`cat: файл ${path} не найден`);
       const content = vfs.readFile(path);
-      return content === null ? fail(`cat: ${path} не найден`) : ok(content);
+      if (content === null) {
+        return fail(`cat: ${path} — это каталог, а не файл`);
+      }
+      return ok(content);
     }
 
     case 'mkdir': {
       const target = args[0];
       if (!target) return fail('mkdir: укажите каталог');
       const path = normalize(target);
-      vfs.vol.mkdirSync(path, { recursive: true });
+      if (path === '/') return ok('Каталог / уже существует');
+      if (vfs.isFile(path)) return fail(`mkdir: ${path} уже существует как файл`);
+      if (vfs.exists(path)) return ok(`Каталог ${path} уже существует`);
+
+      try {
+        vfs.vol.mkdirSync(path, { recursive: true });
+      } catch (error: unknown) {
+        const reason = error instanceof Error ? error.message : String(error);
+        return fail(`mkdir: не удалось создать ${path}: ${reason}`);
+      }
       return ok(`Каталог ${path} создан`);
     }
 
@@ -96,7 +113,18 @@ export function runShellCommand(vfs: VirtualFileSystem, command: string): Comman
       const target = args[0];
       if (!target) return fail('touch: укажите файл');
       const path = normalize(target);
-      if (!vfs.exists(path)) vfs.writeFile(path, '');
+      // Существующий каталог — не файл: раньше команда бодро отвечала
+      // «файл готов», и агент продолжал работу с несуществующим файлом.
+      if (vfs.exists(path) && !vfs.isFile(path)) {
+        return fail(`touch: ${path} — это каталог, файл с таким именем не создать`);
+      }
+
+      try {
+        if (!vfs.exists(path)) vfs.writeFile(path, '');
+      } catch (error: unknown) {
+        const reason = error instanceof Error ? error.message : String(error);
+        return fail(`touch: не удалось создать ${path}: ${reason}`);
+      }
       return ok(`Файл ${path} готов`);
     }
 

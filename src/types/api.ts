@@ -1,4 +1,6 @@
 import type { MaskResult, PlanStep, StepStatus } from '../lib/core/types';
+import type { BudgetState } from '../lib/core/agent/budget';
+import type { AgentPlanView } from '../lib/core/agent/global-plan';
 import type { PlanProgress, PlanUnitView } from '../lib/core/plan/repository';
 
 /** Виды прогресса/юнита живут в ядре плана: тип один на сервер и клиент. */
@@ -110,4 +112,40 @@ export interface PlanStepResponse {
   awardedXp: number;
   progress: PlanProgressView;
   unit: PlanUnitView | null;
+}
+
+// ==========================================
+// 4. Общий план агента (/api/agent/plan)
+// ==========================================
+/**
+ * План задачи генерируется один раз и живёт в KV. `ensure` возвращает
+ * существующий план и только при его отсутствии идёт в модель — повторный
+ * запуск агента не платит за тот же маршрут.
+ */
+export interface AgentPlanRequest {
+  action: 'ensure' | 'advance' | 'reset';
+  sessionId: string;
+  /** Первая задача сессии: нужна только для `ensure` без плана. */
+  task?: string;
+  /** Конверт сессии: восстановление на другом serverless-инстансе. */
+  project?: ProjectEnvelope;
+  /** Режим задания: границы файлов проверяет сервер. */
+  assignmentId?: string;
+  /** `advance`: какой шаг закрыт. */
+  stepId?: string;
+  result?: string | null;
+}
+
+export interface AgentPlanResponse {
+  plan: AgentPlanView | null;
+  /** true — план создан этим запросом, false — вернулся из KV. */
+  created?: boolean;
+  /** Остаток квоты после генерации плана (если план не был найден). */
+  budget?: BudgetState;
+  usage?: {
+    promptTokens: number;
+    completionTokens: number;
+    cacheHitTokens: number;
+    cacheMissTokens: number;
+  };
 }

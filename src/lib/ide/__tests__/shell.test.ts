@@ -41,6 +41,42 @@ describe('runShellCommand', () => {
     expect(missing.output).toContain('не найден');
   });
 
+  it('различает файл и каталог в ls и cat', () => {
+    const vfs = createVfs();
+
+    // Раньше ls файла выглядел как пустой каталог, а cat каталога — как
+    // «файл не найден»: агент не понимал, что путь существует, но не тот.
+    const lsFile = runShellCommand(vfs, 'ls src/App.tsx');
+    expect(lsFile.exitCode).toBe(1);
+    expect(lsFile.output).toContain('файл');
+
+    const catDir = runShellCommand(vfs, 'cat src');
+    expect(catDir.exitCode).toBe(1);
+    expect(catDir.output).toContain('каталог');
+  });
+
+  it('mkdir не выдаёт файл за каталог и создаёт вложенные пути', () => {
+    const vfs = createVfs();
+
+    const occupied = runShellCommand(vfs, 'mkdir src/App.tsx');
+    expect(occupied.exitCode).toBe(1);
+    expect(occupied.output).toContain('как файл');
+
+    expect(runShellCommand(vfs, 'mkdir src/deep/nested').exitCode).toBe(0);
+    expect(vfs.exists('/src/deep/nested')).toBe(true);
+    expect(runShellCommand(vfs, 'ls src/deep').output).toBe('nested');
+  });
+
+  it('touch не притворяется, что создал файл поверх каталога', () => {
+    const vfs = createVfs();
+
+    const onDir = runShellCommand(vfs, 'touch src');
+    expect(onDir.exitCode).toBe(1);
+    expect(onDir.output).toContain('каталог');
+
+    expect(runShellCommand(vfs, 'touch package.json').exitCode).toBe(0);
+  });
+
   it('touch и rm создают и удаляют файл', () => {
     const vfs = createVfs();
 

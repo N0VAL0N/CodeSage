@@ -25,6 +25,12 @@ import type { PlanSource, PlanStep, StepCheck, StepStatus } from '../types';
  */
 
 export const PLAN_KEY_PREFIX = 'plan:';
+/**
+ * Общий план агента хранится отдельно от учебного плана: у них разные экраны,
+ * разные TTL-сценарии и один и тот же репозиторий. Новый префикс не даёт
+ * `AgentPanel` перезаписать маршрут студента в `/plan`.
+ */
+export const AGENT_PLAN_KEY_PREFIX = 'agent-plan:';
 /** Прогресс сессии живёт неделю: дальше это уже другой заход в продукт. */
 export const PLAN_TTL_SEC = 7 * 24 * 60 * 60;
 export const MAX_HINT_LEVEL = HINT_LEVELS.length;
@@ -107,8 +113,13 @@ export interface PlanRepository {
   reset(sessionId: string): Promise<void>;
 }
 
-export function planKey(sessionId: string): string {
-  return `${PLAN_KEY_PREFIX}${sessionId}`;
+export function planKey(sessionId: string, prefix: string = PLAN_KEY_PREFIX): string {
+  return `${prefix}${sessionId}`;
+}
+
+/** Ключ общего плана агента. */
+export function agentPlanKey(sessionId: string): string {
+  return planKey(sessionId, AGENT_PLAN_KEY_PREFIX);
 }
 
 /** Уровень подсказки растёт с попытками и упирается в 5 (готовое решение). */
@@ -237,10 +248,11 @@ function parseDocument(raw: string | null): PlanDocument | null {
 export function createPlanRepository(
   storage: PlanStorage,
   now: () => number = Date.now,
+  keyPrefix: string = PLAN_KEY_PREFIX,
 ): PlanRepository {
   async function save(doc: PlanDocument): Promise<PlanDocument> {
     doc.updatedAt = now();
-    await storage.set(planKey(doc.sessionId), JSON.stringify(doc), PLAN_TTL_SEC);
+    await storage.set(planKey(doc.sessionId, keyPrefix), JSON.stringify(doc), PLAN_TTL_SEC);
     return doc;
   }
 
@@ -255,7 +267,7 @@ export function createPlanRepository(
   }
 
   async function getPlan(sessionId: string): Promise<PlanDocument | null> {
-    return parseDocument(await storage.get(planKey(sessionId)));
+    return parseDocument(await storage.get(planKey(sessionId, keyPrefix)));
   }
 
   return {
@@ -334,7 +346,7 @@ export function createPlanRepository(
     },
 
     async reset(sessionId) {
-      await storage.del(planKey(sessionId));
+      await storage.del(planKey(sessionId, keyPrefix));
     },
   };
 }

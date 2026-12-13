@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, type ReactNode } from "react";
 
+import { groupChatEvents, type ChatEventItem } from "@/lib/client/chat-events";
 import { cn } from "@/lib/utils";
 
 /**
@@ -12,13 +13,7 @@ import { cn } from "@/lib/utils";
  * наставник присылает текст, агент — текст плюс шаги.
  */
 
-export interface ChatEventItem {
-  id: string;
-  /** Короткая подпись: `read_file`, `патч src/App.tsx`. */
-  label: string;
-  /** Подробность события: ответ инструмента или ошибка. */
-  detail: string;
-}
+export type { ChatEventItem } from "@/lib/client/chat-events";
 
 export interface ChatItem {
   id: string;
@@ -80,14 +75,26 @@ export function ChatMessages({ items, empty, className }: ChatMessagesProps) {
 
             {item.events && item.events.length > 0 ? (
               <div className="mt-2 space-y-1 border-t border-border/40 pt-2">
-                {item.events.map((event) => (
-                  <details key={event.id} className="text-[11px] leading-5 text-muted-foreground">
-                    <summary className="cursor-pointer font-mono">{event.label}</summary>
-                    <p className="mt-1 whitespace-pre-wrap break-words font-mono text-[10px] leading-4">
-                      {event.detail}
-                    </p>
-                  </details>
-                ))}
+                {groupChatEvents(item.events).map((entry) =>
+                  entry.kind === "event" ? (
+                    <details key={entry.event.id} className="text-[11px] leading-5 text-muted-foreground">
+                      <summary className="cursor-pointer font-mono">{entry.event.label}</summary>
+                      <p className="mt-1 whitespace-pre-wrap break-words font-mono text-[10px] leading-4">
+                        {entry.event.detail}
+                      </p>
+                    </details>
+                  ) : (
+                    <details
+                      key={entry.id}
+                      className="rounded-lg border border-border/40 bg-muted/20 px-2 py-1.5 text-[11px] leading-5 text-muted-foreground"
+                    >
+                      <summary className="cursor-pointer font-mono">{entry.label}</summary>
+                      <p className="mt-1 whitespace-pre-wrap break-words font-mono text-[10px] leading-4">
+                        {entry.detail}
+                      </p>
+                    </details>
+                  ),
+                )}
               </div>
             ) : null}
           </div>

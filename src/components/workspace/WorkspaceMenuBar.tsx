@@ -141,7 +141,7 @@ export function WorkspaceMenuBar({
       items: CONTOURS.map((profile) => ({
         id: `contour-${profile.id}`,
         label: profile.title,
-        hint: `${profile.limits.maxToolRounds} шагов`,
+        hint: `${profile.tools.length} инструментов`,
         checked: profile.id === contour,
         onSelect: () => onContourChange(profile.id),
       })),

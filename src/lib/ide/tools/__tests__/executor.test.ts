@@ -63,4 +63,12 @@ describe('read_file', () => {
 
     await expect(executeIdeTool('read_file', {}, engine)).resolves.toBe('Ошибка: не указан path.');
   });
+
+  it('называет путь, которого нет, вместо пустого ответа', async () => {
+    const { engine } = createEngine({});
+
+    await expect(executeIdeTool('read_file', { path: 'src/Ghost.ts' }, engine)).resolves.toBe(
+      'Файл src/Ghost.ts не найден.',
+    );
+  });
 });

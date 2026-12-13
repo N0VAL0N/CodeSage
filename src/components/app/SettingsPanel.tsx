@@ -142,7 +142,7 @@ export function SettingsPanel() {
                   <span className="flex flex-wrap items-baseline justify-between gap-2">
                     <span className="text-sm font-medium">{profile.title}</span>
                     <span className="font-mono text-[11px] text-muted-foreground">
-                      {profile.tools.length} инструментов · {profile.limits.maxToolRounds} шагов
+                      {profile.tools.length} инструментов · без лимита шагов
                     </span>
                   </span>
                   <span className="mt-1 block text-xs leading-5 text-muted-foreground">

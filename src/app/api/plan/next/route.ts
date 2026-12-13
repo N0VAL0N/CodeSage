@@ -34,7 +34,7 @@ export async function POST(req: Request) {
       if (userTask && session) {
         try {
           const generated = await generateSmartPlan(session.payload, userTask);
-          doc = await repository.startFromGenerated(sessionId, generated, { trackId });
+          doc = await repository.startFromGenerated(sessionId, generated.steps, { trackId });
         } catch (error) {
           // Модель недоступна — это не повод оставить студента без плана.
           console.warn('[Plan API] Модель не собрала план, берём маршрут:', error);

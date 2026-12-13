@@ -36,6 +36,12 @@ import { defaultChatTab, type ChatTab } from "@/lib/client/chat-tab";
 import { buildCommands, type Command } from "@/lib/client/commands";
 import { hydrateLearningProgress, recordCompletedStep } from "@/lib/client/progress";
 import {
+  getAgentPlanSnapshot,
+  getServerAgentPlanSnapshot,
+  loadAgentPlan,
+  subscribeAgentPlan,
+} from "@/lib/client/agent-plan";
+import {
   getServerWorkPlanSnapshot,
   getWorkPlanSnapshot,
   subscribeWorkPlan,
@@ -139,9 +145,25 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
     getServerWorkPlanSnapshot,
   );
   const workPlanProgress = workPlan ? planProgressOf(workPlan) : null;
-  const planLabel = workPlanProgress
-    ? `План ${workPlanProgress.done}/${workPlanProgress.total}`
+
+  // Общий план из KV — основной источник прогресса для кнопки и канваса.
+  const getGlobalPlan = useCallback(
+    () => getAgentPlanSnapshot(session.sessionId),
+    [session.sessionId],
+  );
+  const globalPlan = useSyncExternalStore(
+    subscribeAgentPlan,
+    getGlobalPlan,
+    getServerAgentPlanSnapshot,
+  );
+  const activePlanProgress = globalPlan?.progress ?? workPlanProgress;
+  const planLabel = activePlanProgress
+    ? `План ${activePlanProgress.done}/${activePlanProgress.total}`
     : "План";
+
+  useEffect(() => {
+    void loadAgentPlan(session.sessionId);
+  }, [session.sessionId]);
 
   // Исходники лежат в памяти вкладки, а не в снапшоте сессии: подписываемся на
   // внешний стор, чтобы SSR и клиент рисовали одно и то же без setState в эффекте.

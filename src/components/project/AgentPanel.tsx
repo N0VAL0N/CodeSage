@@ -10,6 +10,14 @@ import { UsageMeter } from "@/components/project/UsageMeter";
 import type { IdeEngineApi } from "@/hooks/use-ide-engine";
 import type { UsageEntry } from "@/hooks/use-mentor-chat";
 import { appendAgentTurn } from "@/lib/client/agent-report";
+import {
+  advanceAgentPlan,
+  ensureAgentPlan,
+  getAgentPlanSnapshot,
+  getServerAgentPlanSnapshot,
+  resetAgentPlan,
+  subscribeAgentPlan,
+} from "@/lib/client/agent-plan";
 import { clearRemoteHistory, loadRemoteHistory } from "@/lib/client/agent-session";
 import { getActiveCode } from "@/lib/client/editor-state";
 import { applyPatchEntry } from "@/lib/client/patch-apply";
@@ -111,6 +119,15 @@ export function AgentPanel({
   );
   const planProgress = plan ? planProgressOf(plan) : null;
 
+  // Общий план задачи из KV: генерируется один раз сервером, живёт между
+  // перезагрузками и не путается с планом текущего запроса.
+  const getGlobalPlanSnapshot = useCallback(() => getAgentPlanSnapshot(sessionId), [sessionId]);
+  const globalPlan = useSyncExternalStore(
+    subscribeAgentPlan,
+    getGlobalPlanSnapshot,
+    getServerAgentPlanSnapshot,
+  );
+
   const seqRef = useRef(0);
   const eventSeqRef = useRef(0);
   const requestSeqRef = useRef(0);
@@ -156,6 +173,8 @@ export function AgentPanel({
       cancelled = true;
     };
   }, [sessionId]);
+
+  // План из KV загружает ProjectSessionView: канвас и кнопка читают один стор.
 
   const appendToAgent = useCallback((agentId: string, patch: (item: ChatItem) => ChatItem) => {
     setItems((previous) => previous.map((item) => (item.id === agentId ? patch(item) : item)));
@@ -234,6 +253,29 @@ export function AgentPanel({
       abortRef.current = controller;
 
       try {
+        // Общий план: сервер вернёт уже сохранённый в KV или один раз сгенерирует
+        // новый. Ошибка планировщика не блокирует задачу — работаем с локальным.
+        const taskPlan = (await ensureAgentPlan(
+          {
+            sessionId,
+            task: text,
+            project: policyMd ? { skeletonText, policyMd } : { skeletonText },
+            ...(assignment ? { assignmentId: assignment.id } : {}),
+          },
+          controller.signal,
+        )) ?? globalPlan;
+        const currentPlanStep = taskPlan?.currentStep ?? null;
+
+        // «Стоп» во время генерации плана: платный прогон агента уже не нужен.
+        if (controller.signal.aborted) {
+          appendToAgent(agentId, (item) => ({
+            ...item,
+            text: [item.text.trim(), "Остановлено."].filter(Boolean).join("\n\n"),
+            status: "done",
+          }));
+          return;
+        }
+
         // Авточекпоинт до работы агента: даже create_file и терминал не теряются.
         const pre = await ide.autoCheckpoint(`Перед агентом: ${text.slice(0, 60)}`);
         if (pre.exitCode !== 0) setError(pre.output);
@@ -269,6 +311,7 @@ export function AgentPanel({
                   id: `event-${(eventSeqRef.current += 1)}`,
                   label: event.kind === "tool" ? `[${event.name}]` : `патч ${event.name}`,
                   detail: event.detail,
+                  name: event.name,
                 },
               ],
             }));
@@ -284,6 +327,16 @@ export function AgentPanel({
           history: historyRef.current,
           // Хеш плана — метаданные: план на сервере не пересказывается, кэш цел.
           planHash: planDigest(workPlan),
+          ...(currentPlanStep && taskPlan
+            ? {
+                planStep: {
+                  seq: currentPlanStep.seq,
+                  total: taskPlan.steps.length,
+                  title: currentPlanStep.title,
+                  instruction: currentPlanStep.instruction,
+                },
+              }
+            : {}),
           contour,
           sessionId,
           patchMode: "propose",
@@ -347,6 +400,16 @@ export function AgentPanel({
           advanceWorkPlan(sessionId, PLAN_NODE_IDS.fix, true);
         }
 
+        // Общий план из KV двигается тем же событием, но только по серверу:
+        // клиент не может «нарисовать» прогресс, которого нет в хранилище.
+        if (currentPlanStep) {
+          void advanceAgentPlan(
+            sessionId,
+            currentPlanStep.id,
+            result.text ? result.text.slice(0, 500) : null,
+          );
+        }
+
         appendToAgent(agentId, (item) => ({
           ...item,
           text: [
@@ -354,10 +417,6 @@ export function AgentPanel({
               (proposed.length > 0
                 ? "Правки готовы — проверьте диффы ниже."
                 : "Задача выполнена."),
-            // Честно: текст ниже — отчёт «что успел», а не готовая работа.
-            result.truncated
-              ? "⚠ Агент упёрся в лимит шагов: это отчёт о том, что успел сделать. Запустите задачу ещё раз или сузьте формулировку."
-              : "",
           ]
             .filter(Boolean)
             .join("\n\n"),
@@ -404,7 +463,7 @@ export function AgentPanel({
         setIsRunning(false);
       }
     },
-    [appendToAgent, assignment, contour, ide, isRunning, policyMd, sessionId, skeletonText, step],
+    [appendToAgent, assignment, contour, globalPlan, ide, isRunning, policyMd, sessionId, skeletonText, step],
   );
 
   const apply = useCallback(
@@ -478,12 +537,17 @@ export function AgentPanel({
     // «Новая задача» — чистая память и чистый план: старое облако этой сессии
     // больше не нужно, канвас не должен показывать прошлый маршрут.
     clearWorkPlan(sessionId);
+    void resetAgentPlan(sessionId);
     void clearRemoteHistory(sessionId);
   }, [sessionId]);
 
   const summary = patchSummary(patches.map((item) => item.view));
   const pendingCount = patches.filter((item) => item.status === "pending").length;
-  const planLabel = planProgress ? `План ${planProgress.done}/${planProgress.total}` : "План";
+  // Кнопка показывает общий план из KV; до его генерации — локальный план хода.
+  const activePlanProgress = globalPlan?.progress ?? planProgress;
+  const planLabel = activePlanProgress
+    ? `План ${activePlanProgress.done}/${activePlanProgress.total}`
+    : "План";
 
   return (
     <section className="flex min-h-[30rem] flex-1 flex-col rounded-2xl border border-border/60">
@@ -531,7 +595,7 @@ export function AgentPanel({
       {budget && !assignment ? (
         <BudgetMeter
           budget={budget}
-          note={`Квота общая с наставником. Шагов на задачу: ${profile.limits.maxToolRounds}.`}
+          note="Квота общая с наставником. Лимита шагов нет: работа идёт, пока хватает токенов."
           className="mx-4 mt-3"
         />
       ) : null}

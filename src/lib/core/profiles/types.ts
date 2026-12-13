@@ -1,9 +1,10 @@
 /**
- * Контур — это профиль агента как данные: какие инструменты разрешены, сколько
- * раундов он делает, применяются ли патчи автоматически и что дописать в промпт.
+ * Контур — это профиль агента как данные: какие инструменты разрешены,
+ * применяются ли патчи автоматически и что дописать в промпт.
  *
  * Логику под контур не форкаем: `runner` и `/api/agent/chat` одинаковы для всех,
- * а различия живут в `registry.ts`.
+ * а различия живут в `registry.ts`. Количество шагов контур не задаёт: раунды
+ * не ограничены, стоимость стережёт дневная квота токенов.
  */
 
 export type ContourId = 'learn_with_teacher' | 'learn_solo' | 'dev_solo' | 'dev_team';
@@ -51,11 +52,6 @@ export const ALL_TOOL_NAMES: readonly AgentToolName[] = [
  */
 export type FileAccess = 'suggest' | 'edit';
 
-export interface ProfileLimits {
-  /** Сколько раундов «модель → инструменты» агент делает до сдачи. */
-  maxToolRounds: number;
-}
-
 export interface ProfilePolicy {
   id: ContourId;
   /** Как контур называется в UI. */
@@ -65,7 +61,6 @@ export interface ProfilePolicy {
   /** Полный список разрешённых инструментов: всё остальное сервер модели не показывает. */
   tools: readonly AgentToolName[];
   fileAccess: FileAccess;
-  limits: ProfileLimits;
   /** Дополнительные правила промпта: детерминированы, поэтому кэш-префикс контура стабилен. */
   rules: readonly string[];
   /** Чего в контуре нет — показываем пользователю честно. */

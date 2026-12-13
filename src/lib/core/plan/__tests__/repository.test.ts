@@ -2,8 +2,10 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import { firstUnit, unitSteps } from '../../../../content/curriculum';
 import {
+  AGENT_PLAN_KEY_PREFIX,
   DEFAULT_STEP_XP,
   PLAN_TTL_SEC,
+  agentPlanKey,
   createPlanRepository,
   hintLevelFor,
   nextStepOf,
@@ -67,6 +69,22 @@ describe('PlanRepository', () => {
 
     expect(storage.entries.has(planKey(sessionId))).toBe(true);
     expect(storage.lastTtl).toBe(PLAN_TTL_SEC);
+  });
+
+  it('общий план агента живёт под отдельным префиксом', async () => {
+    const agent = createPlanRepository(storage, Date.now, AGENT_PLAN_KEY_PREFIX);
+    await agent.startFromGenerated(sessionId, [
+      { seq: 1, title: 'Прочитать App', instruction: 'Открой src/App.tsx', type: 'read' },
+    ]);
+
+    expect(storage.entries.has(agentPlanKey(sessionId))).toBe(true);
+    // Учебный маршрут не перетёрт: у него другой ключ.
+    expect(storage.entries.has(planKey(sessionId))).toBe(false);
+
+    const restored = await createPlanRepository(storage, Date.now, AGENT_PLAN_KEY_PREFIX).getPlan(
+      sessionId,
+    );
+    expect(restored?.steps[0].title).toBe('Прочитать App');
   });
 
   it('переживает холодный старт: новый инстанс видит тот же план', async () => {

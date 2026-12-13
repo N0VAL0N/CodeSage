@@ -11,7 +11,6 @@ export {
   type AgentToolName,
   type ContourId,
   type FileAccess,
-  type ProfileLimits,
   type ProfilePolicy,
 } from './types';
 

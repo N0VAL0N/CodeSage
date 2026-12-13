@@ -254,6 +254,33 @@ describe('контуры в runAgent', () => {
 });
 
 
+describe('шаг общего плана', () => {
+  it('подмешивает шаг в user-сообщение, не меняя кэш-префикс', async () => {
+    const { engine } = createEngine({ 'src/App.tsx': 'код' });
+    const requests = mockChat([{ type: 'text', content: 'Готово.' }]);
+
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'почини кнопку',
+      onChunk: () => {},
+      planStep: {
+        seq: 2,
+        total: 3,
+        title: 'Проверить обработчик',
+        instruction: 'Открой src/App.tsx и найди onClick.',
+      },
+    });
+
+    expect(result.text).toBe('Готово.');
+    expect(requests[0].history[0]).toEqual({ role: 'system', content: PAYLOAD.cachePrefix });
+    const user = requests[0].history.find((message) => message.role === 'user');
+    expect(user?.content).toContain('почини кнопку');
+    expect(user?.content).toContain('шаг 2 из 3');
+    expect(user?.content).toContain('Проверить обработчик');
+  });
+});
+
 describe('SSE-стрим агента', () => {
   it('отдаёт текст по кускам и не дублирует его в onChunk', async () => {
     const { engine } = createEngine({ 'src/App.tsx': 'код' });
@@ -332,56 +359,47 @@ describe('SSE-стрим агента', () => {
   });
 });
 
-describe('исчерпание раундов', () => {
-  it('просит отчёт без инструментов и помечает результат как неполный', async () => {
+describe('без лимита шагов', () => {
+  it('проходит больше десяти раундов инструментов и заканчивает текстом', async () => {
     const { engine } = createEngine({ 'src/App.tsx': 'код' });
-    const requests = mockChat([
-      {
-        type: 'tool_calls',
-        toolCalls: [{ id: 'r1', name: 'read_file', args: { path: 'src/App.tsx' } }],
-      },
-      { type: 'text', content: 'Прочитал App, правку не успел: нужен ещё шаг.' },
-    ]);
+    const toolRounds = Array.from({ length: 12 }, (_, index) => ({
+      type: 'tool_calls',
+      toolCalls: [{ id: `r${index}`, name: 'read_file', args: { path: 'src/App.tsx' } }],
+    }));
+    const requests = mockChat([...toolRounds, { type: 'text', content: 'Прочитал всё, правок нет.' }]);
 
-    const chunks: string[] = [];
     const result = await runAgent({
       engine,
       payload: PAYLOAD,
-      userMessage: 'почини',
-      onChunk: (chunk) => chunks.push(chunk),
-      maxRounds: 1,
+      userMessage: 'изучи проект',
+      onChunk: () => {},
     });
 
-    // Раньше здесь было исключение, и работа агента исчезала из интерфейса.
-    expect(result.truncated).toBe(true);
-    expect(result.text).toContain('правку не успел');
-    expect(chunks.some((line) => line.includes('правку не успел'))).toBe(true);
+    // Старый лимит 10 раундов обрывал работу на этом месте. Теперь раунды
+    // не считаются: агент останавливается только на текстовом ответе.
+    expect(requests).toHaveLength(13);
+    expect(result.text).toBe('Прочитал всё, правок нет.');
+    expect(result).not.toHaveProperty('truncated');
+  });
 
+  it('пустой tool-ответ не оставляет пользователя без текста', async () => {
+    const { engine } = createEngine({ 'src/App.tsx': 'код' });
+    const requests = mockChat([
+      { type: 'tool_calls', toolCalls: [] },
+      { type: 'text', content: 'Ничего не потребовалось.' },
+    ]);
+
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'проверь',
+      onChunk: () => {},
+    });
+
+    expect(result.text).toBe('Ничего не потребовалось.');
     expect(requests).toHaveLength(2);
     expect(requests[1].final).toBe(true);
     const last = requests[1].history[requests[1].history.length - 1];
-    expect(last.content).toContain('Лимит шагов исчерпан');
-  });
-
-  it('если модель промолчала, отдаёт честный текст вместо пустоты', async () => {
-    const { engine } = createEngine({ 'src/App.tsx': 'код' });
-    mockChat([
-      {
-        type: 'tool_calls',
-        toolCalls: [{ id: 'r1', name: 'read_file', args: { path: 'src/App.tsx' } }],
-      },
-      { type: 'text', content: '   ' },
-    ]);
-
-    const result = await runAgent({
-      engine,
-      payload: PAYLOAD,
-      userMessage: 'почини',
-      onChunk: () => {},
-      maxRounds: 1,
-    });
-
-    expect(result.truncated).toBe(true);
-    expect(result.text).toContain('Лимит шагов (1) исчерпан');
+    expect(last.content).toContain('Ответь текстом');
   });
 });

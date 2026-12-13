@@ -29,11 +29,12 @@ import { requestAgent } from './request';
 const DEFAULT_PATCH_FILE = 'src/App.tsx';
 
 /**
- * Что сказать модели, когда раунды кончились. Отчёт стоит одного дешёвого
- * запроса, но пользователь получает результат вместо пустого экрана.
+ * Что сказать модели, когда она вернула пустой ответ без вызова инструментов.
+ * Отчёт стоит одного дешёвого запроса, но пользователь получает результат
+ * вместо пустого экрана.
  */
-const EXHAUSTED_NOTE =
-  'Лимит шагов исчерпан. Инструменты больше не вызывай и ответь текстом: что уже сделано, что осталось и какой следующий шаг. Коротко.';
+const EMPTY_RESPONSE_NOTE =
+  'Ты не вернул ни текста, ни вызова инструмента. Ответь текстом: что уже сделано и какой следующий шаг. Коротко.';
 
 export interface AppliedPatch {
   filePath: string;
@@ -50,6 +51,14 @@ export interface AgentToolEvent {
   kind: 'tool' | 'patch';
   name: string;
   detail: string;
+}
+
+/** Текущий шаг общего плана, который подмешивается к формулировке задачи. */
+export interface AgentPlanStepContext {
+  seq: number;
+  total: number;
+  title: string;
+  instruction: string;
 }
 
 /** Токены прогона в терминах интерфейса: сумма по всем раундам. */
@@ -72,11 +81,6 @@ export interface AgentRunResult {
    * диффами с «Применить / Отклонить»; в режиме `apply` список совпадает с `applied`.
    */
   patches: CodePatch[];
-  /**
-   * true — раунды кончились раньше, чем агент закончил: текст ниже — отчёт
-   * «что успел», а не готовая работа. Интерфейс обязан это сказать честно.
-   */
-  truncated?: boolean;
   /**
    * Остаток дневной квоты после прогона: последний ответ сервера, в котором она
    * была. `undefined` — сервер не смог прочитать бюджет (KV недоступен).
@@ -105,8 +109,8 @@ export interface AgentRunnerOptions {
    * «Применить». В контуре `fileAccess: 'suggest'` патчи всегда предлагаются.
    */
   patchMode?: 'apply' | 'propose';
-  /** Ручное ограничение раундов; больше, чем разрешает контур, не бывает. */
-  maxRounds?: number;
+  /** Текущий шаг общего плана: задача формулируется как часть маршрута. */
+  planStep?: AgentPlanStepContext;
   /**
    * Шаги инструментов как события: интерфейс рисует их под ответом, а не
    * парсит строки журнала.
@@ -219,7 +223,7 @@ async function finishWithText(
   patchMode: 'apply' | 'propose',
   engine: CodeSageEngine,
   onChunk: (text: string) => void,
-  extra: { truncated?: boolean; budget?: BudgetState; usage?: AgentUsage } = {},
+  extra: { budget?: BudgetState; usage?: AgentUsage } = {},
   onTool?: (event: AgentToolEvent) => void,
   scope?: ToolScope,
   emitText = true,
@@ -289,9 +293,9 @@ export async function runAgent({
   sessionId,
   contour,
   patchMode = 'apply',
-  maxRounds,
   onTool,
   planHash,
+  planStep,
   assignment,
   signal,
 }: AgentRunnerOptions): Promise<AgentRunResult> {
@@ -300,14 +304,27 @@ export async function runAgent({
   const scope: ToolScope | undefined = assignment
     ? { allowCreateFiles: assignment.allowCreateFiles, allowedPaths: assignment.allowedPaths }
     : undefined;
-  const rounds = maxRounds ?? profile.limits.maxToolRounds;
 
   let messages: AgentMessage[] = [
     ...buildSystemMessages(payload.cachePrefix, profile),
     ...history,
   ];
 
-  if (userMessage) messages.push({ role: 'user', content: userMessage });
+  if (userMessage) {
+    // Шаг общего плана — часть формулировки, а не системного префикса:
+    // кэш-префикс остаётся байт-в-байт, даже когда план двигается.
+    const stepNote = planStep
+      ? [
+          userMessage,
+          '',
+          `Общий план работы, шаг ${planStep.seq} из ${planStep.total}: «${planStep.title}».`,
+          planStep.instruction,
+          'Выполни этот шаг. Если запрос пользователя ему противоречит — следуй запросу.',
+        ].join('\n')
+      : userMessage;
+
+    messages.push({ role: 'user', content: stepNote });
+  }
 
   // Остаток квоты после каждого раунда: интерфейсу нужен последний известный.
   let budget: BudgetState | undefined;
@@ -333,7 +350,9 @@ export async function runAgent({
       : next;
   };
 
-  for (let round = 0; round < rounds; round += 1) {
+  // Шагов больше не считаем: работа идёт, пока модель сама не ответит текстом
+  // или пользователь не нажмёт «Стоп». Стоимость стережёт дневная квота токенов.
+  for (;;) {
     messages = prepareHistory(messages);
 
     const data = await requestAgent(messages, {
@@ -381,7 +400,48 @@ export async function runAgent({
     }
 
     const toolCalls = data.toolCalls ?? [];
-    if (toolCalls.length === 0) return { text: '', applied: [], patches: [], budget, usage };
+    if (toolCalls.length === 0) {
+      // Модель вернула «пустой» tool-ответ: один дешёвый отчёт без инструментов
+      // лучше белого экрана и лучше нового круга, который снова ничего не вернёт.
+      const report = await requestAgent(
+        [...messages, { role: 'user', content: EMPTY_RESPONSE_NOTE }],
+        {
+          sessionId,
+          contour: profile.id,
+          final: true,
+          planHash,
+          assignmentId: assignment?.id,
+          signal,
+          onText: onChunk,
+        },
+      );
+
+      if (report.budget) budget = report.budget;
+      collectUsage(report.usage);
+
+      if (report.stopped) {
+        return {
+          text: report.content ?? '',
+          applied: [],
+          patches: [],
+          budget,
+          usage,
+          stopped: true,
+        };
+      }
+
+      return finishWithText(
+        report.content ?? '',
+        profile,
+        patchMode,
+        engine,
+        onChunk,
+        { budget, usage },
+        onTool,
+        scope,
+        !report.streamed,
+      );
+    }
 
     // Модель должна увидеть свой же вызов, иначе второй запрос будет невалидным.
     messages.push({
@@ -401,53 +461,4 @@ export async function runAgent({
       messages.push({ role: 'tool', tool_call_id: call.id, content: result });
     }
   }
-
-  // Раунды кончились, а текст модель так и не вернула. Раньше здесь бросалось
-  // исключение — и вся работа (прочитанные файлы, созданные файлы) исчезала из
-  // интерфейса. Теперь просим один короткий отчёт с выключенными инструментами.
-  const report = await requestAgent(
-    [...messages, { role: 'user', content: EXHAUSTED_NOTE }],
-    {
-      sessionId,
-      contour: profile.id,
-      final: true,
-      planHash,
-      assignmentId: assignment?.id,
-      signal,
-      onText: onChunk,
-    },
-  );
-
-  if (report.stopped) {
-    return {
-      text: report.content ?? '',
-      applied: [],
-      patches: [],
-      budget,
-      usage,
-      stopped: true,
-    };
-  }
-
-  const text = report.type === 'text' ? (report.content ?? '').trim() : '';
-  if (report.budget) budget = report.budget;
-  collectUsage(report.usage);
-
-  if (!text) {
-    const fallback = `Лимит шагов (${rounds}) исчерпан: агент не успел закончить и не смог отчитаться. Запустите задачу ещё раз, сузив формулировку.`;
-    onChunk(fallback);
-    return { text: fallback, applied: [], patches: [], truncated: true, budget, usage };
-  }
-
-  return finishWithText(
-    text,
-    profile,
-    patchMode,
-    engine,
-    onChunk,
-    { truncated: true, budget, usage },
-    onTool,
-    scope,
-    !report.streamed,
-  );
 }
