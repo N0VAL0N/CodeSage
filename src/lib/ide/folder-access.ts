@@ -16,6 +16,8 @@
  * бы этим соврали.
  */
 
+import { isWorkspaceFormatPath } from '@/lib/core/formats';
+
 import { isWorkspacePath } from './persistence';
 
 export type FolderPermissionMode = 'read' | 'readwrite';
@@ -38,11 +40,6 @@ export interface DirectoryHandleLike {
   removeEntry?(name: string): Promise<void>;
 }
 
-const TEXT_EXTENSIONS = new Set([
-  'ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'json', 'md', 'mdx', 'css', 'scss',
-  'html', 'txt', 'svg', 'yml', 'yaml', 'toml', 'env', 'gitignore', 'editorconfig',
-]);
-
 export const MAX_FOLDER_FILES = 200;
 export const MAX_FOLDER_FILE_CHARS = 400_000;
 
@@ -50,16 +47,11 @@ const HANDLE_DB = 'codesage-handles';
 const HANDLE_STORE = 'workspace';
 const HANDLE_KEY = 'root';
 
-function extensionOf(path: string): string {
-  const base = path.split('/').pop() ?? path;
-  const dot = base.lastIndexOf('.');
-  return dot === -1 ? base.toLowerCase() : base.slice(dot + 1).toLowerCase();
-}
-
 /** Бинарники и картинки в песочницу не тянем: редактору нужен только текст. */
 export function isTextFile(path: string): boolean {
-  if (path.split('/').pop() === 'package.json') return true;
-  return TEXT_EXTENSIONS.has(extensionOf(path));
+  // Реестр форматов, а не локальный список: CSS/JSON/HTML должны открываться
+  // тем же набором, что и в импорте проекта.
+  return isWorkspaceFormatPath(path);
 }
 
 export function isFolderAccessSupported(): boolean {

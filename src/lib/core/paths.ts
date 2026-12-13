@@ -3,16 +3,41 @@
  * чтобы её одинаково использовали клиент (чтение папки) и ядро (pipeline).
  */
 
+import {
+  CODE_EXTENSIONS,
+  isAnalyzedPath,
+  isProjectImportFormatPath,
+  isWorkspaceFormatPath,
+} from "./formats";
+
+export {
+  CODE_EXTENSIONS,
+  PROJECT_IMPORT_EXTENSIONS,
+  WORKSPACE_EXTENSIONS,
+  WORKSPACE_FORMATS,
+  extensionOf,
+  formatForPath,
+  isAnalyzedPath,
+  isBundlePath,
+  isProjectImportFormatPath,
+  isWorkspaceFormatPath,
+  languageForPath,
+  loaderForPath,
+} from "./formats";
+
 /**
  * Расширения, которые ядро умеет парсить (см.
  * src/lib/core/parser/parser.ts).
+ *
+ * Список выводится из `WORKSPACE_FORMATS`: формат с `language: null` живёт в
+ * песочнице, но в скелет не попадает.
  *
  * Python-грамматика подключена в парсере и покрыта тестами экстрактора, но в
  * список она не входит осознанно: `detectInjection` считает `.py` скриптом
  * (`script_like`) и блокирует весь проект. Анализ Python-проектов — отдельная
  * задача; добавлять `.py` сюда раньше неё значит гарантированно ловить блок.
  */
-export const SUPPORTED_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
+export const SUPPORTED_EXTENSIONS = CODE_EXTENSIONS;
 
 /** Служебные папки: не код проекта, в скелете не нужны. */
 const IGNORED_SEGMENTS = [
@@ -71,5 +96,30 @@ export function isSupportedPath(path: string): boolean {
     return false;
   }
 
-  return SUPPORTED_EXTENSIONS.some((extension) => lower.endsWith(extension));
+  return isAnalyzedPath(lower);
+}
+
+/**
+ * Путь — текст, который воркспейс держит в VFS и показывает в редакторе.
+ * Шире анализа: сюда входят CSS, JSON, HTML и документация.
+ */
+export function isWorkspaceTextPath(path: string): boolean {
+  const lower = normalizeProjectPath(path).toLowerCase();
+
+  if (isIgnoredPath(lower)) {
+    return false;
+  }
+
+  return isWorkspaceFormatPath(lower);
+}
+
+/** Путь можно предложить в импорте проекта: без `.env` и других секретов. */
+export function isProjectImportPath(path: string): boolean {
+  const lower = normalizeProjectPath(path).toLowerCase();
+
+  if (isIgnoredPath(lower)) {
+    return false;
+  }
+
+  return isProjectImportFormatPath(lower);
 }

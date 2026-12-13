@@ -35,6 +35,12 @@ describe('resolveVfsRequest', () => {
     expect(resolveVfsRequest(vfs, 'src/main.tsx', './styles')).toBe('src/styles.css');
   });
 
+  it('находит JSON без явного расширения', () => {
+    const vfs = createVfs();
+    vfs.writeFile('src/config.json', '{"debug":true}');
+    expect(resolveVfsRequest(vfs, 'src/main.tsx', './config')).toBe('src/config.json');
+  });
+
   it('разворачивает импорт каталога в index-файл', () => {
     const vfs = createVfs();
     expect(resolveVfsRequest(vfs, 'src/App.tsx', './components')).toBe('src/components/index.tsx');
@@ -62,6 +68,10 @@ describe('loaderFor', () => {
     expect(loaderFor('src/App.tsx')).toBe('tsx');
     expect(loaderFor('src/db.ts')).toBe('ts');
     expect(loaderFor('src/plain.js')).toBe('js');
+    expect(loaderFor('src/plain.mjs')).toBe('js');
+    expect(loaderFor('src/plain.cjs')).toBe('js');
+    expect(loaderFor('src/module.mts')).toBe('ts');
+    expect(loaderFor('src/module.cts')).toBe('ts');
     expect(loaderFor('src/legacy.jsx')).toBe('jsx');
     expect(loaderFor('src/styles.css')).toBe('css');
     expect(loaderFor('package.json')).toBe('json');

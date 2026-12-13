@@ -1,5 +1,11 @@
+import { EMPTY_BUILD_RESULT, type BuildResult } from '../build-result';
 import type { CodeSymbol } from '../index/symbols';
-import type { WasmSourceFile, WasmWorkerReply, WasmWorkerRequest } from './protocol';
+import type {
+  WasmSourceFile,
+  WasmWorkerReply,
+  WasmWorkerRequest,
+  WasmWorkerValue,
+} from './protocol';
 
 /**
  * Мост к wasm/esbuild-воркеру.
@@ -24,7 +30,7 @@ export class WasmWorkerError extends Error {
 }
 
 interface PendingRequest {
-  resolve: (value: string | CodeSymbol[]) => void;
+  resolve: (value: WasmWorkerValue) => void;
   reject: (error: WasmWorkerError) => void;
   timer: ReturnType<typeof setTimeout>;
 }
@@ -39,6 +45,16 @@ let nextId = 1;
 
 function toMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function isBuildResult(value: WasmWorkerValue): value is BuildResult {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    'js' in value &&
+    'css' in value
+  );
 }
 
 function rejectAll(kind: WasmWorkerErrorKind, message: string): void {
@@ -115,7 +131,7 @@ function getWorker(): Worker | null {
   return worker;
 }
 
-function run(job: WasmWorkerRequest['job'], timeoutMs: number): Promise<string | CodeSymbol[]> {
+function run(job: WasmWorkerRequest['job'], timeoutMs: number): Promise<WasmWorkerValue> {
   const target = getWorker();
   if (!target) {
     return Promise.reject(
@@ -143,13 +159,13 @@ function run(job: WasmWorkerRequest['job'], timeoutMs: number): Promise<string |
   });
 }
 
-/** Собирает проект в воркере и возвращает готовый ESM-бандл. */
+/** Собирает проект в воркере и возвращает ESM-бандл и вынесенный CSS. */
 export async function compileProjectInWorker(
   files: readonly WasmSourceFile[],
   entryPoint: string,
-): Promise<string> {
+): Promise<BuildResult> {
   const value = await run({ kind: 'compile', files: [...files], entryPoint }, COMPILE_TIMEOUT_MS);
-  return typeof value === 'string' ? value : '';
+  return isBuildResult(value) ? value : EMPTY_BUILD_RESULT;
 }
 
 /** Собирает код личной практики в CJS для `new Function` в главном потоке. */

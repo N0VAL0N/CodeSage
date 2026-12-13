@@ -5,15 +5,15 @@ import {
   buildTemplateProject,
   normalizeProjectName,
 } from '../project-templates';
-import { isSupportedPath } from '../project-files';
+import { isProjectImportPath } from '../project-files';
 
 describe('project templates', () => {
-  it('каждый шаблон состоит из поддерживаемых исходников', () => {
+  it('каждый шаблон состоит из форматов, которые принимает импорт', () => {
     for (const template of PROJECT_TEMPLATES) {
       const project = buildTemplateProject(template.id, 'Тест');
 
       expect(project.files.length).toBeGreaterThan(0);
-      expect(project.files.every((file) => isSupportedPath(file.path))).toBe(true);
+      expect(project.files.every((file) => isProjectImportPath(file.path))).toBe(true);
       expect(project.policyMd).toContain('Тест');
     }
   });
@@ -25,6 +25,10 @@ describe('project templates', () => {
     expect(paths).toContain('src/main.tsx');
     expect(paths).toContain('src/App.tsx');
     expect(paths).toContain('src/components/Counter.tsx');
+    expect(paths).toContain('src/styles.css');
+    expect(project.files.find((file) => file.path === 'src/main.tsx')?.content).toContain(
+      'import "./styles.css";',
+    );
     expect(project.files.find((file) => file.path === 'src/App.tsx')?.content).toContain(
       'Мой проект',
     );

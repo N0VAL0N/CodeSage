@@ -1,3 +1,6 @@
+import { isBundlePath } from '@/lib/core/formats';
+
+import type { BuildResult } from '../build-result';
 import type { CodeSymbol } from '../index/symbols';
 
 /**
@@ -23,20 +26,19 @@ export interface WasmWorkerRequest {
   job: WasmWorkerJob;
 }
 
+export type WasmWorkerValue = string | CodeSymbol[] | BuildResult;
+
 export type WasmWorkerReply =
-  | { id: number; ok: true; value: string | CodeSymbol[] }
+  | { id: number; ok: true; value: WasmWorkerValue }
   | { id: number; ok: false; kind: 'build' | 'worker'; error: string };
 
 /**
- * Воркеру нужны js/ts/json и css: CSS-импорты компилятор превращает в
- * JS-модули, которые добавляют `<style>` в предпросмотр. Остальные файлы
+ * Воркеру нужны только форматы с esbuild-loader (js/ts/json/css). Список
+ * приходит из реестра форматов, а не дублируется здесь. Остальные файлы
  * esbuild сам не загрузит, поэтому фильтр экономит передачу `.git` и мусора.
  */
-const BUNDLE_EXTENSIONS = new Set(['ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'json', 'css']);
-
 export function isBundleSource(path: string): boolean {
-  const ext = path.split('.').pop()?.toLowerCase() ?? '';
-  return BUNDLE_EXTENSIONS.has(ext);
+  return isBundlePath(path);
 }
 
 export function bundleSources(files: readonly WasmSourceFile[]): WasmSourceFile[] {

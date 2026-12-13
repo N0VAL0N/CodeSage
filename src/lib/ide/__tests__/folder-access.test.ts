@@ -70,8 +70,10 @@ function fakeDir(name: string, entries: FakeTree = {}): FakeDirectory {
 }
 
 describe('isTextFile', () => {
-  it('пускает исходники и конфиги, режет картинки', () => {
+  it('пускает исходники, стили и конфиги, режет картинки', () => {
     expect(isTextFile('src/App.tsx')).toBe(true);
+    expect(isTextFile('src/styles.css')).toBe(true);
+    expect(isTextFile('index.html')).toBe(true);
     expect(isTextFile('package.json')).toBe(true);
     expect(isTextFile('.gitignore')).toBe(true);
     expect(isTextFile('public/logo.png')).toBe(false);

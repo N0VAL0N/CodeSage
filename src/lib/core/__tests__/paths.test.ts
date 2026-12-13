@@ -1,5 +1,14 @@
 import { describe, it, expect } from 'vitest';
-import { isIgnoredPath, isSupportedPath, normalizeProjectPath } from '../paths';
+import {
+  isIgnoredPath,
+  isProjectImportPath,
+  isSupportedPath,
+  isWorkspaceTextPath,
+  normalizeProjectPath,
+  PROJECT_IMPORT_EXTENSIONS,
+  SUPPORTED_EXTENSIONS,
+  WORKSPACE_EXTENSIONS,
+} from '../paths';
 
 describe('normalizeProjectPath', () => {
   it('убирает Windows-разделители и ведущий ./', () => {
@@ -41,6 +50,38 @@ describe('isSupportedPath', () => {
     expect(isSupportedPath('public/app.min.js')).toBe(false);
     expect(isSupportedPath('scripts/release.py')).toBe(false);
     expect(isSupportedPath('README.md')).toBe(false);
+  });
+});
+
+describe('форматы воркспейса', () => {
+  it('CSS — полноценный формат песочницы, но не код для скелета', () => {
+    expect(isSupportedPath('src/styles.css')).toBe(false);
+    expect(isWorkspaceTextPath('src/styles.css')).toBe(true);
+    expect(isProjectImportPath('src/styles.css')).toBe(true);
+  });
+
+  it('импорт принимает стили, разметку и конфиги', () => {
+    expect(isProjectImportPath('src/App.tsx')).toBe(true);
+    expect(isProjectImportPath('README.md')).toBe(true);
+    expect(isProjectImportPath('index.html')).toBe(true);
+    expect(isProjectImportPath('package.json')).toBe(true);
+    expect(isProjectImportPath('styles/main.scss')).toBe(true);
+  });
+
+  it('не тащит секреты и не код, который не разбирается', () => {
+    expect(isWorkspaceTextPath('.env')).toBe(true);
+    expect(isProjectImportPath('.env')).toBe(false);
+    expect(isProjectImportPath('scripts/release.py')).toBe(false);
+    expect(isProjectImportPath('public/logo.png')).toBe(false);
+  });
+
+  it('списки расширений выводятся из реестра', () => {
+    expect(SUPPORTED_EXTENSIONS).toContain('.tsx');
+    expect(SUPPORTED_EXTENSIONS).not.toContain('.css');
+    expect(WORKSPACE_EXTENSIONS).toContain('.css');
+    expect(WORKSPACE_EXTENSIONS).toContain('.html');
+    expect(PROJECT_IMPORT_EXTENSIONS).toContain('.css');
+    expect(PROJECT_IMPORT_EXTENSIONS).not.toContain('.env');
   });
 });
 

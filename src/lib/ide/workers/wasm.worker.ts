@@ -1,17 +1,19 @@
+import type { BuildResult } from '../build-result';
 import type { CodeSymbol } from '../index/symbols';
 import type {
   WasmSourceFile,
   WasmWorkerJob,
   WasmWorkerReply,
   WasmWorkerRequest,
+  WasmWorkerValue,
 } from './protocol';
 
 /**
  * Отдельный поток для wasm-сборки и tree-sitter.
  *
- * Здесь нет DOM и React: приходят только исходники, уходят строка бандла или
- * список символов. esbuild и грамматики загружаются лениво при первой задаче,
- * поэтому открытие воркспейса не скачивает wasm заранее.
+ * Здесь нет DOM и React: приходят только исходники, уходят JS+CSS предпросмотра
+ * или список символов. esbuild и грамматики загружаются лениво при первой
+ * задаче, поэтому открытие воркспейса не скачивает wasm заранее.
  */
 
 /** Ошибка кода пользователя: её не нужно повторять в главном потоке. */
@@ -47,14 +49,16 @@ function vfsFrom(files: readonly WasmSourceFile[]) {
  * упало, сломан воркер, а не код пользователя: клиент должен уйти на главный
  * поток. Ошибку самого `build` наоборот повторять нельзя — она будет той же.
  */
-async function compileProject(job: Extract<WasmWorkerJob, { kind: 'compile' }>): Promise<string> {
+async function compileProject(
+  job: Extract<WasmWorkerJob, { kind: 'compile' }>,
+): Promise<BuildResult> {
   const { initCompiler, buildProject } = await import('../compiler');
   await initCompiler();
 
   try {
-    const code = await buildProject(vfsFrom(job.files), job.entryPoint);
-    if (!code) throw new BuildFailure('esbuild вернул пустой бандл');
-    return code;
+    const result = await buildProject(vfsFrom(job.files), job.entryPoint);
+    if (!result.js) throw new BuildFailure('esbuild вернул пустой бандл');
+    return result;
   } catch (error: unknown) {
     throw error instanceof BuildFailure ? error : new BuildFailure(toMessage(error));
   }
@@ -79,7 +83,7 @@ async function parseSymbols(job: Extract<WasmWorkerJob, { kind: 'symbols' }>): P
   return parseFileSymbols(job.file.path, job.file.content);
 }
 
-async function execute(job: WasmWorkerJob): Promise<string | CodeSymbol[]> {
+async function execute(job: WasmWorkerJob): Promise<WasmWorkerValue> {
   switch (job.kind) {
     case 'compile':
       return compileProject(job);

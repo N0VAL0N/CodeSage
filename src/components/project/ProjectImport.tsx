@@ -11,8 +11,10 @@ import { buildTemplateProject, type ProjectTemplateId } from "@/lib/client/proje
 import {
   collectFromDataTransfer,
   collectFromFileList,
+  isSupportedPath,
   MAX_FILE_BYTES,
   MAX_FILES,
+  PROJECT_IMPORT_EXTENSIONS,
   readProjectFiles,
   type PickedFile,
   type ProjectFile,
@@ -31,6 +33,24 @@ function guessProjectName(picked: PickedFile[]): string {
   if (!withFolder) return "Свой проект";
   const root = withFolder.path.split("/")[0];
   return root.length > 0 ? root : "Свой проект";
+}
+
+/**
+ * В `/api/project/analyze` уходит только код. Стили, разметка и конфиги
+ * остаются в песочнице: сервер их всё равно пропустит, а секреты из них
+ * не должны покидать устройство.
+ */
+function codeOnly(files: readonly ProjectFile[]): ProjectFile[] {
+  return files.filter((file) => isSupportedPath(file.path));
+}
+
+/** В сессии считаем весь воркспейс, а не только код, ушедший в скелет. */
+function withWorkspaceSize(session: ProjectSession, files: readonly ProjectFile[]): ProjectSession {
+  return {
+    ...session,
+    files: files.length,
+    totalBytes: files.reduce((total, file) => total + file.content.length, 0),
+  };
 }
 
 export function ProjectImport({ onSession }: { onSession: (session: ProjectSession) => void }) {
@@ -110,9 +130,10 @@ export function ProjectImport({ onSession }: { onSession: (session: ProjectSessi
   const handleAnalyze = useCallback(async () => {
     if (ready.length === 0) return;
 
-    const session = await analyze(ready, projectName, policyMd.trim() || undefined);
-    if (!session) return;
+    const analyzed = await analyze(codeOnly(ready), projectName, policyMd.trim() || undefined);
+    if (!analyzed) return;
 
+    const session = withWorkspaceSize(analyzed, ready);
     // Исходники остаются в браузере: из них песочница поднимет виртуальную ФС.
     setProjectSource(session.sessionId, ready);
     onSession(session);
@@ -121,9 +142,10 @@ export function ProjectImport({ onSession }: { onSession: (session: ProjectSessi
   const handleCreate = useCallback(
     async (templateId: ProjectTemplateId, name: string) => {
       const template = buildTemplateProject(templateId, name);
-      const session = await analyze(template.files, name, template.policyMd);
-      if (!session) return;
+      const analyzed = await analyze(codeOnly(template.files), name, template.policyMd);
+      if (!analyzed) return;
 
+      const session = withWorkspaceSize(analyzed, template.files);
       setProjectSource(session.sessionId, template.files);
       setCreateOpen(false);
       onSession(session);
@@ -133,9 +155,10 @@ export function ProjectImport({ onSession }: { onSession: (session: ProjectSessi
 
   const handleDemo = useCallback(async () => {
     const demo = buildDemoProject();
-    const session = await analyze(demo.files, "Демо-проект", demo.policyMd);
-    if (!session) return;
+    const analyzed = await analyze(codeOnly(demo.files), "Демо-проект", demo.policyMd);
+    if (!analyzed) return;
 
+    const session = withWorkspaceSize(analyzed, demo.files);
     setProjectSource(session.sessionId, demo.files);
     onSession(session);
   }, [analyze, onSession]);
@@ -175,12 +198,13 @@ export function ProjectImport({ onSession }: { onSession: (session: ProjectSessi
         )}
       >
         <p className="text-sm font-medium">Перетащи папку проекта сюда</p>
-        <p className="mt-1 text-xs text-muted-foreground">
-          .ts / .tsx / .js / .jsx · до {MAX_FILES} файлов · до {Math.round(MAX_FILE_BYTES / 1024)} КБ
-          на файл
+        <p className="mt-1 text-xs leading-5 text-muted-foreground">
+          {PROJECT_IMPORT_EXTENSIONS.join(" / ")} · до {MAX_FILES} файлов · до{" "}
+          {Math.round(MAX_FILE_BYTES / 1024)} КБ на файл
         </p>
         <p className="mt-1 text-[11px] text-muted-foreground/80">
-          node_modules, сборки и тесты (__tests__, *.test.*, *.spec.*) пропускаются
+          node_modules, сборки и тесты (__tests__, *.test.*, *.spec.*) пропускаются. В анализ
+          уходит только код, стили и остальные файлы остаются в песочнице.
         </p>
 
         <div className="mt-5 flex flex-col items-center justify-center gap-3 sm:flex-row">
@@ -208,7 +232,7 @@ export function ProjectImport({ onSession }: { onSession: (session: ProjectSessi
           ref={fileInputRef}
           type="file"
           multiple
-          accept=".ts,.tsx,.mts,.cts,.js,.jsx,.mjs,.cjs"
+          accept={PROJECT_IMPORT_EXTENSIONS.join(",")}
           className="hidden"
           onChange={handleInputChange}
         />
@@ -242,8 +266,8 @@ export function ProjectImport({ onSession }: { onSession: (session: ProjectSessi
         </div>
       ) : skipped > 0 ? (
         <p className="mt-4 rounded-2xl border border-dashed border-border/60 p-4 text-xs leading-5 text-muted-foreground">
-          Поддерживаемых файлов не нашлось — пропущено {skipped}. Тесты (__tests__,
-          *.test.*, *.spec.*), декларации .d.ts, сборки и node_modules не анализируются.
+          Текстовых файлов воркспейса не нашлось — пропущено {skipped}. Тесты (__tests__,
+          *.test.*, *.spec.*), декларации .d.ts, сборки и node_modules не импортируются.
         </p>
       ) : null}
 

@@ -1,3 +1,5 @@
+import { loaderForPath, type WorkspaceLoader } from '@/lib/core/formats';
+
 /**
  * Минимальный читатель VFS для сборщика: его реализует и memfs, и Map внутри
  * wasm-воркера. Полный `VirtualFileSystem` сборщику не нужен.
@@ -35,11 +37,18 @@ const CANDIDATE_SUFFIXES = [
   '.ts',
   '.jsx',
   '.js',
+  '.mjs',
+  '.cjs',
+  '.mts',
+  '.cts',
+  '.json',
   '.css',
   '/index.tsx',
   '/index.ts',
   '/index.jsx',
   '/index.js',
+  '/index.mjs',
+  '/index.cjs',
 ] as const;
 
 /**
@@ -69,11 +78,11 @@ function firstExisting(vfs: VfsFileReader, base: string): string | null {
   return null;
 }
 
-export function loaderFor(path: string): 'tsx' | 'ts' | 'jsx' | 'js' | 'json' | 'css' {
-  if (path.endsWith('.tsx')) return 'tsx';
-  if (path.endsWith('.ts')) return 'ts';
-  if (path.endsWith('.jsx')) return 'jsx';
-  if (path.endsWith('.js') || path.endsWith('.mjs')) return 'js';
-  if (path.endsWith('.css')) return 'css';
-  return 'json';
+/**
+ * Loader берётся из реестра форматов. Неизвестный путь по-прежнему считаем
+ * JSON: так работает резолвинг `./data` → `data.json`, а сам вызов защищён
+ * проверкой существования файла чуть выше.
+ */
+export function loaderFor(path: string): WorkspaceLoader {
+  return loaderForPath(path) ?? 'json';
 }

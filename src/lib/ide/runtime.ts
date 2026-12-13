@@ -25,14 +25,29 @@ const PREVIEW_STYLES = `
         white-space: pre-wrap;
       }`;
 
-export function createPreviewHtml(compiledCode: string): string {
+/**
+ * CSS вставляется отдельным `<style>`, а не JS-модулем: esbuild теперь отдаёт
+ * его самостоятельным output-файлом. `</style>` внутри CSS экранируем, иначе
+ * стиль мог бы закрыть тег раньше времени.
+ */
+function escapeStyleText(css: string): string {
+  // \u005c — обратный слеш: CSS понимает `\/` как `/`, а HTML-парсер уже не
+  // видит закрывающий тег `</style`.
+  return css.replace(/<\/style/gi, '<\u005c/style');
+}
+
+export function createPreviewHtml(compiledCode: string, css = ''): string {
+  const styleBlock = css.trim().length > 0
+    ? `\n    <style data-vfs>${escapeStyleText(css)}</style>`
+    : '';
+
   return `<!DOCTYPE html>
 <html lang="ru">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <style>${PREVIEW_STYLES}
-    </style>
+    </style>${styleBlock}
   </head>
   <body>
     <div id="root"></div>

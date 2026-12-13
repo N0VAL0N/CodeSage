@@ -1,7 +1,8 @@
 // Именно browser-сборка: lib/main.js тянет node-бинарь esbuild через
 // child_process, и Turbopack не может его зарезолвить (build падал на этом).
 import * as esbuild from 'esbuild-wasm/lib/browser.js';
-import { cssInjectionModule } from './css';
+
+import type { BuildResult } from './build-result';
 import { loaderFor, resolveVfsRequest, type VfsFileReader } from './resolve';
 
 let isInitialized = false;
@@ -79,7 +80,10 @@ async function runInit(): Promise<void> {
   isInitialized = true;
 }
 
-export async function buildProject(vfs: VfsFileReader, entryPoint: string = 'src/main.tsx'): Promise<string> {
+export async function buildProject(
+  vfs: VfsFileReader,
+  entryPoint: string = 'src/main.tsx',
+): Promise<BuildResult> {
   await initCompiler();
 
   try {
@@ -87,6 +91,9 @@ export async function buildProject(vfs: VfsFileReader, entryPoint: string = 'src
       entryPoints: [entryPoint],
       bundle: true, // Собираем все файлы в один
       write: false, // Не пишем на диск, отдаем результат в память
+      // outdir нужен, чтобы esbuild дал output-файлам расширения `.js` и `.css`.
+      // Диск не трогаем: write: false держит результат в памяти.
+      outdir: 'preview',
       format: 'esm',
       target: 'es2020',
       jsx: 'automatic',
@@ -136,16 +143,8 @@ export async function buildProject(vfs: VfsFileReader, entryPoint: string = 'src
               const content = vfs.readFile(args.path);
               if (content === null) return { errors: [{ text: `Файл не найден: ${args.path}` }] };
 
-              // CSS-файл не может стать отдельным output: предпросмотр — это
-              // один инлайн-бандл. Оборачиваем стили в JS-модуль с побочным
-              // эффектом, чтобы `import "./styles.css"` работал как обычно.
-              if (args.path.toLowerCase().endsWith('.css')) {
-                return {
-                  contents: cssInjectionModule(args.path, content),
-                  loader: 'js',
-                };
-              }
-
+              // CSS отдаём esbuild как CSS: он сам вынесет его в отдельный
+              // output, а `createPreviewHtml` вставит стили в iframe.
               return {
                 contents: content,
                 loader: loaderFor(args.path),
@@ -156,9 +155,15 @@ export async function buildProject(vfs: VfsFileReader, entryPoint: string = 'src
       ],
     });
 
-    // Возвращаем собранный код
-    const code = result.outputFiles?.[0]?.text || '';
-    return code;
+    // esbuild кладёт JS и CSS в разные output-файлы. Порядок не гарантирован,
+    // поэтому ищем по расширению, а JS берём первым не-CSS файлом как fallback.
+    const outputs = result.outputFiles ?? [];
+    const cssFile = outputs.find((file) => file.path.endsWith('.css'));
+    const jsFile = outputs.find((file) => /\.(?:mjs|cjs|js)$/.test(file.path));
+    const js = jsFile?.text ?? outputs.find((file) => file !== cssFile)?.text ?? '';
+    const css = cssFile?.text ?? '';
+
+    return { js, css };
   } catch (error: unknown) {
     console.error('[Compiler Error]', error);
     throw new Error(toMessage(error) || 'Ошибка сборки');

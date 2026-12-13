@@ -65,11 +65,29 @@ function reactTemplate(name: string): ProjectFile[] {
       path: "src/main.tsx",
       content: `import React from "react";
 import { createRoot } from "react-dom/client";
+import "./styles.css";
 import App from "./App";
 
 const container = document.getElementById("root");
 if (container) {
   createRoot(container).render(<App />);
+}
+`,
+    },
+    {
+      path: "src/styles.css",
+      content: `:root {
+  color-scheme: light;
+  font-family: system-ui, sans-serif;
+}
+
+body {
+  margin: 0;
+  background: #f7f7f8;
+}
+
+button {
+  font: inherit;
 }
 `,
     },

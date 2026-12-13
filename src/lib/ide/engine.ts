@@ -1,4 +1,5 @@
 import { VirtualFileSystem } from './vfs';
+import type { BuildResult } from './build-result';
 import { createPreviewHtml } from './runtime';
 import { runShellCommand } from './shell';
 import { GitEngine, type GitCommitInfo, type GitFileStatus } from './git-engine';
@@ -157,7 +158,7 @@ export class CodeSageEngine {
         this.getAllFiles().map((path) => ({ path, content: this.readFileSync(path) ?? '' })),
       );
       const compiled = await this.compile(sources, entryFile);
-      const html = createPreviewHtml(compiled);
+      const html = createPreviewHtml(compiled.js, compiled.css);
       this.updateStatus({ isRunning: true });
       return html;
     } catch (error: unknown) {
@@ -170,7 +171,7 @@ export class CodeSageEngine {
    * Сборка в wasm-воркере; при недоступности Worker API — старый путь в главном
    * потоке. Ошибку кода пользователя не повторяем: она будет той же.
    */
-  private async compile(sources: WasmSourceFile[], entryFile: string): Promise<string> {
+  private async compile(sources: WasmSourceFile[], entryFile: string): Promise<BuildResult> {
     try {
       return await compileProjectInWorker(sources, entryFile);
     } catch (error: unknown) {

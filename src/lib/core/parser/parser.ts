@@ -1,4 +1,5 @@
 import { Parser, Language } from 'web-tree-sitter';
+import { languageForPath } from '../formats';
 import type { ParsedSource, SupportedLanguage } from '../types';
 
 let parserInitialized = false;
@@ -32,13 +33,13 @@ export async function initParser() {
   }
 }
 
+/**
+ * Язык берётся из реестра форматов: один список расширений на импорт, VFS,
+ * парсер и esbuild. Python остаётся доступен только тестам экстрактора через
+ * явный вызов `parseSource`, но в импорт проекта формат не попадает.
+ */
 export function detectLanguage(filePath: string): SupportedLanguage | null {
-  const ext = filePath.split('.').pop()?.toLowerCase() || '';
-  if (['ts', 'mts', 'cts'].includes(ext)) return 'typescript';
-  if (ext === 'tsx' || ext === 'jsx') return 'tsx';
-  if (['js', 'mjs', 'cjs'].includes(ext)) return 'javascript';
-  if (ext === 'py') return 'python';
-  return null;
+  return languageForPath(filePath);
 }
 
 /**

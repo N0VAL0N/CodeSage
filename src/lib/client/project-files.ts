@@ -1,4 +1,11 @@
-import { isSupportedPath, normalizeProjectPath, SUPPORTED_EXTENSIONS } from "@/lib/core/paths";
+import {
+  isProjectImportPath,
+  isSupportedPath,
+  normalizeProjectPath,
+  PROJECT_IMPORT_EXTENSIONS,
+  SUPPORTED_EXTENSIONS,
+  WORKSPACE_EXTENSIONS,
+} from "@/lib/core/paths";
 
 export interface PickedFile {
   path: string;
@@ -17,8 +24,19 @@ export interface ReadResult {
   truncated: boolean;
 }
 
-/** Расширения, которые понимает ядро (см. src/lib/core/parser/parser.ts). */
-export { isSupportedPath, SUPPORTED_EXTENSIONS };
+/**
+ * Форматы воркспейса (см. `src/lib/core/formats.ts`):
+ * `SUPPORTED_EXTENSIONS` — только анализируемый код,
+ * `WORKSPACE_EXTENSIONS` — всё, что живёт в VFS,
+ * `PROJECT_IMPORT_EXTENSIONS` — что принимает импорт проекта.
+ */
+export {
+  isProjectImportPath,
+  isSupportedPath,
+  PROJECT_IMPORT_EXTENSIONS,
+  SUPPORTED_EXTENSIONS,
+  WORKSPACE_EXTENSIONS,
+};
 
 export const MAX_FILES = 250;
 export const MAX_FILE_BYTES = 160 * 1024;
@@ -97,7 +115,7 @@ export async function collectFromDataTransfer(data: DataTransfer): Promise<Picke
   return picked;
 }
 
-/** Читает и фильтрует выбранные файлы. Возвращает только поддерживаемый код. */
+/** Читает и фильтрует выбранные файлы. Возвращает все текстовые форматы воркспейса. */
 export async function readProjectFiles(
   picked: PickedFile[],
   onProgress?: (done: number, total: number) => void,
@@ -108,7 +126,7 @@ export async function readProjectFiles(
   const candidates = picked
     .map((item) => ({ ...item, path: normalizePath(item.path) }))
     .filter((item) => {
-      if (!isSupportedPath(item.path) || seen.has(item.path)) {
+      if (!isProjectImportPath(item.path) || seen.has(item.path)) {
         skipped += 1;
         return false;
       }
