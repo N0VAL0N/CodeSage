@@ -104,6 +104,23 @@ describe('системный промпт контура', () => {
     expect(dev).toContain('git_commit');
   });
 
+  it('dev-контуры прямо разрешают писать код и не называют агента наставником', () => {
+    for (const contour of ['dev_solo', 'dev_team'] as const) {
+      const text = buildSystemInstruction(getProfile(contour));
+
+      expect(text).toContain('Ты не наставник');
+      expect(text).toContain('не отказывайся писать код');
+      expect(text).toContain('файлы и патчи');
+    }
+  });
+
+  it('учебный контур по-прежнему запрещает готовый код', () => {
+    const text = buildSystemInstruction(getProfile('learn_with_teacher'));
+
+    expect(text).toContain('Готовый код не пиши');
+    expect(text).not.toContain('Ты не наставник');
+  });
+
   it('префикс кэша остаётся первым и байт-в-байт', () => {
     const messages = buildSystemMessages(CACHE_PREFIX, getProfile('dev_solo'));
 
