@@ -11,14 +11,28 @@ function toMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/**
+ * В воркере `window` нет, но окружение всё равно браузерное: fetch,
+ * `location` и статические файлы из public доступны. Проверка только по
+ * `window` отправляла воркер в Node-ветку с `node:fs` и ломала разбор.
+ */
+function isBrowserRuntime(): boolean {
+  // В воркере есть `self`, но нет `window` и `document`; в Node нет ни одного.
+  return typeof window !== 'undefined' || (typeof self !== 'undefined' && typeof document === 'undefined');
+}
+
 export async function initParser() {
   if (!parserInitialized) {
-    await Parser.init();
+    // В браузере и воркере web-tree-sitter ищет свой wasm рядом с чанком.
+    // Путь из public предсказуем и не зависит от того, как бандлер назвал чанк.
+    await Parser.init(
+      isBrowserRuntime() ? { locateFile: () => '/wasm/web-tree-sitter.wasm' } : undefined,
+    );
     parserInitialized = true;
   }
 }
 
-function detectLanguage(filePath: string): SupportedLanguage | null {
+export function detectLanguage(filePath: string): SupportedLanguage | null {
   const ext = filePath.split('.').pop()?.toLowerCase() || '';
   if (['ts', 'mts', 'cts'].includes(ext)) return 'typescript';
   if (ext === 'tsx' || ext === 'jsx') return 'tsx';
@@ -37,7 +51,7 @@ function detectLanguage(filePath: string): SupportedLanguage | null {
 async function readGrammarFile(language: SupportedLanguage): Promise<Uint8Array> {
   const fileName = `tree-sitter-${language}.wasm`;
 
-  if (typeof window !== 'undefined') {
+  if (isBrowserRuntime()) {
     const response = await fetch(`/wasm/${fileName}`);
     if (!response.ok) throw new Error(`HTTP ${response.status} на /wasm/${fileName}`);
     return new Uint8Array(await response.arrayBuffer());

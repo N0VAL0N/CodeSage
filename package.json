@@ -13,6 +13,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:cache": "tsx scripts/test-cache.ts",
+    "cost:agent": "tsx scripts/estimate-agent-cost.ts",
     "db:push": "drizzle-kit push",
     "db:generate": "drizzle-kit generate",
     "db:studio": "drizzle-kit studio",

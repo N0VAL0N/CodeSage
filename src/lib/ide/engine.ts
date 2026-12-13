@@ -1,9 +1,11 @@
 import { VirtualFileSystem } from './vfs';
-import { buildProject, initCompiler } from './compiler';
 import { createPreviewHtml } from './runtime';
 import { runShellCommand } from './shell';
 import { GitEngine, type GitCommitInfo, type GitFileStatus } from './git-engine';
 import { SymbolIndex, formatSymbolMatches, isIndexableFile } from './index/symbols';
+import { parseFileSymbolsOffThread } from './workers/symbols';
+import { bundleSources, type WasmSourceFile } from './workers/protocol';
+import { compileProjectInWorker, WasmWorkerError } from './workers/client';
 import type { IdeStatus, CommandResult } from './types';
 
 export type { GitCommitInfo, GitFileStatus };
@@ -43,12 +45,9 @@ export class CodeSageEngine {
   }
 
   async init(): Promise<void> {
-    try {
-      await initCompiler();
-      this.updateStatus({ isReady: true });
-    } catch (error: unknown) {
-      this.updateStatus({ error: toMessage(error) });
-    }
+    // Никакого wasm на старте: воркер загрузит esbuild при первом предпросмотре,
+    // а дерево файлов и терминал доступны сразу.
+    this.updateStatus({ isReady: true });
   }
 
   async writeFile(path: string, content: string): Promise<CommandResult> {
@@ -127,16 +126,59 @@ export class CodeSageEngine {
         if (this.vfs.readFile(path)) { entryFile = path; break; }
       }
 
-      if (!entryFile) throw new Error('Не найден main.tsx или App.tsx.');
+      if (!entryFile) {
+        // Нативные шаблоны (Rust/Go/Python/C++) анализируются и редактируются,
+        // но не исполняются в браузере. Честная ошибка лучше «Не найден App.tsx».
+        const nativeEntry = [
+          'src/main.rs',
+          'main.rs',
+          'src/main.go',
+          'main.go',
+          'src/main.py',
+          'main.py',
+          'src/main.c',
+          'main.c',
+          'src/main.cpp',
+          'main.cpp',
+        ].find((path) => this.vfs.readFile(path));
 
-      // Вызываем полноценный сборщик
-      const compiled = await buildProject(this.vfs, entryFile);
+        if (nativeEntry) {
+          throw new Error(
+            `Предпросмотр собирает только JS/TS и React. ${nativeEntry} можно редактировать и анализировать, но запускать — вне CodeSage.`,
+          );
+        }
+
+        throw new Error('Не найден main.tsx, main.ts, main.js или App.tsx.');
+      }
+
+      // В воркер уходят только исходники, которые esbuild умеет читать: memfs
+      // и `.git` остаются в главном потоке.
+      const sources: WasmSourceFile[] = bundleSources(
+        this.getAllFiles().map((path) => ({ path, content: this.readFileSync(path) ?? '' })),
+      );
+      const compiled = await this.compile(sources, entryFile);
       const html = createPreviewHtml(compiled);
       this.updateStatus({ isRunning: true });
       return html;
     } catch (error: unknown) {
       this.updateStatus({ error: toMessage(error) });
       return null;
+    }
+  }
+
+  /**
+   * Сборка в wasm-воркере; при недоступности Worker API — старый путь в главном
+   * потоке. Ошибку кода пользователя не повторяем: она будет той же.
+   */
+  private async compile(sources: WasmSourceFile[], entryFile: string): Promise<string> {
+    try {
+      return await compileProjectInWorker(sources, entryFile);
+    } catch (error: unknown) {
+      if (error instanceof WasmWorkerError && error.kind === 'build') throw error;
+
+      console.warn('[IDE] wasm-воркер недоступен, собираю в главном потоке:', error);
+      const { buildProject } = await import('./compiler');
+      return buildProject(this.vfs, entryFile);
     }
   }
 
@@ -151,7 +193,7 @@ export class CodeSageEngine {
     const clean = query.trim();
     if (clean.length < 2) return 'Ошибка: запрос слишком короткий — нужно минимум 2 символа.';
 
-    this.symbolIndex ??= new SymbolIndex();
+    this.symbolIndex ??= new SymbolIndex(parseFileSymbolsOffThread);
 
     const files = this.getAllFiles()
       .filter(isIndexableFile)

@@ -1,4 +1,11 @@
-import type { VirtualFileSystem } from './vfs';
+/**
+ * Минимальный читатель VFS для сборщика: его реализует и memfs, и Map внутри
+ * wasm-воркера. Полный `VirtualFileSystem` сборщику не нужен.
+ */
+export interface VfsFileReader {
+  readFile(path: string): string | null;
+  isFile(path: string): boolean;
+}
 
 /**
  * Резолвинг импортов внутри виртуальной ФС для esbuild-wasm.
@@ -39,7 +46,7 @@ const CANDIDATE_SUFFIXES = [
  * Возвращает путь внутри VFS или null, если модуля нет (например, это npm-пакет).
  */
 export function resolveVfsRequest(
-  vfs: VirtualFileSystem,
+  vfs: VfsFileReader,
   importer: string,
   request: string,
 ): string | null {
@@ -52,7 +59,7 @@ export function resolveVfsRequest(
   return firstExisting(vfs, normalizeVfsPath(request));
 }
 
-function firstExisting(vfs: VirtualFileSystem, base: string): string | null {
+function firstExisting(vfs: VfsFileReader, base: string): string | null {
   for (const suffix of CANDIDATE_SUFFIXES) {
     const candidate = `${base}${suffix}`;
     // Каталог 'src/components' сам по себе модулем не является — нужен файл.

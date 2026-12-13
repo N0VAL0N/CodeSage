@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState, type ChangeEvent, type DragEvent, type InputHTMLAttributes } from "react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent, type InputHTMLAttributes } from "react";
 
 import { ProjectCreateDialog } from "@/components/project/ProjectCreateDialog";
 import { Button } from "@/components/ui/button";
@@ -51,6 +51,20 @@ export function ProjectImport({ onSession }: { onSession: (session: ProjectSessi
   const directoryInputRef = useRef<HTMLInputElement>(null);
 
   const isBusy = reading || isRunning;
+
+  // `/projects` ведёт на `/project/new?create=1`: модалка шаблонов должна
+  // открыться сразу. Query читаем на клиенте, чтобы страница осталась статической.
+  // setState — в кадре, а не синхронно в эффекте: иначе React делает лишний
+  // каскадный рендер до гидратации.
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("create") !== "1") return;
+
+    const frame = requestAnimationFrame(() => {
+      clearError();
+      setCreateOpen(true);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [clearError]);
 
   const handlePicked = useCallback(
     async (picked: PickedFile[]) => {

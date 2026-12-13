@@ -1,4 +1,4 @@
-import type { ParsedSource, SkeletonFunction, SkeletonModule } from '../types';
+import type { ParsedSource, SkeletonFunction, SkeletonModule, SupportedLanguage } from '../types';
 import type { Node } from 'web-tree-sitter';
 
 /** Списки параметров: TS/JS — formal_parameters, Python — parameters. */
@@ -32,14 +32,27 @@ function cleanTypeAnnotation(text: string): string {
 /**
  * Что реально отдано наружу: имена из `export ...` в порядке объявления.
  * Раньше в exports попадало вообще всё, из-за чего скелет врал про публичный API файла.
+ *
+ * В Python нет экспортов: публичный API — все объявления верхнего уровня.
  */
-function collectExports(root: Node): { names: string[]; hasDefault: boolean } {
+function collectExports(root: Node, language: SupportedLanguage): { names: string[]; hasDefault: boolean } {
   const names: string[] = [];
   let hasDefault = false;
 
   const add = (name: string) => {
     if (name && !names.includes(name)) names.push(name);
   };
+
+  if (language === 'python') {
+    for (const node of root.namedChildren) {
+      const declaration = node.type === 'decorated_definition' ? node.namedChildren.at(-1) : node;
+      if (!declaration) continue;
+      if (declaration.type !== 'function_definition' && declaration.type !== 'class_definition') continue;
+      const name = declaration.childForFieldName('name');
+      if (name) add(name.text);
+    }
+    return { names, hasDefault };
+  }
 
   for (const node of root.namedChildren) {
     if (node.type !== 'export_statement') continue;
@@ -110,7 +123,7 @@ export function extractModule(parsed: ParsedSource): SkeletonModule {
   const interfaces: string[] = [];
 
   // Список экспортов — факт из исходника, а не «все функции файла».
-  const exported = collectExports(parsed.tree.rootNode);
+  const exported = collectExports(parsed.tree.rootNode, parsed.language);
   const exports: string[] = exported.hasDefault ? ['default', ...exported.names] : [...exported.names];
 
   const addFunction = (name: string, fn: Node, declarator: Node | null) => {
@@ -128,7 +141,37 @@ export function extractModule(parsed: ParsedSource): SkeletonModule {
     switch (node.type) {
       case 'import_statement': {
         const source = node.childForFieldName('source');
-        if (source) imports.push(source.text.replace(/['"]/g, ''));
+        if (source) {
+          imports.push(source.text.replace(/['"]/g, ''));
+          break;
+        }
+
+        // Python `import os, sys`: поля source нет, модули лежат в детях.
+        for (const child of node.namedChildren) {
+          if (child.type === 'dotted_name' || child.type === 'aliased_import') {
+            imports.push(child.text.split(/\s+as\s+/)[0]);
+          }
+        }
+        break;
+      }
+
+      // Python: from pathlib import Path. Поля source у узла нет, поэтому модуль
+      // достаём из текста, отбрасывая импортируемые имена.
+      case 'import_from_statement':
+      case 'future_import_statement': {
+        const match = /^\s*from\s+([\w.]+)\s+import\b/.exec(node.text);
+        if (match) imports.push(match[1]);
+        break;
+      }
+
+      case 'python_import_statement': {
+        // Так tree-sitter-python называет `import a, b`; если грамматика версии
+        // использует import_statement, ветка выше уже отработала.
+        for (const child of node.namedChildren) {
+          if (child.type === 'dotted_name' || child.type === 'aliased_import') {
+            imports.push(child.text.split(/\s+as\s+/)[0]);
+          }
+        }
         break;
       }
 
@@ -148,7 +191,8 @@ export function extractModule(parsed: ParsedSource): SkeletonModule {
         break;
       }
 
-      case 'class_declaration': {
+      case 'class_declaration':
+      case 'class_definition': {
         const name = node.childForFieldName('name');
         if (name) classes.push(name.text);
         break;
@@ -164,12 +208,21 @@ export function extractModule(parsed: ParsedSource): SkeletonModule {
       default:
         if (NAMED_FUNCTION_TYPES.includes(node.type)) {
           const name = node.childForFieldName('name');
-          if (name) addFunction(name.text, node, null);
+          // Python-методы — это function_definition внутри класса: без префикса
+          // foo() и Bar.foo() сливались бы в одну запись индекса.
+          if (name) {
+            const scoped = owner && node.type === 'function_definition'
+              ? `${owner}.${name.text}`
+              : name.text;
+            addFunction(scoped, node, null);
+          }
         }
     }
 
     const nextOwner =
-      node.type === 'class_declaration' ? (node.childForFieldName('name')?.text ?? owner) : owner;
+      node.type === 'class_declaration' || node.type === 'class_definition'
+        ? (node.childForFieldName('name')?.text ?? owner)
+        : owner;
 
     for (const child of node.namedChildren) {
       walk(child, nextOwner);

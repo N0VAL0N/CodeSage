@@ -129,12 +129,20 @@ export function ProjectsPanel({ limit, showHeader = true }: ProjectsPanelProps) 
             Импортируйте папку с кодом: скелет собирается в браузере, секреты маскируются, а
             проект появится в этом списке.
           </p>
-          <Link
-            href="/project/new"
-            className={cn(buttonVariants({ size: "sm" }), "mt-4 inline-flex")}
-          >
-            Загрузить проект
-          </Link>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <Link
+              href="/project/new?create=1"
+              className={cn(buttonVariants({ size: "sm", variant: "outline" }), "inline-flex")}
+            >
+              Создать с нуля
+            </Link>
+            <Link
+              href="/project/new"
+              className={cn(buttonVariants({ size: "sm" }), "inline-flex")}
+            >
+              Загрузить проект
+            </Link>
+          </div>
         </div>
       ) : (
         <ul className="flex flex-col gap-2">

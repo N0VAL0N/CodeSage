@@ -22,12 +22,20 @@ export default function ProjectsPage() {
             восьмого вытесняются автоматически — квота localStorage общая с песочницей.
           </p>
         </div>
-        <Link
-          href="/project/new"
-          className={cn(buttonVariants({ size: "lg" }), "h-10 shrink-0 px-5")}
-        >
-          Загрузить проект
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/project/new?create=1"
+            className={cn(buttonVariants({ size: "lg", variant: "outline" }), "h-10 shrink-0 px-5")}
+          >
+            Создать с нуля
+          </Link>
+          <Link
+            href="/project/new"
+            className={cn(buttonVariants({ size: "lg" }), "h-10 shrink-0 px-5")}
+          >
+            Загрузить проект
+          </Link>
+        </div>
       </header>
 
       <ProjectsPanel showHeader={false} />

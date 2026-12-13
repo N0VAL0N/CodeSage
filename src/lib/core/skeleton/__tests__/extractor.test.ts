@@ -182,4 +182,25 @@ def total(items: list[int], tax: float = 0.2) -> float:
     expect(fn?.params).toEqual(['items: list[int]', 'tax: float = 0.2']);
     expect(fn?.returns).toBe('float');
   });
+
+  it('видит Python-импорты, классы, методы и публичные имена верхнего уровня', async () => {
+    const source = `
+import os
+from pathlib import Path
+
+class Cart:
+    def total(self, items: list[int]) -> int:
+        return sum(items)
+
+def checkout(cart: Cart) -> None:
+    print(cart)
+`;
+
+    const mod = extractModule(await parseSource('shop.py', source));
+
+    expect(mod.imports).toEqual(['os', 'pathlib']);
+    expect(mod.classes).toEqual(['Cart']);
+    expect(mod.exports).toEqual(['Cart', 'checkout']);
+    expect(mod.functions.map((f) => f.name)).toEqual(['Cart.total', 'checkout']);
+  });
 });

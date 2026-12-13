@@ -1,8 +1,7 @@
 // Именно browser-сборка: lib/main.js тянет node-бинарь esbuild через
 // child_process, и Turbopack не может его зарезолвить (build падал на этом).
 import * as esbuild from 'esbuild-wasm/lib/browser.js';
-import { loaderFor, resolveVfsRequest } from './resolve';
-import type { VirtualFileSystem } from './vfs';
+import { loaderFor, resolveVfsRequest, type VfsFileReader } from './resolve';
 
 let isInitialized = false;
 /**
@@ -24,9 +23,15 @@ function alreadyInitialized(error: unknown): boolean {
   return /more than once|already been called|already initialized/i.test(toMessage(error));
 }
 
-/** esbuild-wasm работает только в браузере: на сервере нет ни wasm-модуля, ни DOM. */
+/**
+ * esbuild-wasm живёт в браузере: на сервере нет ни wasm-модуля, ни DOM.
+ * Воркер — тоже браузерное окружение, просто без `window`; старая проверка
+ * отправляла его в ошибку, и изоляция молча падала обратно на главный поток.
+ */
 function assertBrowser(context: string) {
-  if (typeof window === 'undefined') {
+  // В воркере есть `self`, но нет `window` и `document`; в Node нет ни одного.
+  const isWorker = typeof self !== 'undefined' && typeof document === 'undefined';
+  if (typeof window === 'undefined' && !isWorker) {
     throw new Error(`${context} доступна только в браузере (esbuild-wasm)`);
   }
 }
@@ -73,7 +78,7 @@ async function runInit(): Promise<void> {
   isInitialized = true;
 }
 
-export async function buildProject(vfs: VirtualFileSystem, entryPoint: string = 'src/main.tsx'): Promise<string> {
+export async function buildProject(vfs: VfsFileReader, entryPoint: string = 'src/main.tsx'): Promise<string> {
   await initCompiler();
 
   try {
