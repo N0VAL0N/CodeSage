@@ -1,6 +1,7 @@
 // Именно browser-сборка: lib/main.js тянет node-бинарь esbuild через
 // child_process, и Turbopack не может его зарезолвить (build падал на этом).
 import * as esbuild from 'esbuild-wasm/lib/browser.js';
+import { cssInjectionModule } from './css';
 import { loaderFor, resolveVfsRequest, type VfsFileReader } from './resolve';
 
 let isInitialized = false;
@@ -134,6 +135,16 @@ export async function buildProject(vfs: VfsFileReader, entryPoint: string = 'src
             build.onLoad({ filter: /.*/, namespace: 'vfs' }, (args) => {
               const content = vfs.readFile(args.path);
               if (content === null) return { errors: [{ text: `Файл не найден: ${args.path}` }] };
+
+              // CSS-файл не может стать отдельным output: предпросмотр — это
+              // один инлайн-бандл. Оборачиваем стили в JS-модуль с побочным
+              // эффектом, чтобы `import "./styles.css"` работал как обычно.
+              if (args.path.toLowerCase().endsWith('.css')) {
+                return {
+                  contents: cssInjectionModule(args.path, content),
+                  loader: 'js',
+                };
+              }
 
               return {
                 contents: content,

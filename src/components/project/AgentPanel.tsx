@@ -550,7 +550,7 @@ export function AgentPanel({
     : "План";
 
   return (
-    <section className="flex min-h-[30rem] flex-1 flex-col rounded-2xl border border-border/60">
+    <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-border/60">
       <div className="flex flex-wrap items-start justify-between gap-2 border-b border-border/60 px-4 py-3">
         <div className="min-w-0">
           <h2 className="text-sm font-medium">Агент</h2>

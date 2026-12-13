@@ -58,7 +58,7 @@ export function MentorChat({
   const suggestions = step ? [`Разберём шаг «${step.title}».`, ...BASE_SUGGESTIONS] : BASE_SUGGESTIONS;
 
   return (
-    <section className="flex min-h-[30rem] flex-1 flex-col rounded-2xl border border-border/60">
+    <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-border/60">
       <div className="flex items-center justify-between gap-2 border-b border-border/60 px-4 py-3">
         <h2 className="text-sm font-medium">Наставник</h2>
         {isStreaming ? (

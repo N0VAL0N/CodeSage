@@ -458,7 +458,7 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
           : "Предпросмотр не собран";
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex h-[calc(100dvh-3rem)] min-h-0 flex-col overflow-hidden">
       {/* Заголовок страницы для скринридеров: в меню он живёт как подпись, не как h1. */}
       <h1 className="sr-only">{session.name}</h1>
 
@@ -674,7 +674,7 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
           </div>
         }
         chat={
-          <div className="flex min-h-0 flex-1 flex-col gap-3">
+          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
             <ChatTabs
               active={chatTab}
               onChange={(next) => setChatTabOverride(next)}

@@ -29,6 +29,12 @@ describe('resolveVfsRequest', () => {
     expect(resolveVfsRequest(vfs, 'src/main.tsx', './utils')).toBe('src/utils.ts');
   });
 
+  it('добавляет расширение CSS: ./styles → src/styles.css', () => {
+    const vfs = createVfs();
+    vfs.writeFile('src/styles.css', 'body { margin: 0; }');
+    expect(resolveVfsRequest(vfs, 'src/main.tsx', './styles')).toBe('src/styles.css');
+  });
+
   it('разворачивает импорт каталога в index-файл', () => {
     const vfs = createVfs();
     expect(resolveVfsRequest(vfs, 'src/App.tsx', './components')).toBe('src/components/index.tsx');
@@ -57,6 +63,7 @@ describe('loaderFor', () => {
     expect(loaderFor('src/db.ts')).toBe('ts');
     expect(loaderFor('src/plain.js')).toBe('js');
     expect(loaderFor('src/legacy.jsx')).toBe('jsx');
+    expect(loaderFor('src/styles.css')).toBe('css');
     expect(loaderFor('package.json')).toBe('json');
   });
 });

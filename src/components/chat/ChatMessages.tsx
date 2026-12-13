@@ -43,7 +43,10 @@ export function ChatMessages({ items, empty, className }: ChatMessagesProps) {
   }, [items]);
 
   return (
-    <div ref={scrollRef} className={cn("flex-1 space-y-4 overflow-auto px-4 py-4", className)}>
+    <div
+      ref={scrollRef}
+      className={cn("min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4", className)}
+    >
       {items.length === 0 ? empty : null}
 
       {items.map((item) => (

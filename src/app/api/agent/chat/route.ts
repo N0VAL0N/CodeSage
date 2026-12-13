@@ -6,10 +6,10 @@ import type { AgentChatResponse } from '@/types/agent';
 import { compressHistory, type ChatMessage } from '@/lib/core/agent/memory';
 import {
   COMPACT_TRIGGER,
-  MAX_HISTORY_MESSAGES,
   buildCompacted,
   sanitizeHistory,
   splitForCompaction,
+  trimHistoryTail,
   type AgentMessage,
 } from '@/lib/core/agent/history';
 import { checkRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
@@ -191,14 +191,10 @@ export async function POST(req: Request) {
 
     const baseProfile = getProfile(body.contour);
 
-    if (Array.isArray(body.history) && body.history.length > MAX_HISTORY_MESSAGES) {
-      return NextResponse.json(
-        { error: `История слишком длинная (${body.history.length} > ${MAX_HISTORY_MESSAGES})` },
-        { status: 413 },
-      );
-    }
-
-    const history = sanitizeHistory(body.history);
+    // Длинный ход без нового user раньше упирался в 413 и обрывал диалог.
+    // Теперь сервер сам берёт свежий безопасный хвост, а Auto Compact ниже
+    // ужимает его до рабочего размера.
+    const history = sanitizeHistory(trimHistoryTail(body.history));
     if (!history) {
       return NextResponse.json({ error: 'history обязателен: массив сообщений диалога' }, { status: 400 });
     }

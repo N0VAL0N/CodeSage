@@ -28,10 +28,11 @@ export type WasmWorkerReply =
   | { id: number; ok: false; kind: 'build' | 'worker'; error: string };
 
 /**
- * esbuild нужны только js/ts/json: остальные файлы он всё равно не загрузит.
- * Фильтр на стороне клиента экономит передачу `.git` и прочего мусора.
+ * Воркеру нужны js/ts/json и css: CSS-импорты компилятор превращает в
+ * JS-модули, которые добавляют `<style>` в предпросмотр. Остальные файлы
+ * esbuild сам не загрузит, поэтому фильтр экономит передачу `.git` и мусора.
  */
-const BUNDLE_EXTENSIONS = new Set(['ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'json']);
+const BUNDLE_EXTENSIONS = new Set(['ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'json', 'css']);
 
 export function isBundleSource(path: string): boolean {
   const ext = path.split('.').pop()?.toLowerCase() ?? '';

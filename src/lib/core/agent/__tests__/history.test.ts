@@ -6,6 +6,7 @@ import {
   sanitizeHistory,
   splitForCompaction,
   summarizeDropped,
+  trimHistoryTail,
   type AgentMessage,
 } from '../history';
 
@@ -105,13 +106,33 @@ describe('splitForCompaction', () => {
     expect(split.head.length + split.dropped.length + split.keep.length).toBe(messages.length);
   });
 
-  it('возвращает null, если после порога нет границы хода', () => {
+  it('режет длинную серию инструментов без нового хода пользователя', () => {
+    const messages: AgentMessage[] = [PREFIX, { role: 'user', content: 'одна большая задача' }];
+
+    for (let step = 0; step < 30; step += 1) {
+      messages.push(readCall(`call-${step}`, `src/file-${step}.ts`));
+      messages.push(toolResult(`call-${step}`, `код ${step}`));
+    }
+
+    const split = splitForCompaction(messages, 12);
+
+    expect(split).not.toBeNull();
+    if (!split) return;
+
+    expect(split.keep[0].role).not.toBe('tool');
+    expect(split.head.length + split.dropped.length + split.keep.length).toBe(messages.length);
+
+    // Хвост остаётся валидным: у каждого tool есть свой assistant(tool_calls).
+    const compacted = compactLocally(messages, 12);
+    expect(sanitizeHistory(compacted)).not.toBeNull();
+  });
+
+  it('возвращает null, если кроме system и tool-результатов резать нечего', () => {
     const messages: AgentMessage[] = [
       PREFIX,
-      { role: 'user', content: 'одна задача' },
-      readCall('c1', 'src/App.tsx'),
       toolResult('c1', 'код'),
-      { role: 'assistant', content: 'ответ' },
+      toolResult('c2', 'код'),
+      toolResult('c3', 'код'),
     ];
 
     expect(splitForCompaction(messages, 2)).toBeNull();
@@ -183,6 +204,49 @@ describe('sanitizeHistory', () => {
     }));
 
     expect(sanitizeHistory(history)).toBeNull();
+  });
+
+  it('перед валидацией оставляет свежий хвост и не начинает с tool', () => {
+    const history = [
+      { role: 'user', content: 'старое' },
+      { role: 'tool', tool_call_id: 'c1', content: 'результат' },
+      ...Array.from({ length: 60 }, (_, index) => ({
+        role: 'user',
+        content: `сообщение ${index}`,
+      })),
+    ];
+
+    const trimmed = trimHistoryTail(history, 60);
+
+    expect(Array.isArray(trimmed)).toBe(true);
+    if (!Array.isArray(trimmed)) return;
+
+    expect(trimmed).toHaveLength(60);
+    expect(trimmed[0].role).toBe('user');
+    expect(trimmed.at(-1)?.content).toBe('сообщение 59');
+    expect(sanitizeHistory(trimmed)).not.toBeNull();
+  });
+
+  it('не выбрасывает system-префикс при обрезке длинного диалога', () => {
+    const history = [
+      PREFIX,
+      INSTRUCTION,
+      ...Array.from({ length: 61 }, (_, index) => ({
+        role: 'user',
+        content: `сообщение ${index}`,
+      })),
+    ];
+
+    const trimmed = trimHistoryTail(history, 60);
+
+    expect(Array.isArray(trimmed)).toBe(true);
+    if (!Array.isArray(trimmed)) return;
+
+    expect(trimmed).toHaveLength(60);
+    expect(trimmed[0]).toEqual(PREFIX);
+    expect(trimmed[1]).toEqual(INSTRUCTION);
+    expect(trimmed.at(-1)?.content).toBe('сообщение 60');
+    expect(sanitizeHistory(trimmed)).not.toBeNull();
   });
 
   it('сохраняет валидные сообщения и их tool_calls', () => {

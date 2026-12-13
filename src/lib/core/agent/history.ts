@@ -115,8 +115,13 @@ export interface CompactionSplit {
 
 /**
  * Делит историю так, чтобы можно было заменить dropped на один факт.
- * Режем только по границе хода пользователя — иначе tool-сообщение останется
- * без своего assistant(tool_calls), и DeepSeek ответит 400.
+ *
+ * Сначала ищем границу хода пользователя — это самый понятный разрез. Но один
+ * ход может состоять из десятков tool-вызовов без нового `user`: тогда старого
+ * правила не хватало, история переваливала за лимит и сервер отвечал 413.
+ * Запасной вариант — любое не-`tool` сообщение: `keep` не должен начинаться с
+ * результата инструмента без своего assistant(tool_calls), иначе DeepSeek
+ * ответит 400.
  */
 export function splitForCompaction(
   messages: readonly AgentMessage[],
@@ -128,14 +133,28 @@ export function splitForCompaction(
   const rest = messages.slice(headLength);
   if (rest.length <= keepRecent) return null;
 
-  for (let index = Math.max(1, rest.length - keepRecent); index < rest.length; index += 1) {
-    if (rest[index].role === 'user') {
-      return {
-        head: messages.slice(0, headLength),
-        dropped: rest.slice(0, index),
-        keep: rest.slice(index),
-      };
-    }
+  const lowerBound = Math.max(1, rest.length - keepRecent);
+
+  const cutAt = (index: number): CompactionSplit => ({
+    head: messages.slice(0, headLength),
+    dropped: rest.slice(0, index),
+    keep: rest.slice(index),
+  });
+
+  // 1. Идеальная граница — новый ход пользователя.
+  for (let index = lowerBound; index < rest.length; index += 1) {
+    if (rest[index].role === 'user') return cutAt(index);
+  }
+
+  // 2. Длинная серия инструментов: режем перед следующим assistant/user.
+  for (let index = lowerBound; index < rest.length; index += 1) {
+    if (rest[index].role !== 'tool') return cutAt(index);
+  }
+
+  // 3. Хвост целиком из tool-сообщений: отступаем к их assistant(tool_calls),
+  //    чтобы не оставить результаты без вызова.
+  for (let index = lowerBound - 1; index >= 1; index -= 1) {
+    if (rest[index].role !== 'tool') return cutAt(index);
   }
 
   return null;
@@ -194,6 +213,40 @@ export function compactLocally(
 export const MAX_HISTORY_MESSAGES = 60;
 /** Больше такого сообщения — уже не диалог, а залитый файл. */
 export const MAX_MESSAGE_CHARS = 80_000;
+
+/**
+ * Свежий хвост истории перед строгой валидацией.
+ *
+ * Старый клиент или очень длинный ход может прислать больше
+ * `MAX_HISTORY_MESSAGES`; отвечать 413 значит обрывать диалог на ровном месте.
+ * Берём последние сообщения, но не начинаем с `tool` — результат без своего
+ * вызова DeepSeek не примет.
+ */
+export function trimHistoryTail(
+  raw: unknown,
+  maxMessages: number = MAX_HISTORY_MESSAGES,
+): unknown {
+  if (!Array.isArray(raw) || raw.length <= maxMessages) return raw;
+
+  const roleAt = (index: number): unknown => {
+    const item = raw[index];
+    return typeof item === 'object' && item !== null
+      ? (item as Record<string, unknown>).role
+      : undefined;
+  };
+
+  // Ведущие system — кэш-префикс и инструкция контура. Их нельзя терять:
+  // enforceSystemMessages без первого system не восстановит скелет проекта.
+  let headLength = 0;
+  while (headLength < raw.length && roleAt(headLength) === 'system') headLength += 1;
+
+  const dialogueBudget = Math.max(1, maxMessages - headLength);
+  let start = Math.max(headLength, raw.length - dialogueBudget);
+
+  while (start < raw.length && roleAt(start) === 'tool') start += 1;
+
+  return [...raw.slice(0, headLength), ...raw.slice(start)];
+}
 
 /**
  * Валидация history из тела запроса: наружу уходит только то, что мы разобрали сами.

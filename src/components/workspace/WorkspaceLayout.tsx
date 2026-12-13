@@ -105,7 +105,7 @@ export function WorkspaceLayout({
             "--ws-columns": columns,
           } as CSSProperties
         }
-        className="grid min-h-0 gap-3 lg:flex-1 lg:[grid-template-columns:var(--ws-columns)]"
+        className="grid min-h-0 flex-1 gap-3 lg:[grid-template-columns:var(--ws-columns)]"
       >
         {showLeft ? (
           <>

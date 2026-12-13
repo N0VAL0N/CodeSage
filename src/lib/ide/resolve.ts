@@ -35,6 +35,7 @@ const CANDIDATE_SUFFIXES = [
   '.ts',
   '.jsx',
   '.js',
+  '.css',
   '/index.tsx',
   '/index.ts',
   '/index.jsx',
@@ -68,10 +69,11 @@ function firstExisting(vfs: VfsFileReader, base: string): string | null {
   return null;
 }
 
-export function loaderFor(path: string): 'tsx' | 'ts' | 'jsx' | 'js' | 'json' {
+export function loaderFor(path: string): 'tsx' | 'ts' | 'jsx' | 'js' | 'json' | 'css' {
   if (path.endsWith('.tsx')) return 'tsx';
   if (path.endsWith('.ts')) return 'ts';
   if (path.endsWith('.jsx')) return 'jsx';
   if (path.endsWith('.js') || path.endsWith('.mjs')) return 'js';
+  if (path.endsWith('.css')) return 'css';
   return 'json';
 }
