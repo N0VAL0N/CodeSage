@@ -2,10 +2,12 @@
 
 import { useCallback, useRef, useState, type ChangeEvent, type DragEvent, type InputHTMLAttributes } from "react";
 
+import { ProjectCreateDialog } from "@/components/project/ProjectCreateDialog";
 import { Button } from "@/components/ui/button";
 import { useProjectAnalyze } from "@/hooks/use-project-analyze";
 import { buildDemoProject } from "@/lib/client/demo-project";
 import { setProjectSource } from "@/lib/client/project-source";
+import { buildTemplateProject, type ProjectTemplateId } from "@/lib/client/project-templates";
 import {
   collectFromDataTransfer,
   collectFromFileList,
@@ -43,6 +45,7 @@ export function ProjectImport({ onSession }: { onSession: (session: ProjectSessi
   const [reading, setReading] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [dragActive, setDragActive] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const directoryInputRef = useRef<HTMLInputElement>(null);
@@ -101,6 +104,19 @@ export function ProjectImport({ onSession }: { onSession: (session: ProjectSessi
     onSession(session);
   }, [analyze, onSession, policyMd, projectName, ready]);
 
+  const handleCreate = useCallback(
+    async (templateId: ProjectTemplateId, name: string) => {
+      const template = buildTemplateProject(templateId, name);
+      const session = await analyze(template.files, name, template.policyMd);
+      if (!session) return;
+
+      setProjectSource(session.sessionId, template.files);
+      setCreateOpen(false);
+      onSession(session);
+    },
+    [analyze, onSession],
+  );
+
   const handleDemo = useCallback(async () => {
     const demo = buildDemoProject();
     const session = await analyze(demo.files, "Демо-проект", demo.policyMd);
@@ -113,10 +129,23 @@ export function ProjectImport({ onSession }: { onSession: (session: ProjectSessi
   return (
     <div className="mx-auto w-full max-w-3xl">
       <p className="text-sm text-muted-foreground">Свой проект</p>
-      <h1 className="mt-3 text-3xl font-semibold tracking-tight">Загрузи код — наставник будет рядом</h1>
+      <div className="mt-3 flex flex-wrap items-start justify-between gap-3">
+        <h1 className="text-3xl font-semibold tracking-tight">Загрузи код или начни с нуля</h1>
+        <Button
+          size="sm"
+          onClick={() => {
+            clearError();
+            setCreateOpen(true);
+          }}
+          disabled={isBusy}
+        >
+          Создать с нуля
+        </Button>
+      </div>
       <p className="mt-3 max-w-2xl text-sm leading-6 text-muted-foreground">
         Файлы читаются в браузере, секреты маскируются до отправки. Наверх уходит скелет: импорты,
-        экспорты, сигнатуры функций. Тела функций остаются на устройстве.
+        экспорты, сигнатуры функций. Тела функций остаются на устройстве. Новый проект создаётся
+        из шаблона и проходит тот же анализ.
       </p>
 
       <div
@@ -257,6 +286,17 @@ export function ProjectImport({ onSession }: { onSession: (session: ProjectSessi
         Демо содержит намеренные дефекты (N+1, забытый await, утечка таймера, мутация пропсов) и
         поддельные секреты — маскер их покажет, но реальных ключей там нет.
       </p>
+
+      {/* Монтируем только на открытии: поля всегда начинаются с чистого состояния. */}
+      {createOpen ? (
+        <ProjectCreateDialog
+          open
+          busy={isRunning}
+          error={error}
+          onClose={() => setCreateOpen(false)}
+          onCreate={handleCreate}
+        />
+      ) : null}
     </div>
   );
 }

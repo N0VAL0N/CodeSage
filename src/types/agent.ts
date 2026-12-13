@@ -3,6 +3,8 @@ import type { BudgetState } from '../lib/core/agent/budget';
 
 // Запрос от клиента к /api/agent/chat
 export interface AgentChatRequest {
+  /** true — ответ приходит SSE-потоком (message/usage/tool_calls/done). */
+  stream?: boolean;
   history: Array<{
     role: 'system' | 'user' | 'assistant' | 'tool';
     content: string | null;

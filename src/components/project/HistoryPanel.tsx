@@ -15,6 +15,7 @@ interface HistoryPanelProps {
   changes: GitFileStatus[];
   commits: GitCommitInfo[];
   onCheckpoint: (message: string) => Promise<{ exitCode: number; output: string }>;
+  onRollback: (oid: string) => Promise<{ exitCode: number; output: string }>;
   onRefresh: () => Promise<void>;
 }
 
@@ -23,10 +24,17 @@ interface HistoryPanelProps {
  * Чекпоинт — точка возврата в браузере; в папку на диске правки уходят
  * отдельной командой «Записать в папку».
  */
-export function HistoryPanel({ changes, commits, onCheckpoint, onRefresh }: HistoryPanelProps) {
+export function HistoryPanel({
+  changes,
+  commits,
+  onCheckpoint,
+  onRollback,
+  onRefresh,
+}: HistoryPanelProps) {
   const [message, setMessage] = useState("");
   const [note, setNote] = useState<string | null>(null);
   const [isBusy, setIsBusy] = useState(false);
+  const [rollbackOid, setRollbackOid] = useState<string | null>(null);
 
   // Первое открытие панели поднимает репозиторий и читает историю.
   const bootstrappedRef = useRef(false);
@@ -49,6 +57,27 @@ export function HistoryPanel({ changes, commits, onCheckpoint, onRefresh }: Hist
       setIsBusy(false);
     }
   }, [changes.length, message, onCheckpoint]);
+
+  const handleRollback = useCallback(
+    async (commit: GitCommitInfo) => {
+      const confirmed = window.confirm(
+        `Откатить файлы к ${commit.shortOid} «${commit.message}»?\n\n` +
+          "Изменения после этого чекпоинта будут потеряны. История коммитов сохранится.",
+      );
+      if (!confirmed) return;
+
+      setRollbackOid(commit.oid);
+      setNote(null);
+
+      try {
+        const result = await onRollback(commit.oid);
+        setNote(result.output);
+      } finally {
+        setRollbackOid(null);
+      }
+    },
+    [onRollback],
+  );
 
   return (
     <section className="rounded-2xl border border-border/60 p-4">
@@ -115,6 +144,14 @@ export function HistoryPanel({ changes, commits, onCheckpoint, onRefresh }: Hist
               <span className="font-mono">{commit.shortOid}</span>
               <span className="min-w-0 flex-1 truncate text-foreground">{commit.message}</span>
               <span className="shrink-0">{new Date(commit.timestamp).toLocaleDateString("ru-RU")}</span>
+              <button
+                type="button"
+                onClick={() => void handleRollback(commit)}
+                disabled={rollbackOid !== null}
+                className="shrink-0 text-[10px] underline underline-offset-4 hover:text-foreground disabled:opacity-40"
+              >
+                {rollbackOid === commit.oid ? "откат…" : "откатить"}
+              </button>
             </li>
           ))}
         </ul>

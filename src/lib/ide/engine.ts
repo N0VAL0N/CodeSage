@@ -109,7 +109,18 @@ export class CodeSageEngine {
   async getPreviewHtml(): Promise<string | null> {
     this.updateStatus({ isRunning: false, error: null });
     try {
-      const possiblePaths = ['src/main.tsx', 'main.tsx', 'src/App.tsx', 'App.tsx'];
+      // Шаблоны без React стартуют с main.ts/main.js: детектор не должен
+      // отправлять пользователя искать «App.tsx», которого в проекте нет.
+      const possiblePaths = [
+        'src/main.tsx',
+        'main.tsx',
+        'src/main.ts',
+        'main.ts',
+        'src/main.js',
+        'main.js',
+        'src/App.tsx',
+        'App.tsx',
+      ];
       let entryFile = '';
 
       for (const path of possiblePaths) {
@@ -189,6 +200,18 @@ export class CodeSageEngine {
 
   async gitCommit(message: string): Promise<CommandResult> {
     const result = await this.getGit().commit(message);
+    return { exitCode: result.ok ? 0 : 1, output: result.message };
+  }
+
+  /** Авточекпоинт перед правками: коммитит грязное состояние или возвращает HEAD. */
+  async gitCheckpoint(message: string): Promise<CommandResult> {
+    const result = await this.getGit().ensureCheckpoint(message);
+    return { exitCode: result.ok ? 0 : 1, output: result.message };
+  }
+
+  /** Откат рабочего дерева к коммиту; HEAD и история не переписываются. */
+  async gitRestore(oid: string): Promise<CommandResult> {
+    const result = await this.getGit().restore(oid);
     return { exitCode: result.ok ? 0 : 1, output: result.message };
   }
 

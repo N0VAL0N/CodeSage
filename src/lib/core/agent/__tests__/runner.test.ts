@@ -254,6 +254,84 @@ describe('контуры в runAgent', () => {
 });
 
 
+describe('SSE-стрим агента', () => {
+  it('отдаёт текст по кускам и не дублирует его в onChunk', async () => {
+    const { engine } = createEngine({ 'src/App.tsx': 'код' });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        const body = [
+          'event: message',
+          'data: {"text":"Готово"}',
+          '',
+          'event: message',
+          'data: {"text":": правка не нужна."}',
+          '',
+          'event: usage',
+          'data: {"prompt_tokens":10,"completion_tokens":3,"prompt_cache_hit_tokens":7,"prompt_cache_miss_tokens":3}',
+          '',
+          'event: done',
+          'data: {"aborted":false}',
+          '',
+          '',
+        ].join('\n');
+
+        return new Response(body, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        });
+      }),
+    );
+
+    const chunks: string[] = [];
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'проверь',
+      onChunk: (chunk) => chunks.push(chunk),
+    });
+
+    expect(result.text).toBe('Готово: правка не нужна.');
+    expect(chunks).toEqual(['Готово', ': правка не нужна.']);
+    expect(result.usage).toMatchObject({ promptTokens: 10, cacheHitTokens: 7 });
+  });
+
+  it('остановленный поток возвращает stopped без ошибки', async () => {
+    const { engine } = createEngine({ 'src/App.tsx': 'код' });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        const body = [
+          'event: message',
+          'data: {"text":"Начал"}',
+          '',
+          'event: done',
+          'data: {"aborted":true}',
+          '',
+          '',
+        ].join('\n');
+
+        return new Response(body, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        });
+      }),
+    );
+
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'долго',
+      onChunk: () => {},
+    });
+
+    expect(result.stopped).toBe(true);
+    expect(result.text).toBe('Начал');
+  });
+});
+
 describe('исчерпание раундов', () => {
   it('просит отчёт без инструментов и помечает результат как неполный', async () => {
     const { engine } = createEngine({ 'src/App.tsx': 'код' });

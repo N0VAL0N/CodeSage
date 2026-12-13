@@ -1,4 +1,5 @@
 import type { RealtimePlan } from '@/lib/core/agent/planner';
+import type { AntiCheatSummary } from '@/lib/classes/anti-cheat';
 
 /**
  * Отчёт по сдаче задания: данные без БД, сети и Node.
@@ -37,6 +38,14 @@ export interface SubmissionUsage {
   cacheMissTokens: number;
 }
 
+export interface SubmissionAttempt {
+  at: string;
+  status: string;
+  testsPassed: number;
+  testsTotal: number;
+  files: number;
+}
+
 export interface SubmissionReport {
   /** План агента на момент сдачи: узлы, статусы и инструкции. */
   plan?: RealtimePlan | null;
@@ -48,6 +57,10 @@ export interface SubmissionReport {
   usage?: SubmissionUsage;
   /** Результаты скрытых тестов. Источник правды — сервер. */
   tests?: HiddenTestResult[];
+  /** История сдач: сервер дописывает каждую попытку, клиент её не присылает. */
+  attempts?: SubmissionAttempt[];
+  /** Сигналы анти-чита: время работы, вставки и копирования. */
+  antiCheat?: AntiCheatSummary;
   checkedAt?: string;
   source?: 'client' | 'server';
   /** Пояснения сервера: например, какие модули не собрались. */
@@ -161,6 +174,49 @@ function parseUsage(value: unknown): SubmissionUsage | undefined {
   };
 }
 
+function parseAttempts(value: unknown): SubmissionAttempt[] {
+  if (!Array.isArray(value)) return [];
+
+  return value
+    .slice(-20)
+    .flatMap((item): SubmissionAttempt[] => {
+      if (typeof item !== 'object' || item === null) return [];
+      const entry = item as Record<string, unknown>;
+      const at = asText(entry.at, 40);
+      const status = asText(entry.status, 40);
+      if (!at || !status) return [];
+
+      return [
+        {
+          at,
+          status,
+          testsPassed: asCount(entry.testsPassed),
+          testsTotal: asCount(entry.testsTotal),
+          files: asCount(entry.files),
+        },
+      ];
+    });
+}
+
+function parseAntiCheat(value: unknown): AntiCheatSummary | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const raw = value as Record<string, unknown>;
+
+  const reasons = Array.isArray(raw.reasons)
+    ? raw.reasons.filter((reason): reason is string => typeof reason === 'string').slice(0, 10)
+    : [];
+
+  return {
+    startedAt: asText(raw.startedAt, 40),
+    elapsedMs: asCount(raw.elapsedMs),
+    pasteCount: asCount(raw.pasteCount),
+    pasteChars: asCount(raw.pasteChars),
+    copyCount: asCount(raw.copyCount),
+    suspicious: raw.suspicious === true,
+    reasons,
+  };
+}
+
 function parseTests(value: unknown): HiddenTestResult[] {
   if (!Array.isArray(value)) return [];
 
@@ -211,6 +267,12 @@ export function parseSubmissionReport(input: unknown): SubmissionReport | null {
 
   const tests = parseTests(raw.tests);
   if (tests.length > 0) report.tests = tests;
+
+  const attempts = parseAttempts(raw.attempts);
+  if (attempts.length > 0) report.attempts = attempts;
+
+  const antiCheat = parseAntiCheat(raw.antiCheat);
+  if (antiCheat) report.antiCheat = antiCheat;
 
   if (typeof raw.checkedAt === 'string') report.checkedAt = raw.checkedAt.slice(0, 40);
   if (typeof raw.note === 'string' && raw.note.trim().length > 0) {

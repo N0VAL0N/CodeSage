@@ -296,6 +296,37 @@ export function useIdeEngine() {
     [appendLog, ensureEngine, persist, syncGit],
   );
 
+  /**
+   * Авточекпоинт: вызывается перед работой агента и применением диффа.
+   * Если каталог грязный — коммитит, если чистый — точкой отката остаётся HEAD.
+   */
+  const autoCheckpoint = useCallback(
+    async (message: string): Promise<CommandResult> => {
+      const engine = await ensureEngine();
+      const result = await engine.gitCheckpoint(message);
+      appendLog(`git: ${result.output}`);
+      await syncGit(engine);
+      persist("авточекпоинт");
+      return result;
+    },
+    [appendLog, ensureEngine, persist, syncGit],
+  );
+
+  /** Откат к чекпоинту: файлы возвращаются, добавленные после него — удаляются. */
+  const rollbackCheckpoint = useCallback(
+    async (oid: string): Promise<CommandResult> => {
+      const engine = await ensureEngine();
+      const result = await engine.gitRestore(oid);
+      appendLog(`git: ${result.output}`);
+      syncFiles(engine);
+      setRevision((value) => value + 1);
+      await syncGit(engine);
+      persist("откат чекпоинта");
+      return result;
+    },
+    [appendLog, ensureEngine, persist, syncFiles, syncGit],
+  );
+
   const getEngine = useCallback(() => ensureEngine(), [ensureEngine]);
 
   /**
@@ -388,6 +419,8 @@ export function useIdeEngine() {
     openFolder,
     saveFolder,
     checkpoint,
+    autoCheckpoint,
+    rollbackCheckpoint,
     refreshGit,
     getEngine,
     setDomProbe,

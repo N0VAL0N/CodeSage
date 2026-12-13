@@ -63,6 +63,32 @@ describe('parseSubmissionReport', () => {
     expect(report?.tests).toHaveLength(1);
   });
 
+  it('сохраняет историю попыток и сигналы анти-чита', () => {
+    const report = parseSubmissionReport({
+      attempts: [
+        { at: '2026-12-12T10:00:00.000Z', status: 'failed', testsPassed: 1, testsTotal: 3, files: 2 },
+        { at: '2026-12-12T10:05:00.000Z', status: 'passed', testsPassed: 3, testsTotal: 3, files: 2 },
+      ],
+      antiCheat: {
+        startedAt: '2026-12-12T09:59:00.000Z',
+        elapsedMs: 60000,
+        pasteCount: 2,
+        pasteChars: 120,
+        copyCount: 1,
+        suspicious: true,
+        reasons: ['вставлено 120 символов'],
+      },
+    });
+
+    expect(report?.attempts).toHaveLength(2);
+    expect(report?.attempts?.[1].status).toBe('passed');
+    expect(report?.antiCheat).toMatchObject({
+      suspicious: true,
+      pasteChars: 120,
+      reasons: ['вставлено 120 символов'],
+    });
+  });
+
   it('возвращает null для не-объекта', () => {
     expect(parseSubmissionReport(null)).toBeNull();
     expect(parseSubmissionReport('[]')).toBeNull();

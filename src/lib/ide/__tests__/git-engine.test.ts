@@ -78,6 +78,42 @@ describe('GitEngine', () => {
     expect(result.message).toContain('без сообщения');
   });
 
+  it('возвращает файл к чекпоинту и удаляет добавленные после него', async () => {
+    const { vfs, git } = createRepo();
+
+    const base = await git.commit('база');
+    expect(base.ok).toBe(true);
+
+    // Чекпоинт на чистом каталоге не создаёт лишний коммит и отдаёт HEAD.
+    const clean = await git.ensureCheckpoint('перед правкой');
+    expect(clean.ok).toBe(true);
+    expect(clean.created).toBe(false);
+    expect(clean.oid).toBe(base.oid);
+
+    // Плохая правка: меняем файл и добавляем новый.
+    vfs.writeFile('src/App.tsx', 'export default function App() { throw new Error("bad"); }');
+    vfs.writeFile('src/Broken.ts', 'export const broken = true;');
+
+    const restored = await git.restore(base.oid as string);
+    expect(restored.ok).toBe(true);
+    expect(vfs.readFile('src/App.tsx')).toContain('return null');
+    expect(vfs.readFile('src/Broken.ts')).toBeNull();
+  });
+
+  it('ensureCheckpoint коммитит грязное состояние перед правками', async () => {
+    const { vfs, git } = createRepo();
+
+    const result = await git.ensureCheckpoint('перед агентом');
+    expect(result.ok).toBe(true);
+    expect(result.created).toBe(true);
+    expect(result.files?.sort()).toEqual(['package.json', 'src/App.tsx']);
+
+    vfs.writeFile('src/App.tsx', 'export default function App() { return <p>new</p>; }');
+    const second = await git.ensureCheckpoint('перед патчем');
+    expect(second.created).toBe(true);
+    expect(second.oid).toMatch(/^[0-9a-f]{40}$/);
+  });
+
   it('не тащит в коммит служебные каталоги', async () => {
     const { vfs, git } = createRepo();
     vfs.writeFile('node_modules/left-pad/index.js', 'module.exports = 1;');

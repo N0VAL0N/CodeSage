@@ -7,6 +7,7 @@ import { ClassTabs } from "@/components/classes/ClassTabs";
 import { SubmissionReportView } from "@/components/classes/SubmissionReport";
 import { Button } from "@/components/ui/button";
 import type { AssignmentFile } from "@/lib/classes/assignment-logic";
+import { downloadText, toCsv } from "@/lib/classes/report-export";
 import type { SubmissionReport } from "@/lib/classes/test-results";
 import { STACK_LABEL } from "@/lib/client/assignments";
 import { cn } from "@/lib/utils";
@@ -26,6 +27,7 @@ interface ReportSubmission {
   submittedAt: string;
   testsPassed: number;
   testsTotal: number;
+  attempts: number;
 }
 
 interface ReportAssignment {
@@ -112,6 +114,33 @@ export function ClassReports({ classId }: { classId: string }) {
     };
   }, [classId]);
 
+  function exportCsv() {
+    if (!data) return;
+
+    const rows: string[][] = [
+      ["Студент", "Почта", "Задание", "Стек", "Статус", "Тесты", "Попыток", "Когда", "ID сдачи"],
+    ];
+
+    for (const assignment of data.assignments) {
+      for (const student of data.students) {
+        const submission = assignment.submissions.find((item) => item.studentId === student.id);
+        rows.push([
+          student.name ?? student.email,
+          student.email,
+          assignment.title,
+          STACK_LABEL[assignment.stack],
+          submission ? (submission.passed ? "сдано" : "не прошло") : "не сдано",
+          submission ? `${submission.testsPassed}/${submission.testsTotal}` : "—",
+          submission ? String(submission.attempts) : "0",
+          submission ? formatDate(submission.submittedAt) : "—",
+          submission?.submissionId ?? "",
+        ]);
+      }
+    }
+
+    downloadText(`class-${classId}-reports.csv`, toCsv(rows), "text/csv;charset=utf-8");
+  }
+
   async function loadReport(assignmentId: string, submission: ReportSubmission) {
     const key = submission.submissionId;
     if (openReport[key]) {
@@ -170,7 +199,12 @@ export function ClassReports({ classId }: { classId: string }) {
         <Link href={`/classes/${classId}`} className="text-xs text-muted-foreground underline-offset-4 hover:underline">
           ← {data.className}
         </Link>
-        <h1 className="mt-3 text-3xl font-semibold tracking-tight">Отчёты</h1>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <h1 className="mt-3 text-3xl font-semibold tracking-tight">Отчёты</h1>
+          <Button size="sm" variant="outline" onClick={exportCsv} className="mt-3">
+            Экспорт CSV
+          </Button>
+        </div>
         <p className="mt-2 text-sm text-muted-foreground">
           Все студенты класса и статус каждой сдачи. Нажмите на задание, чтобы раскрыть таблицу.
         </p>
@@ -211,6 +245,7 @@ export function ClassReports({ classId }: { classId: string }) {
                       <th className="p-2.5 font-medium">Студент</th>
                       <th className="p-2.5 font-medium">Статус</th>
                       <th className="p-2.5 font-medium">Тесты</th>
+                      <th className="p-2.5 font-medium">Попыток</th>
                       <th className="p-2.5 font-medium">Когда</th>
                       <th className="p-2.5 font-medium">Отчёт</th>
                     </tr>
@@ -247,6 +282,9 @@ export function ClassReports({ classId }: { classId: string }) {
                           </td>
                           <td className="p-2.5 text-xs text-muted-foreground">
                             {submission ? `${submission.testsPassed}/${submission.testsTotal}` : "—"}
+                          </td>
+                          <td className="p-2.5 text-xs text-muted-foreground">
+                            {submission ? submission.attempts : "—"}
                           </td>
                           <td className="p-2.5 text-xs text-muted-foreground">
                             {submission ? formatDate(submission.submittedAt) : "—"}

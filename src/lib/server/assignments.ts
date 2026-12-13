@@ -18,6 +18,7 @@ import {
   parseSubmissionReport,
   summarizeHiddenTests,
   type HiddenTestResult,
+  type SubmissionAttempt,
   type SubmissionReport,
 } from '@/lib/classes/test-results';
 import type { ClassRole } from '@/lib/classes/logic';
@@ -80,6 +81,8 @@ export interface SubmissionSummary {
   files: number;
   testsPassed: number;
   testsTotal: number;
+  /** Сколько раз студент сдавал это задание (история в `report.attempts`). */
+  attempts: number;
   submittedAt: string;
 }
 
@@ -498,10 +501,30 @@ export async function submitAssignment(
   const status = outcome.tests.length === 0 ? 'submitted' : outcome.passed ? 'passed' : 'failed';
   const passed = status !== 'failed';
 
+  const db = getDb();
+
+  // История попыток живёт в JSON отчёта: отдельная таблица потребовала бы
+  // миграции, а отчёт уже читается преподавателем целиком.
+  const [previous] = await db
+    .select({ report: submissions.report })
+    .from(submissions)
+    .where(and(eq(submissions.assignmentId, assignmentId), eq(submissions.studentId, userId)))
+    .limit(1);
+  const previousReport = parseStoredReport(previous?.report);
+  const summary = summarizeHiddenTests(outcome.tests);
+  const attempt: SubmissionAttempt = {
+    at: now.toISOString(),
+    status,
+    testsPassed: summary.passed,
+    testsTotal: summary.total,
+    files: files.value.length,
+  };
+
   const clientReport = parseSubmissionReport(rawReport) ?? { source: 'client' as const };
   const report: SubmissionReport = {
     ...clientReport,
     tests: outcome.tests,
+    attempts: [...(previousReport.attempts ?? []), attempt].slice(-20),
     checkedAt: now.toISOString(),
     source: 'server',
   };
@@ -510,8 +533,6 @@ export async function submitAssignment(
   else delete report.note;
 
   const serializedFiles = JSON.stringify(files.value);
-
-  const db = getDb();
 
   await db
     .insert(submissions)
@@ -587,6 +608,7 @@ export async function listSubmissions(
       files: parseFiles(row.files).length,
       testsPassed: summary.passed,
       testsTotal: summary.total,
+      attempts: report.attempts?.length ?? 1,
       submittedAt: row.submittedAt.toISOString(),
     };
   });
@@ -635,6 +657,7 @@ export async function getSubmissionReport(
     files: parseFiles(row.files),
     testsPassed: summary.passed,
     testsTotal: summary.total,
+    attempts: report.attempts?.length ?? 1,
     submittedAt: row.submittedAt.toISOString(),
     report,
   };
@@ -655,6 +678,7 @@ export interface ClassReportSubmission {
   submittedAt: string;
   testsPassed: number;
   testsTotal: number;
+  attempts: number;
 }
 
 export interface ClassReportAssignment extends AssignmentSummary {
@@ -721,7 +745,8 @@ export async function getClassReports(userId: string, classId: string): Promise<
 
   const byAssignment = new Map<string, ClassReportSubmission[]>();
   for (const row of submissionRows) {
-    const summary = summarizeHiddenTests(parseStoredReport(row.report).tests);
+    const stored = parseStoredReport(row.report);
+    const summary = summarizeHiddenTests(stored.tests);
     const list = byAssignment.get(row.assignmentId) ?? [];
     list.push({
       assignmentId: row.assignmentId,
@@ -732,6 +757,7 @@ export async function getClassReports(userId: string, classId: string): Promise<
       submittedAt: row.submittedAt.toISOString(),
       testsPassed: summary.passed,
       testsTotal: summary.total,
+      attempts: stored.attempts?.length ?? 1,
     });
     byAssignment.set(row.assignmentId, list);
   }

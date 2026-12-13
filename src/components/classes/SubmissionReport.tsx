@@ -62,6 +62,20 @@ export function SubmissionReportView({ submission }: SubmissionReportViewProps) 
   const requests = report.requests ?? [];
   const events = report.events ?? [];
   const tests = report.tests ?? [];
+  const attempts = report.attempts ?? [];
+  const antiCheat = report.antiCheat;
+
+  const downloadJson = () => {
+    const blob = new Blob([JSON.stringify(submission, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `submission-${submission.studentEmail}-${submission.submittedAt.slice(0, 10)}.json`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <div className="mt-2 space-y-2 rounded-xl border border-border/60 bg-muted/20 p-3">
@@ -74,17 +88,26 @@ export function SubmissionReportView({ submission }: SubmissionReportViewProps) 
             {submission.studentEmail} · {formatDate(submission.submittedAt)}
           </p>
         </div>
-        <p
-          className={cn(
-            "rounded-full border px-2 py-0.5 text-[11px]",
-            submission.status === "failed"
-              ? "border-destructive/40 text-destructive"
-              : "border-border/60 text-muted-foreground",
-          )}
-        >
-          {STATUS_LABEL[submission.status] ?? submission.status} · тесты{" "}
-          {submission.testsPassed}/{submission.testsTotal}
-        </p>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={downloadJson}
+            className="text-[11px] text-muted-foreground underline underline-offset-4 hover:text-foreground"
+          >
+            скачать JSON
+          </button>
+          <p
+            className={cn(
+              "rounded-full border px-2 py-0.5 text-[11px]",
+              submission.status === "failed"
+                ? "border-destructive/40 text-destructive"
+                : "border-border/60 text-muted-foreground",
+            )}
+          >
+            {STATUS_LABEL[submission.status] ?? submission.status} · тесты{" "}
+            {submission.testsPassed}/{submission.testsTotal}
+          </p>
+        </div>
       </div>
 
       {report.note ? (
@@ -123,6 +146,34 @@ export function SubmissionReportView({ submission }: SubmissionReportViewProps) 
           )}
         </Section>
 
+        <Section
+          title="Анти-чит"
+          meta={antiCheat?.suspicious ? "есть сигналы" : "сигналов нет"}
+        >
+          {antiCheat ? (
+            <div className="space-y-1">
+              <p className="text-muted-foreground">
+                В работе: {Math.max(1, Math.round(antiCheat.elapsedMs / 1000))} с · вставок{" "}
+                {antiCheat.pasteCount} ({antiCheat.pasteChars} символов) · копирований{" "}
+                {antiCheat.copyCount}
+              </p>
+              {antiCheat.suspicious ? (
+                <ul className="list-inside list-disc text-destructive">
+                  {antiCheat.reasons.map((reason) => (
+                    <li key={reason}>{reason}</li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-muted-foreground">
+                  Подозрительных сигналов нет. Это эвристика, а не доказательство.
+                </p>
+              )}
+            </div>
+          ) : (
+            <p className="text-muted-foreground">Клиент не прислал данные монитора.</p>
+          )}
+        </Section>
+
         <Section title="План агента" meta={plan.length > 0 ? `${plan.length} шаг(ов)` : undefined}>
           {plan.length === 0 ? (
             <p className="text-muted-foreground">План не строился: студент не запускал агента.</p>
@@ -149,6 +200,29 @@ export function SubmissionReportView({ submission }: SubmissionReportViewProps) 
         </Section>
       </div>
 
+
+      <Section title="История попыток" meta={`${attempts.length}`}>
+        {attempts.length === 0 ? (
+          <p className="text-muted-foreground">История появится со следующей сдачи.</p>
+        ) : (
+          <ol className="space-y-1">
+            {attempts.map((attempt, index) => (
+              <li
+                key={`${attempt.at}-${index}`}
+                className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border/40 pb-1 last:border-b-0 last:pb-0"
+              >
+                <span className="font-medium">
+                  #{index + 1} · {STATUS_LABEL[attempt.status] ?? attempt.status}
+                </span>
+                <span className="text-muted-foreground">
+                  тесты {attempt.testsPassed}/{attempt.testsTotal} ·{" "}
+                  {formatDate(attempt.at)}
+                </span>
+              </li>
+            ))}
+          </ol>
+        )}
+      </Section>
 
       <Section title="Запросы и ответы агента" meta={`${requests.length}`}>
         {requests.length === 0 ? (

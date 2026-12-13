@@ -114,6 +114,9 @@ export function AgentPanel({
   const seqRef = useRef(0);
   const eventSeqRef = useRef(0);
   const requestSeqRef = useRef(0);
+  // «Стоп» обрывает fetch и поток модели; «Повторить» повторяет последний запрос.
+  const abortRef = useRef<AbortController | null>(null);
+  const [lastPrompt, setLastPrompt] = useState<string | null>(null);
   // Шаги текущего хода: уходят в отчёт преподавателю вместе с запросом и ответом.
   const turnEventsRef = useRef<SubmissionEventEntry[]>([]);
   // Короткая память диалога: сервер держит её в KV, клиент отправляет вместе с запросом.
@@ -204,6 +207,7 @@ export function AgentPanel({
 
       setDraft("");
       setError(null);
+      setLastPrompt(text);
 
       const agentId = `agent-${seqRef.current + 1}`;
       const userId = `user-${seqRef.current + 2}`;
@@ -226,7 +230,14 @@ export function AgentPanel({
       const requestIndex = requestSeqRef.current + 1;
       requestSeqRef.current = requestIndex;
 
+      const controller = new AbortController();
+      abortRef.current = controller;
+
       try {
+        // Авточекпоинт до работы агента: даже create_file и терминал не теряются.
+        const pre = await ide.autoCheckpoint(`Перед агентом: ${text.slice(0, 60)}`);
+        if (pre.exitCode !== 0) setError(pre.output);
+
         const engine = await ide.getEngine();
 
         // Тот же конверт, что у наставника: префикс кэша из скелета и политики,
@@ -276,8 +287,24 @@ export function AgentPanel({
           contour,
           sessionId,
           patchMode: "propose",
+          signal: controller.signal,
           ...(assignment ? { assignment } : {}),
         });
+
+        if (result.stopped) {
+          appendToAgent(agentId, (item) => ({
+            ...item,
+            text: [item.text.trim(), "Остановлено."].filter(Boolean).join("\n\n"),
+            status: "done",
+          }));
+          appendAgentTurn(sessionId, {
+            request: text,
+            response: result.text || "Остановлено пользователем",
+            events: [...turnEventsRef.current],
+            usage: result.usage ?? null,
+          });
+          return;
+        }
 
         // Ход диалога — в короткую память: следующий запрос увидит предыдущие.
         historyRef.current = [
@@ -349,15 +376,31 @@ export function AgentPanel({
           usage: result.usage ?? null,
         });
       } catch (cause) {
-        const detail = cause instanceof Error ? cause.message : String(cause);
-        setError(detail);
-        appendToAgent(agentId, (item) => ({ ...item, text: detail, status: "error" }));
+        const aborted = controller.signal.aborted;
+        const detail = aborted
+          ? "Поток остановлен."
+          : cause instanceof Error
+            ? cause.message
+            : String(cause);
+
+        if (aborted) {
+          appendToAgent(agentId, (item) => ({
+            ...item,
+            text: [item.text.trim(), "Остановлено."].filter(Boolean).join("\n\n"),
+            status: "done",
+          }));
+        } else {
+          setError(detail);
+          appendToAgent(agentId, (item) => ({ ...item, text: detail, status: "error" }));
+        }
+
         appendAgentTurn(sessionId, {
           request: text,
-          response: `Ошибка: ${detail}`,
+          response: aborted ? "Остановлено пользователем" : `Ошибка: ${detail}`,
           events: [...turnEventsRef.current],
         });
       } finally {
+        abortRef.current = null;
         setIsRunning(false);
       }
     },
@@ -369,6 +412,8 @@ export function AgentPanel({
       const entry = patches.find((item) => item.view.id === view.id);
       if (!entry || entry.status !== "pending") return;
 
+      // Чекпоинт фиксирует состояние ДО правки: именно к нему ведёт «откатить».
+      await ide.autoCheckpoint(`Перед правкой: ${entry.view.filePath}`);
       const outcome = await applyPatchEntry(ide, entry.view.filePath, entry.patch);
       setPatches((previous) =>
         previous.map((item) =>
@@ -390,7 +435,9 @@ export function AgentPanel({
 
   const applyAll = useCallback(async () => {
     const pending = patches.filter((item) => item.status === "pending");
+    if (pending.length === 0) return;
 
+    await ide.autoCheckpoint("Перед правками агента");
     for (const entry of pending) {
       const outcome = await applyPatchEntry(ide, entry.view.filePath, entry.patch);
       setPatches((previous) =>
@@ -417,7 +464,12 @@ export function AgentPanel({
     );
   }, []);
 
+  const stop = useCallback(() => {
+    abortRef.current?.abort();
+  }, []);
+
   const reset = useCallback(() => {
+    abortRef.current?.abort();
     setItems([]);
     setPatches([]);
     setError(null);
@@ -453,6 +505,15 @@ export function AgentPanel({
           >
             {planLabel}
           </button>
+          {!isRunning && lastPrompt && items.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => void submit(lastPrompt)}
+              className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
+            >
+              повторить
+            </button>
+          ) : null}
           {items.length > 0 ? (
             <button
               type="button"
@@ -556,6 +617,7 @@ export function AgentPanel({
         onChange={setDraft}
         onSubmit={() => void submit(draft)}
         streaming={isRunning}
+        onStop={stop}
         placeholder="Что сделать в проекте? Агент вернёт диффы — применишь сам."
         footnote={
           step

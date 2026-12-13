@@ -16,7 +16,8 @@
     "db:push": "drizzle-kit push",
     "db:generate": "drizzle-kit generate",
     "db:studio": "drizzle-kit studio",
-    "keys:generate": "tsx scripts/generate-keys.ts"
+    "keys:generate": "tsx scripts/generate-keys.ts",
+    "licenses:check": "node scripts/check-licenses.mjs"
   },
   "dependencies": {
     "@2h2d/tree-sitter-wasms": "^0.2.3",

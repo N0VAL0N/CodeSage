@@ -66,4 +66,34 @@ export class VirtualFileSystem {
       return [];
     }
   }
+
+  /**
+   * Удаление нужно только откату чекпоинта: агенту такого инструмента нет.
+   * memfs умеет unlink, но интерфейс песочницы его не выставляет наружу.
+   */
+  remove(path: string): boolean {
+    try {
+      this.vol.unlinkSync(toAbsolute(path));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Все файлы VFS относительными путями — для полного восстановления из коммита. */
+  listFiles(): string[] {
+    const files: string[] = [];
+    const walk = (dir: string) => {
+      for (const item of this.ls(dir)) {
+        const fullPath = dir === '/' ? `/${item}` : `${dir}/${item}`;
+        if (this.isFile(fullPath)) {
+          files.push(fullPath.replace(/^\//, ''));
+        } else {
+          walk(fullPath);
+        }
+      }
+    };
+    walk('/');
+    return files;
+  }
 }

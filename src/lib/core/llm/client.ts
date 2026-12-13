@@ -131,3 +131,112 @@ export async function askMentorStream(
   });
   return stream;
 }
+
+export interface AgentStreamToolCall {
+  id: string;
+  name: string;
+  args: Record<string, unknown>;
+}
+
+export interface AgentStreamResult {
+  content: string;
+  toolCalls: AgentStreamToolCall[];
+  usage?: DeepSeekUsage;
+  /** Пользователь нажал «Стоп» или соединение оборвалось. */
+  aborted: boolean;
+}
+
+export interface AgentStreamOptions {
+  /** Отчёт после исчерпания раундов: инструменты модели не отдаются. */
+  final?: boolean;
+  signal?: AbortSignal;
+  /** Живой текст ответа: сервер отдаёт его SSE-событиями. */
+  onText?: (text: string) => void;
+}
+
+function parseArguments(raw: string): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(raw || '{}');
+    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    // Модель могла оборвать JSON: инструмент сам скажет, что аргументов нет.
+  }
+  return {};
+}
+
+/**
+ * Один раунд агента потоком. Текст уходит в `onText` по мере поступления,
+ * tool calls собираются из дельт (имя приходит первым чанком, аргументы —
+ * фрагментами) и отдаются вызывающему только после закрытия потока.
+ */
+export async function askAgentStream(
+  messages: OpenAI.Chat.ChatCompletionMessageParam[],
+  tools: OpenAI.Chat.ChatCompletionTool[],
+  options: AgentStreamOptions = {},
+): Promise<AgentStreamResult> {
+  const deepseek = getClient();
+  const partials = new Map<number, { id: string; name: string; args: string }>();
+  let content = '';
+  let usage: DeepSeekUsage | undefined;
+  let aborted = false;
+
+  try {
+    const stream = await deepseek.chat.completions.create(
+      {
+        model: 'deepseek-flash',
+        messages,
+        tools,
+        tool_choice: options.final ? 'none' : 'auto',
+        temperature: 0.1,
+        max_tokens: 2000,
+        stream: true,
+        stream_options: { include_usage: true },
+      },
+      { signal: options.signal },
+    );
+
+    for await (const chunk of stream) {
+      const delta = chunk.choices[0]?.delta;
+
+      if (delta?.content) {
+        content += delta.content;
+        options.onText?.(delta.content);
+      }
+
+      for (const call of delta?.tool_calls ?? []) {
+        const index = call.index ?? 0;
+        const current = partials.get(index) ?? { id: '', name: '', args: '' };
+        if (call.id) current.id = call.id;
+        if (call.function?.name) current.name = call.function.name;
+        if (call.function?.arguments) current.args += call.function.arguments;
+        partials.set(index, current);
+      }
+
+      if (chunk.usage) usage = chunk.usage as DeepSeekUsage;
+    }
+  } catch (error: unknown) {
+    // Отмена — штатный путь: уже полученный текст сохраняем, новый запрос не шлём.
+    if (options.signal?.aborted) {
+      aborted = true;
+    } else {
+      throw error;
+    }
+  }
+
+  const toolCalls = [...partials.entries()]
+    .sort(([left], [right]) => left - right)
+    .flatMap(([, call], index): AgentStreamToolCall[] => {
+      if (!call.name) return [];
+      return [
+        {
+          id: call.id || `stream-call-${index}`,
+          name: call.name,
+          args: parseArguments(call.args),
+        },
+      ];
+    });
+
+  return { content, toolCalls, usage, aborted };
+}

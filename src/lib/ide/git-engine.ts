@@ -1,3 +1,5 @@
+import type { TreeEntry } from 'isomorphic-git';
+
 import type { VirtualFileSystem } from './vfs';
 
 /**
@@ -35,6 +37,8 @@ export interface GitCommitResult {
   message: string;
   oid?: string;
   files?: string[];
+  /** true — создан новый коммит; false — состояние уже было зафиксировано. */
+  created?: boolean;
 }
 
 function isTrackable(path: string): boolean {
@@ -161,6 +165,102 @@ export class GitEngine {
       }));
     } catch {
       return [];
+    }
+  }
+
+  /** Текущий HEAD; null — репозиторий ещё не создан или пуст. */
+  async head(): Promise<string | null> {
+    try {
+      const { git, fs } = await this.ensureRepo();
+      return await git.resolveRef({ fs, dir: REPO_DIR, ref: 'HEAD' });
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Чекпоинт перед правками: грязный каталог коммитим, чистый оставляем как есть.
+   * Возвращает oid, к которому можно откатиться, даже если новый коммит не создан.
+   */
+  async ensureCheckpoint(message: string): Promise<GitCommitResult> {
+    const changes = await this.status();
+
+    if (changes.length > 0) {
+      const commit = await this.commit(message);
+      return { ...commit, created: commit.ok };
+    }
+
+    const oid = await this.head();
+    return {
+      ok: true,
+      created: false,
+      ...(oid ? { oid } : {}),
+      files: [],
+      message: oid
+        ? `Состояние уже зафиксировано (${oid.slice(0, 7)}), откат доступен`
+        : 'Изменений нет: откатываться пока некуда',
+    };
+  }
+
+  private async collectTree(
+    git: GitApi,
+    fs: GitFs,
+    treeOid: string,
+    prefix = '',
+  ): Promise<Map<string, string>> {
+    const files = new Map<string, string>();
+    const { tree } = await git.readTree({ fs, dir: REPO_DIR, oid: treeOid });
+
+    for (const entry of tree as TreeEntry[]) {
+      const path = prefix ? `${prefix}/${entry.path}` : entry.path;
+
+      if (entry.type === 'tree') {
+        const nested = await this.collectTree(git, fs, entry.oid, path);
+        for (const [nestedPath, content] of nested) files.set(nestedPath, content);
+        continue;
+      }
+
+      if (entry.type !== 'blob' || !isTrackable(path)) continue;
+
+      const { blob } = await git.readBlob({ fs, dir: REPO_DIR, oid: entry.oid });
+      files.set(path, new TextDecoder().decode(blob));
+    }
+
+    return files;
+  }
+
+  /**
+   * Откат к чекпоинту: файлы коммита возвращаются в рабочее дерево, а всё,
+   * что появилось после него, удаляется. HEAD не двигаем — история остаётся,
+   * а откат виден как обычная правка, которую можно закоммитить.
+   */
+  async restore(oid: string): Promise<GitCommitResult> {
+    if (!/^[0-9a-f]{7,40}$/i.test(oid)) {
+      return { ok: false, message: 'Некорректный идентификатор чекпоинта' };
+    }
+
+    try {
+      const { git, fs } = await this.ensureRepo();
+      const commit = await git.readCommit({ fs, dir: REPO_DIR, oid });
+      const files = await this.collectTree(git, fs, commit.commit.tree);
+
+      for (const path of this.vfs.listFiles()) {
+        if (!isTrackable(path) || files.has(path)) continue;
+        this.vfs.remove(path);
+      }
+
+      for (const [path, content] of files) {
+        this.vfs.writeFile(path, content);
+      }
+
+      return {
+        ok: true,
+        oid,
+        files: [...files.keys()],
+        message: `Откат к ${oid.slice(0, 7)}: восстановлено ${files.size} файл(ов)`,
+      };
+    } catch (error: unknown) {
+      return { ok: false, message: `Откат не выполнен: ${toMessage(error)}` };
     }
   }
 }

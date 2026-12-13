@@ -19,6 +19,7 @@ import { PreviewPane } from "@/components/workspace/PreviewPane";
 import { TerminalPane } from "@/components/workspace/TerminalPane";
 import { WorkspaceLayout, type WorkspacePane } from "@/components/workspace/WorkspaceLayout";
 import { WorkspaceMenuBar } from "@/components/workspace/WorkspaceMenuBar";
+import { useAssignmentMonitor } from "@/hooks/use-assignment-monitor";
 import { useIdeEngine, type BootstrapResult } from "@/hooks/use-ide-engine";
 import { useBrowserAgent } from "@/hooks/use-browser-agent";
 import { useMediaQuery } from "@/hooks/use-media-query";
@@ -83,6 +84,8 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
   const plan = usePlan(session.sessionId);
   const ide = useIdeEngine();
   const browserAgent = useBrowserAgent();
+  // Анти-чит работает только в режиме задания и не блокирует действия.
+  const assignmentMonitor = useAssignmentMonitor(Boolean(session.assignment));
 
   const [chatTab, setChatTab] = useState<ChatTab>("mentor");
   const [centerTab, setCenterTab] = useState<CenterTab>("editor");
@@ -144,7 +147,18 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
     getServerProjectSource,
   );
 
-  const { bootstrap, openFolder, saveFolder, checkpoint, refreshGit, buildPreview, reset, run } = ide;
+  const {
+    bootstrap,
+    openFolder,
+    saveFolder,
+    checkpoint,
+    autoCheckpoint,
+    rollbackCheckpoint,
+    refreshGit,
+    buildPreview,
+    reset,
+    run,
+  } = ide;
   const { readSnapshot } = browserAgent;
   const { setDomProbe } = ide;
 
@@ -165,8 +179,15 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
     // Прогресс в БД догоняет локальный: шаг, закрытый прямо здесь,
     // синхронизируется, даже если панель маршрута не открывалась.
     hydrateLearningProgress();
-    void bootstrap(sourceFiles).then(setBoot);
-  }, [bootstrap, sourceFiles]);
+    void bootstrap(sourceFiles).then(async (result) => {
+      setBoot(result);
+      // Импортированный или созданный проект сразу становится точкой отката:
+      // первый авточекпоинт фиксирует стартовые файлы, дальше агент их не теряет.
+      if (result.source === "project" && result.loaded > 0) {
+        await autoCheckpoint("Начальное состояние проекта");
+      }
+    });
+  }, [autoCheckpoint, bootstrap, sourceFiles]);
 
   // Активный файл: выбранный, пока он есть в ФС, иначе первый в списке.
   const activePath = useMemo(() => {
@@ -221,6 +242,7 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
         requests: agent.requests,
         events: agent.events,
         usage: agent.usage,
+        antiCheat: assignmentMonitor.getSummary(),
       };
 
       const response = await fetch(`/api/assignments/${assignment.id}/submission`, {
@@ -276,7 +298,7 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
         tests: [],
       });
     }
-  }, [assignment, ide, session]);
+  }, [assignment, assignmentMonitor, ide, session]);
 
   const handleBuild = useCallback(() => {
     setCenterTab("preview");
@@ -679,6 +701,7 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
               changes={ide.changes}
               commits={ide.commits}
               onCheckpoint={checkpoint}
+              onRollback={rollbackCheckpoint}
               onRefresh={refreshGit}
             />
           </div>

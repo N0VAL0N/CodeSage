@@ -23,6 +23,7 @@ import {
 import { buildSystemMessages } from '../profiles/instruction';
 import type { AgentChatResponse } from '../../../types/agent';
 import type { BudgetState } from './budget';
+import { requestAgent } from './request';
 
 /** Патч без указанного файла применяем к точке входа демо-проекта. */
 const DEFAULT_PATCH_FILE = 'src/App.tsx';
@@ -62,6 +63,8 @@ export interface AgentUsage {
 export interface AgentRunResult {
   /** Текст ответа без SEARCH/REPLACE-блоков. */
   text: string;
+  /** Пользователь остановил поток: работа не считается ошибкой. */
+  stopped?: boolean;
   /** Что удалось (или не удалось) применить в песочнице. */
   applied: AppliedPatch[];
   /**
@@ -88,6 +91,8 @@ export interface AgentRunnerOptions {
   payload: ContextPayload;
   userMessage: string;
   onChunk: (text: string) => void;
+  /** Отмена текущего раунда: кнопка «Стоп» обрывает fetch и поток модели. */
+  signal?: AbortSignal;
   /** Краткосрочная память: вставляется после системной части, префикс кэша не трогаем. */
   history?: AgentMessage[];
   /** Идентификатор сессии: по нему сервер держит историю и факты в KV между запросами. */
@@ -124,36 +129,6 @@ function toMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-
-async function requestAgent(
-  history: AgentMessage[],
-  options: { sessionId?: string; contour?: ContourId; final?: boolean; planHash?: string; assignmentId?: string },
-): Promise<AgentChatResponse> {
-  const response = await fetch('/api/agent/chat', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      history,
-      ...(options.sessionId ? { sessionId: options.sessionId } : {}),
-      // Сервер выбирает по контуру промпт и список инструментов: клиент не решает это сам.
-      ...(options.contour ? { contour: options.contour } : {}),
-      // Отчёт после исчерпания раундов: сервер запрещает вызовы инструментов.
-      ...(options.final ? { final: true } : {}),
-      // Хеш плана — метаданные: в промпт не попадает и кэш не инвалидирует.
-      ...(options.planHash ? { planHash: options.planHash } : {}),
-      // Режим задания: сервер сам проверит членство и соберёт политику из БД.
-      ...(options.assignmentId ? { assignmentId: options.assignmentId } : {}),
-    }),
-  });
-
-  const data = (await response.json()) as AgentChatResponse & { error?: string };
-
-  if (!response.ok) {
-    throw new Error(data.error ?? `Ошибка сервера (HTTP ${response.status})`);
-  }
-
-  return data;
-}
 
 /**
  * Подготовка истории к отправке. Порядок принципиален для кэша DeepSeek:
@@ -247,8 +222,10 @@ async function finishWithText(
   extra: { truncated?: boolean; budget?: BudgetState; usage?: AgentUsage } = {},
   onTool?: (event: AgentToolEvent) => void,
   scope?: ToolScope,
+  emitText = true,
 ): Promise<AgentRunResult> {
-  if (text) onChunk(text);
+  // В SSE-режиме текст уже пришёл в onChunk по кускам: второй раз не дублируем.
+  if (text && emitText) onChunk(text);
 
   const parsed = parseAIResponse(text);
   // Правки вне задания отбрасываем до показа диффа: студент не должен случайно
@@ -316,6 +293,7 @@ export async function runAgent({
   onTool,
   planHash,
   assignment,
+  signal,
 }: AgentRunnerOptions): Promise<AgentRunResult> {
   const baseProfile = getProfile(contour);
   const profile = assignment ? withAssignmentPolicy(baseProfile, assignment) : baseProfile;
@@ -363,9 +341,24 @@ export async function runAgent({
       contour: profile.id,
       planHash,
       assignmentId: assignment?.id,
+      signal,
+      // Живой текст: пользователь видит ответ до конца раунда.
+      onText: onChunk,
     });
     if (data.budget) budget = data.budget;
     collectUsage(data.usage);
+
+    // «Стоп» — не ошибка и не повод слать ещё один платный запрос.
+    if (data.stopped) {
+      return {
+        text: data.content ?? '',
+        applied: [],
+        patches: [],
+        budget,
+        usage,
+        stopped: true,
+      };
+    }
 
     // Сервер мог сжать старую часть истории своим LLM — подхватываем его факт.
     if (data.compacted) {
@@ -383,6 +376,7 @@ export async function runAgent({
         { budget, usage },
         onTool,
         scope,
+        !data.streamed,
       );
     }
 
@@ -413,8 +407,27 @@ export async function runAgent({
   // интерфейса. Теперь просим один короткий отчёт с выключенными инструментами.
   const report = await requestAgent(
     [...messages, { role: 'user', content: EXHAUSTED_NOTE }],
-    { sessionId, contour: profile.id, final: true, planHash, assignmentId: assignment?.id },
+    {
+      sessionId,
+      contour: profile.id,
+      final: true,
+      planHash,
+      assignmentId: assignment?.id,
+      signal,
+      onText: onChunk,
+    },
   );
+
+  if (report.stopped) {
+    return {
+      text: report.content ?? '',
+      applied: [],
+      patches: [],
+      budget,
+      usage,
+      stopped: true,
+    };
+  }
 
   const text = report.type === 'text' ? (report.content ?? '').trim() : '';
   if (report.budget) budget = report.budget;
@@ -435,5 +448,6 @@ export async function runAgent({
     { truncated: true, budget, usage },
     onTool,
     scope,
+    !report.streamed,
   );
 }

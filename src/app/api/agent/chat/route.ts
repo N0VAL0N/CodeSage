@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import OpenAI from 'openai';
 import { ideTools } from '@/lib/ide/tools';
-import type { DeepSeekUsage } from '@/lib/core/llm/client';
+import { askAgentStream, type DeepSeekUsage } from '@/lib/core/llm/client';
 import type { AgentChatResponse } from '@/types/agent';
 import { compressHistory, type ChatMessage } from '@/lib/core/agent/memory';
 import {
@@ -177,6 +177,8 @@ export async function POST(req: Request) {
       final?: unknown;
       planHash?: unknown;
       assignmentId?: unknown;
+      /** Клиент просит SSE-поток: текст приходит по мере генерации. */
+      stream?: unknown;
     };
 
     // Неизвестный контур — ошибка клиента, а не повод молча работать «как получится»:
@@ -284,6 +286,113 @@ export async function POST(req: Request) {
     // Отчёт после исчерпания раундов: инструменты запрещены, чтобы последний
     // (уже оплаченный) запрос гарантированно вернул текст, а не новый tool_call.
     const isFinal = body.final === true;
+
+    // Стрим агента: тот же платный раунд, но текст уходит SSE-событиями.
+    // Квота списывается ровно один раз — после `usage`, а не на каждом чанке;
+    // при обрыве соединения уже полученный `usage` всё равно учитывается.
+    if (body.stream === true) {
+      const encoder = new TextEncoder();
+      const readable = new ReadableStream({
+        async start(controller) {
+          const send = (event: string, data: unknown) => {
+            try {
+              controller.enqueue(
+                encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`),
+              );
+            } catch {
+              // Клиент закрыл соединение: поток модели уже отменён через signal.
+            }
+          };
+
+          try {
+            const result = await askAgentStream(
+              messages as OpenAI.Chat.ChatCompletionMessageParam[],
+              tools,
+              {
+                final: isFinal,
+                signal: req.signal,
+                onText: (text) => send('message', { text }),
+              },
+            );
+
+            let budget: AgentChatResponse['budget'] | undefined;
+
+            if (result.usage) {
+              const counters = {
+                promptTokens: result.usage.prompt_tokens ?? 0,
+                completionTokens: result.usage.completion_tokens ?? 0,
+                cacheHitTokens: result.usage.prompt_cache_hit_tokens ?? 0,
+                cacheMissTokens: result.usage.prompt_cache_miss_tokens ?? 0,
+              };
+
+              send('usage', {
+                prompt_tokens: counters.promptTokens,
+                completion_tokens: counters.completionTokens,
+                prompt_cache_hit_tokens: counters.cacheHitTokens,
+                prompt_cache_miss_tokens: counters.cacheMissTokens,
+              });
+
+              if (!assignment) {
+                const charged = await safeChargeBudget(
+                  actor.key,
+                  billableTokens(counters),
+                  { plan: actor.plan },
+                );
+                if (charged) {
+                  budget = charged;
+                  send('budget', charged);
+                }
+              }
+            }
+
+            if (prepared.compacted) send('compacted', prepared.compacted);
+
+            if (result.toolCalls.length > 0) {
+              const producedCalls = result.toolCalls.map((call) => ({
+                id: call.id,
+                type: 'function' as const,
+                function: { name: call.name, arguments: JSON.stringify(call.args) },
+              }));
+
+              await persistTurn(sessionId, history, [
+                {
+                  role: 'assistant',
+                  content: result.content || null,
+                  tool_calls: producedCalls,
+                },
+              ]);
+
+              send('tool_calls', { toolCalls: result.toolCalls });
+            } else if (result.content || !result.aborted) {
+              await persistTurn(sessionId, history, [
+                { role: 'assistant', content: result.content },
+              ]);
+            }
+
+            send('done', { aborted: result.aborted, ...(budget ? { budget } : {}) });
+          } catch (error: unknown) {
+            console.error('[Agent Stream Error]:', error);
+            send('error', {
+              message: error instanceof Error ? error.message : 'Ошибка потока',
+            });
+          } finally {
+            try {
+              controller.close();
+            } catch {
+              // Поток уже закрыт клиентом.
+            }
+          }
+        },
+      });
+
+      return new Response(readable, {
+        headers: {
+          'Content-Type': 'text/event-stream',
+          'Cache-Control': 'no-cache, no-transform',
+          Connection: 'keep-alive',
+        },
+      });
+    }
 
     const response = await getDeepSeek().chat.completions.create({
       model: 'deepseek-flash',
