@@ -17,7 +17,7 @@
 
 ## 2. Текущее состояние
 
-**Стек:** Next.js 16.5.1 (App Router, Turbopack, React 19.3), Tailwind v4, shadcn `base-vega` на `@base-ui/react`, `lucide-react`, Drizzle ORM + Neon (`neon-http`), Vitest. Тестов — 58 файлов / 436.
+**Стек:** Next.js 16.5.1 (App Router, Turbopack, React 19.3), Tailwind v4, shadcn `base-vega` на `@base-ui/react`, `lucide-react`, Drizzle ORM + Neon (`neon-http`), Vitest. Тестов — 65 файлов / 477.
 
 **Работает:**
 - [x] Маркетинг: `/`, `/how-it-works`, `/security`, `/pricing`, `/business` — полный RU-контент.
@@ -26,7 +26,8 @@
 - [x] Агент: инструменты (`read_file`, `search_code`, `create_file`, терминал, git, предпросмотр), четыре контура как данные, диффы «Применить / Отклонить», DOM-агент (план-harness).
 - [x] Стрим агента: SSE `/api/agent/chat` (`stream: true`), первый токен сразу, «Стоп» и «Повторить», tool calls собираются из дельт; квота списывается один раз по `usage`.
 - [x] Чекпоинты: авто-коммит перед агентом и правкой, откат к коммиту из «Истории» (файлы восстанавливаются, добавленные после — удаляются); тест «плохой патч → откат → файл как был».
-- [x] Создание проекта с нуля: модалка на `/project/new`, шаблоны React+TS / TS / JS, тот же анализ и маскер, начальный чекпоинт.
+- [x] Создание проекта с нуля: модалка на `/project/new`, шаблоны React+TS / TS / JS, тот же анализ и маскер, начальный чекпоинт; в React-шаблоне есть `src/styles.css` и реальный CSS-импорт.
+- [x] Форматы воркспейса: единый реестр `src/lib/core/formats.ts` (анализ / VFS / импорт / esbuild-loader), импорт CSS/JSON/HTML/MD/конфигов без отправки на сервер, `.env` не импортируется; CSS собирается отдельным `{ js, css }` и вставляется в iframe как `<style>`.
 - [x] Чат агента как у наставника: общие `ChatMessages`/`ChatComposer`, `UsageMeter`, `BudgetMeter`, история из KV, шаги инструментов — инлайн-события.
 - [x] План агента: кнопка «План» в меню и в чате → канвас (`src/components/project/PlanCanvas.tsx`), статусы обновляются локально на каждом шаге, на сервер уходит только `planDigest` (промпт и кэш не трогаются).
 - [x] Прогресс в БД: `learning_progress` (XP, стрик, закрытые шаги), `/api/progress`, мерж localStorage ↔ БД при входе; localStorage остаётся кэшем и гостевым режимом.
@@ -38,7 +39,7 @@
 - [x] Индекс символов: tree-sitter + `find_symbol` с кэшем по содержимому; режим задания в агенте — только файлы задания, без терминала и коммитов, анти-оффтоп и анти-инъекции, без списания токенов.
 - [x] Генератор личных задач: модалка на `/tasks` (Junior/Middle/Senior, JavaScript/TypeScript/React), доступ только на тарифе Generator (`/api/tasks/quota` отдаёт `unlimited`), браузерный прогон тестов, открытие в песочнице с меню наставника. Дневного счётчика задач больше нет: доступ решает тариф.
 
-**Чего нет:** push в git, MCP, оплаты (СБП), CI, `fileGate`/WebContainers, продвинутого редактора (вкладки, go-to-definition, форматирование, diff-редактор, настройки Monaco).
+**Чего нет:** push в git, MCP, оплаты (СБП), CI, `fileGate`/WebContainers, препроцессоров CSS (SCSS/SASS/LESS только в VFS), продвинутого редактора (вкладки, go-to-definition, форматирование, diff-редактор, настройки Monaco).
 
 **Ограничения платформы (не забывать):**
 - `cacheComponents: true` → `cookies()` / `new Date()` / `Math.random()` в статическом prerender запрещены: динамика — `<Suspense>`, клиентский компонент или `'use cache'`.
@@ -69,6 +70,7 @@
 | Создание проекта | Шаблон — обычные исходники, проходят `/api/project/analyze` и маскер; отдельного API «создать» нет, иначе проект обходил бы политику |
 | Лицензии | Коммерчески совместимые (MIT/ISC/Apache/BSD/MPL/LGPL без модификации); GPL/AGPL/SSPL/BUSL/NC запрещены скриптом `licenses:check` |
 | Формат | Web-first, десктоп — Tauri (системный WebView), не Electron |
+| Форматы воркспейса | Один реестр `formats.ts`: импорт шире анализа, `.env` не импортируется, CSS — отдельный output `{ js, css }`, препроцессоры пока только в VFS |
 
 ## 4. Следующие шаги
 
@@ -173,6 +175,7 @@ commercial-safe: `npm run licenses:check` падает только на GPL/AGP
 | 17. Стрим агента | закрыт | — | SSE `/api/agent/chat`, `request.ts` собирает tool calls из дельт, «Стоп»/«Повторить», квота один раз по `usage` |
 | 18. Чекпоинты и откат | закрыт | — | `ensureCheckpoint` перед агентом/правкой, `GitEngine.restore`, кнопка «откатить», тест «плохой патч → откат» |
 | Проект с нуля | закрыт | — | модалка на `/project/new`, шаблоны React+TS/TS/JS, тот же анализ и начальный чекпоинт |
+| Форматы и CSS | закрыт | `ddfe3c5` | реестр `formats.ts`, импорт без потери стилей, `.env` не импортируется, `{ js, css }` и `<style>` в предпросмотре |
 | 25. Classroom (полный) | закрыт | — | анти-чит-снимок, история попыток в `report.attempts`, экспорт CSV/JSON |
 | 29. Редактор как продукт | запланирован | — | вкладки, go-to-definition, форматирование, diff-редактор, поиск/замена, мобильное редактирование |
 | 30. Strict MIT-only | решение отложено | — | замена Apache/ISC/MPL/LGPL-зависимостей; сейчас commercial-safe + `licenses:check` |
