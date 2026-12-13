@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { AgentPanel } from "@/components/project/AgentPanel";
-import { ChatTabs, type ChatTab } from "@/components/project/ChatTabs";
+import { ChatTabs } from "@/components/project/ChatTabs";
 import { HistoryPanel } from "@/components/project/HistoryPanel";
 import { MentorChat } from "@/components/project/MentorChat";
 import { PlanCanvas } from "@/components/project/PlanCanvas";
@@ -32,6 +32,7 @@ import {
   subscribeContour,
 } from "@/lib/client/agent-session";
 import { getAgentReportSnapshot } from "@/lib/client/agent-report";
+import { defaultChatTab, type ChatTab } from "@/lib/client/chat-tab";
 import { buildCommands, type Command } from "@/lib/client/commands";
 import { hydrateLearningProgress, recordCompletedStep } from "@/lib/client/progress";
 import {
@@ -87,7 +88,8 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
   // Анти-чит работает только в режиме задания и не блокирует действия.
   const assignmentMonitor = useAssignmentMonitor(Boolean(session.assignment));
 
-  const [chatTab, setChatTab] = useState<ChatTab>("mentor");
+  // null — вкладка ещё не выбрана руками: показываем режим, который задаёт контур.
+  const [chatTabOverride, setChatTabOverride] = useState<ChatTab | null>(null);
   const [centerTab, setCenterTab] = useState<CenterTab>("editor");
   const [leftTab, setLeftTab] = useState<LeftTab>("files");
   const [pane, setPane] = useState<WorkspacePane>("chat");
@@ -123,6 +125,8 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
     getContourSnapshot,
     getServerContourSnapshot,
   );
+  // Пока вкладку не выбрали руками, dev-контуры открываются на агенте, учебные — на наставнике.
+  const chatTab = chatTabOverride ?? defaultChatTab(contour);
 
   // План агента — тот же внешний стор, что читает канвас: кнопка показывает прогресс.
   const getWorkPlan = useCallback(
@@ -200,6 +204,9 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
   const { complete, refresh } = plan;
 
   const handleContourChange = useCallback((next: ContourId) => {
+    // Смена контура возвращает вкладку к его основному режиму: в dev — агент,
+    // в учебных — наставник. Ручной выбор живёт до следующей смены контура.
+    setChatTabOverride(null);
     saveContour(next);
   }, []);
 
@@ -386,11 +393,11 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
           setCenterTab("preview");
           break;
         case "tab-mentor":
-          setChatTab("mentor");
+          setChatTabOverride("mentor");
           setPane("chat");
           break;
         case "tab-agent":
-          setChatTab("agent");
+          setChatTabOverride("agent");
           setPane("chat");
           break;
         case "layout-reset":
@@ -648,12 +655,18 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
           <div className="flex min-h-0 flex-1 flex-col gap-3">
             <ChatTabs
               active={chatTab}
-              onChange={setChatTab}
+              onChange={(next) => setChatTabOverride(next)}
               mentorBadge={chat.messages.length > 0 ? String(chat.messages.length) : null}
             />
 
             {chatTab === "mentor" ? (
               <>
+                {defaultChatTab(contour) === "agent" ? (
+                  <p className="rounded-xl border border-border/60 bg-muted/40 px-3 py-2 text-[11px] leading-5 text-muted-foreground">
+                    «Наставник» объясняет и задаёт вопросы, но не пишет код. Готовую фичу
+                    делает вкладка «Агент» — она умеет менять файлы и выдавать диффы.
+                  </p>
+                ) : null}
                 <MentorChat
                   messages={chat.messages}
                   isStreaming={chat.isStreaming}

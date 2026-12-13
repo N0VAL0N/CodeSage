@@ -1,8 +1,7 @@
 "use client";
 
+import type { ChatTab } from "@/lib/client/chat-tab";
 import { cn } from "@/lib/utils";
-
-export type ChatTab = "mentor" | "agent";
 
 const TABS: ReadonlyArray<{ id: ChatTab; label: string }> = [
   { id: "mentor", label: "Наставник" },
