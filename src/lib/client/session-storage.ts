@@ -25,6 +25,9 @@ export interface AssignmentSession {
   className: string;
   description?: string | null;
   allowCreateFiles: boolean;
+  allowMultipleSubmissions: boolean;
+  /** Принятая работа и запрет повторной сдачи. */
+  locked: boolean;
   allowedPaths: string[];
 }
 
@@ -40,6 +43,8 @@ function parseAssignment(value: unknown): AssignmentSession | undefined {
     className: typeof raw.className === "string" ? raw.className : "Класс",
     description: typeof raw.description === "string" ? raw.description : null,
     allowCreateFiles: raw.allowCreateFiles === true,
+    allowMultipleSubmissions: raw.allowMultipleSubmissions === true,
+    locked: raw.locked === true,
     allowedPaths: Array.isArray(raw.allowedPaths)
       ? raw.allowedPaths.filter((path): path is string => typeof path === "string")
       : [],

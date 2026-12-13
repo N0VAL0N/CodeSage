@@ -15,11 +15,17 @@
  * Модуль чистый (без сети и env): его использует и сервер, и интерфейс.
  */
 
-export type BudgetPlan = 'free' | 'pro';
+/**
+ * `generator` — тариф с доступом к генерации задач. По бюджету токенов он
+ * приравнен к Pro, но это отдельная возможность: ни Free, ни Pro личную
+ * генерацию не получают.
+ */
+export type BudgetPlan = 'free' | 'pro' | 'generator';
 
 export interface BudgetLimits {
   free: number;
   pro: number;
+  generator: number;
 }
 
 /**
@@ -28,7 +34,11 @@ export interface BudgetLimits {
  * месячные пулы решаем отдельно; здесь цифра живёт в env (`FREE_DAILY_TOKENS`,
  * `PRO_DAILY_TOKENS`), поэтому поднимается без выкладки.
  */
-export const DEFAULT_BUDGET_LIMITS: BudgetLimits = { free: 100_000, pro: 100_000 };
+export const DEFAULT_BUDGET_LIMITS: BudgetLimits = {
+  free: 100_000,
+  pro: 100_000,
+  generator: 100_000,
+};
 
 /** Токены одного запроса в терминах клиента (`Usage`), но без обязательных полей. */
 export interface TokenUsageLike {

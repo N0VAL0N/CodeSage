@@ -4,11 +4,12 @@ import { getKv, type KvStore } from './kv';
 /**
  * Дневной лимит генераций задач для личной практики.
  *
- * Генератор задач ограничен количеством, а не токенами: у Free есть отдельный
- * счётчик «3 задачи в сутки», Pro не ограничен. Поэтому длинная Senior-задача
- * не упирается в дневную квоту токенов агента и наставника. Счётчик живёт в KV
- * по тем же правилам, что и бюджет токенов: UTC-сутки, ключ на пользователя,
- * TTL до сброса с запасом.
+ * Генератор задач ограничен количеством, а не токенами. Личная практика теперь
+ * доступна только тарифу Generator: он безлимитен, а Free/Pro получают отказ
+ * до вызова модели (`canGenerateTasks`). Счётчик Free оставлен для совместимости
+ * с уже сохранёнными состояниями и тестами, но новый UI его не показывает.
+ * Счётчик живёт в KV по тем же правилам, что и бюджет токенов: UTC-сутки, ключ
+ * на пользователя, TTL до сброса с запасом.
  *
  * `KvStore` не умеет `INCR`, поэтому резервирование — get+set. Для лимита в
  * несколько задач это приемлемо; денежный биллинг на таком счётчике строить
@@ -22,10 +23,10 @@ const KV_SLACK_SEC = 60 * 60 * 12;
 
 export interface TaskQuotaState {
   plan: BudgetPlan;
-  /** `null` — безлимит (Pro). */
+  /** `null` — безлимит (Generator). */
   limit: number | null;
   used: number;
-  /** `null` — безлимит (Pro). */
+  /** `null` — безлимит (Generator). */
   remaining: number | null;
   resetAt: number;
   unlimited: boolean;
@@ -57,7 +58,7 @@ function resolve(options: TaskQuotaOptions) {
   const plan = options.plan ?? 'free';
   const now = options.now ?? Date.now();
   const store = options.store ?? getKv();
-  const limit = plan === 'pro' ? null : (options.freeLimit ?? freeDailyTasksLimit());
+  const limit = plan === 'generator' ? null : (options.freeLimit ?? freeDailyTasksLimit());
 
   return { plan, now, store, limit };
 }
@@ -104,7 +105,7 @@ export interface TaskQuotaReservation {
 /**
  * Резервирует одну генерацию. Резерв идёт **до** вызова модели: иначе
  * параллельные запросы успевают прочитать «осталось 3» и все пройти проверку.
- * Pro не тратит счётчик и получает `allowed: true`.
+ * Generator не тратит счётчик и получает `allowed: true`.
  */
 export async function consumeTaskQuota(
   userId: string,
@@ -162,8 +163,8 @@ export function taskQuotaExhaustedMessage(state: TaskQuotaState, now: number): s
   const left = hours > 0 ? `${hours} ч ${minutes} мин` : `${minutes} мин`;
 
   return (
-    `Дневной лимит Free исчерпан: ${state.limit ?? 0} задачи в сутки. ` +
-    `Лимит обнулится через ${left}. Pro снимает ограничение.`
+    `Дневной лимит исчерпан: ${state.limit ?? 0} задачи в сутки. ` +
+    `Лимит обнулится через ${left}. Тариф Generator снимает ограничение.`
   );
 }
 

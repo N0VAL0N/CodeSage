@@ -158,7 +158,12 @@ export function ClassesPanel() {
           {classes.map((item) => (
             <li key={item.id} className="rounded-xl border border-border/60 p-3">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <p className="font-medium">{item.name}</p>
+                <Link
+                  href={`/classes/${item.id}`}
+                  className="font-medium underline-offset-4 hover:underline"
+                >
+                  {item.name}
+                </Link>
                 <p className="text-xs text-muted-foreground">
                   {ROLE_LABEL[item.role]} · участников: {item.members}
                 </p>
@@ -169,14 +174,30 @@ export function ClassesPanel() {
               <p className="mt-2 text-xs text-muted-foreground">
                 Код: <span className="font-mono text-foreground">{item.inviteCode}</span>
               </p>
-              {item.role === "teacher" ? (
+              <div className="mt-2 flex flex-wrap gap-3 text-xs">
                 <Link
-                  href={`/classes/${item.id}/admin`}
-                  className="mt-2 inline-block text-xs text-foreground underline underline-offset-4"
+                  href={`/classes/${item.id}`}
+                  className="text-foreground underline underline-offset-4"
                 >
-                  Помощник преподавателя →
+                  Открыть класс →
                 </Link>
-              ) : null}
+                {item.role === "teacher" ? (
+                  <>
+                    <Link
+                      href={`/classes/${item.id}/assignments/new`}
+                      className="text-muted-foreground underline underline-offset-4 hover:text-foreground"
+                    >
+                      Создать задание
+                    </Link>
+                    <Link
+                      href={`/classes/${item.id}/reports`}
+                      className="text-muted-foreground underline underline-offset-4 hover:text-foreground"
+                    >
+                      Отчёты
+                    </Link>
+                  </>
+                ) : null}
+              </div>
             </li>
           ))}
         </ul>

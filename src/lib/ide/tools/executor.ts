@@ -1,5 +1,6 @@
 import type { CodeSageEngine } from '../engine';
 import { checkAssignmentFileAccess } from '@/lib/classes/assignment-logic';
+import { isDeviceMode } from '../browser/protocol';
 import { executeSearchTool } from './search';
 
 /** Границы файлов в режиме задания: приходят из политики преподавателя. */
@@ -69,7 +70,8 @@ export async function executeIdeTool(
       }
 
       case "browser_snapshot": {
-        const snapshot = await engine.domSnapshot();
+        const device = isDeviceMode(args.device) ? args.device : undefined;
+        const snapshot = await engine.domSnapshot(device);
         if (!snapshot) {
           return "Ошибка: предпросмотр не открыт — сначала start_preview и открой панель предпросмотра.";
         }

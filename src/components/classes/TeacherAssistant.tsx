@@ -31,6 +31,7 @@ interface GeneratedTask {
   files?: Array<{ path: string; content: string }>;
   testCases?: Array<{ name: string; code: string }>;
   entryFile?: string;
+  language?: string;
 }
 
 interface ChatMessage {
@@ -185,6 +186,7 @@ export function TeacherAssistant({ classId }: { classId: string }) {
           classId,
           title: task.title,
           description: task.description,
+          stack: task.language,
           starterFiles: starter.value,
           hiddenTests,
           allowCreateFiles,

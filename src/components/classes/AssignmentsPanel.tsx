@@ -33,12 +33,15 @@ interface AssignmentItem {
   className: string;
   title: string;
   description: string | null;
+  stack: string;
   allowCreateFiles: boolean;
+  allowMultipleSubmissions: boolean;
   files: number;
   tests: number;
   role: "teacher" | "student";
   submitted: boolean;
   submittedAt: string | null;
+  locked?: boolean;
   lastStatus?: string | null;
   submittedCount?: number;
   students?: number;
@@ -219,6 +222,7 @@ export function AssignmentsPanel() {
           classId,
           title,
           description,
+          stack: "typescript",
           starterFiles: starter.value,
           hiddenTests,
           allowCreateFiles,
@@ -274,6 +278,8 @@ export function AssignmentsPanel() {
         className: item.className,
         description: item.description,
         allowCreateFiles: item.allowCreateFiles,
+        allowMultipleSubmissions: item.allowMultipleSubmissions,
+        locked: item.locked === true,
         allowedPaths: files.map((file) => file.path),
       };
 

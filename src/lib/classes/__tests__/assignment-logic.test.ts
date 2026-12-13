@@ -9,6 +9,7 @@ import {
   parseAssignmentFiles,
   parseHiddenTests,
   parseStarterFileDraft,
+  validateAssignmentStack,
   validateAssignmentTitle,
 } from '../assignment-logic';
 
@@ -139,4 +140,14 @@ describe('генератор заданий преподавателя', () => {
     expect(checkTeacherGenerationPrompt('Задание про наркотики').ok).toBe(false);
     expect(checkTeacherGenerationPrompt('   ').code).toBe('empty');
   });
+
+describe('стек задания', () => {
+  it('принимает только три поддерживаемых стека', () => {
+    expect(validateAssignmentStack('typescript')).toEqual({ ok: true, value: 'typescript' });
+    expect(validateAssignmentStack('react')).toEqual({ ok: true, value: 'react' });
+    expect(validateAssignmentStack('python').ok).toBe(false);
+    expect(validateAssignmentStack(null).ok).toBe(false);
+  });
+});
+
 });

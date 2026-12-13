@@ -8,11 +8,25 @@ import {
   type DomBridge,
   type FrameTarget,
 } from "@/lib/ide/browser/bridge";
-import type { SnapshotPayload } from "@/lib/ide/browser/protocol";
+import {
+  DEVICE_PROFILES,
+  type DeviceMode,
+  type SnapshotPayload,
+} from "@/lib/ide/browser/protocol";
 import { runBrowserPlan, type StepOutcome } from "@/lib/ide/browser/run";
 import { summarizeSnapshot } from "@/lib/ide/browser/snapshot";
 
 export type BrowserAgentPhase = "idle" | "snapshot" | "plan" | "run" | "report" | "done";
+
+/** Минимальный контракт iframe: нужен только inline-style для эмуляции viewport. */
+export interface ViewportTarget {
+  style: {
+    width: string;
+    height: string;
+    maxWidth: string;
+    margin: string;
+  };
+}
 
 export interface BrowserAgentApi {
   phase: BrowserAgentPhase;
@@ -22,11 +36,13 @@ export interface BrowserAgentApi {
   error: string | null;
   /** Замечания к плану: модель предложила шаг, который мы отбросили. */
   notes: string[];
+  device: DeviceMode;
   /** Регистрирует iframe предпросмотра; `null` — панель закрыта. */
-  attach: (frame: FrameTarget | null) => void;
-  run: (task: string) => Promise<void>;
+  attach: (frame: FrameTarget | null, viewport?: ViewportTarget | null) => void;
+  setDevice: (device: DeviceMode) => void;
+  run: (task: string, device?: DeviceMode) => Promise<void>;
   /** Снимок для агента (инструмент browser_snapshot); `null` — предпросмотра нет. */
-  readSnapshot: () => Promise<string | null>;
+  readSnapshot: (device?: DeviceMode) => Promise<string | null>;
 }
 
 const NO_PREVIEW = "Предпросмотр не открыт: собери проект и открой панель предпросмотра.";
@@ -41,21 +57,42 @@ const NO_PREVIEW = "Предпросмотр не открыт: собери п�
  */
 export function useBrowserAgent(): BrowserAgentApi {
   const bridgeRef = useRef<DomBridge | null>(null);
+  const viewportRef = useRef<ViewportTarget | null>(null);
   const [phase, setPhase] = useState<BrowserAgentPhase>("idle");
   const [steps, setSteps] = useState<StepOutcome[]>([]);
   const [report, setReport] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notes, setNotes] = useState<string[]>([]);
+  const [device, setDeviceState] = useState<DeviceMode>("desktop");
 
-  const attach = useCallback((frame: FrameTarget | null) => {
-    bridgeRef.current?.dispose();
-    bridgeRef.current = createDomBridge(frame);
+  /** Размер iframe — и есть viewport для media queries предпросмотра. */
+  const applyDevice = useCallback((next: DeviceMode) => {
+    setDeviceState(next);
+    const target = viewportRef.current;
+    if (!target) return;
+
+    const profile = DEVICE_PROFILES[next];
+    target.style.width = profile.width ? `${profile.width}px` : "";
+    target.style.height = profile.height ? `${profile.height}px` : "";
+    target.style.maxWidth = profile.width ? `${profile.width}px` : "";
+    target.style.margin = profile.width ? "0 auto" : "";
   }, []);
+
+  const attach = useCallback(
+    (frame: FrameTarget | null, viewport?: ViewportTarget | null) => {
+      bridgeRef.current?.dispose();
+      bridgeRef.current = createDomBridge(frame);
+      viewportRef.current = viewport ?? null;
+      applyDevice(device);
+    },
+    [applyDevice, device],
+  );
 
   useEffect(
     () => () => {
       bridgeRef.current?.dispose();
       bridgeRef.current = null;
+      viewportRef.current = null;
     },
     [],
   );
@@ -66,16 +103,35 @@ export function useBrowserAgent(): BrowserAgentApi {
     return reply.result as SnapshotPayload;
   }, []);
 
-  const readSnapshot = useCallback(async (): Promise<string | null> => {
-    const bridge = bridgeRef.current;
-    if (!bridge) return null;
+  /** Дать браузеру пересчитать layout после смены ширины iframe. */
+  const settleViewport = useCallback(async () => {
+    await new Promise<void>((resolve) => {
+      if (typeof requestAnimationFrame !== "function") {
+        resolve();
+        return;
+      }
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    });
+  }, []);
 
-    const payload = await takeSnapshot(bridge);
-    return payload ? summarizeSnapshot(payload).text : null;
-  }, [takeSnapshot]);
+  const readSnapshot = useCallback(
+    async (nextDevice?: DeviceMode): Promise<string | null> => {
+      const bridge = bridgeRef.current;
+      if (!bridge) return null;
+
+      if (nextDevice) {
+        applyDevice(nextDevice);
+        await settleViewport();
+      }
+
+      const payload = await takeSnapshot(bridge);
+      return payload ? summarizeSnapshot(payload).text : null;
+    },
+    [applyDevice, settleViewport, takeSnapshot],
+  );
 
   const run = useCallback(
-    async (task: string) => {
+    async (task: string, nextDevice?: DeviceMode) => {
       const bridge = bridgeRef.current;
       const trimmed = task.trim();
       if (!trimmed) return;
@@ -93,6 +149,10 @@ export function useBrowserAgent(): BrowserAgentApi {
 
       try {
         setPhase("snapshot");
+        if (nextDevice) {
+          applyDevice(nextDevice);
+          await settleViewport();
+        }
         const payload = await takeSnapshot(bridge);
         if (!payload) {
           setError("Предпросмотр не ответил на снимок: пересобери проект и попробуй снова.");
@@ -132,7 +192,7 @@ export function useBrowserAgent(): BrowserAgentApi {
         setPhase("idle");
       }
     },
-    [takeSnapshot],
+    [applyDevice, settleViewport, takeSnapshot],
   );
 
   return {
@@ -142,7 +202,9 @@ export function useBrowserAgent(): BrowserAgentApi {
     report,
     error,
     notes,
+    device,
     attach,
+    setDevice: applyDevice,
     run,
     readSnapshot,
   };

@@ -10,7 +10,6 @@ import {
   invalidateMe,
   setCachedMe,
   type MeResponse,
-  type TaskQuotaInfo,
 } from "@/lib/client/auth";
 import {
   getLearningSnapshot,
@@ -54,6 +53,12 @@ export function ProfilePanel() {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [profileBusy, setProfileBusy] = useState(false);
+
   const progress = useSyncExternalStore(
     subscribeLearning,
     getLearningSnapshot,
@@ -68,7 +73,12 @@ export function ProfilePanel() {
 
     fetchMe()
       .then((data) => {
-        if (!cancelled) setMe(data);
+        if (cancelled) return;
+        setMe(data);
+        if (data.user) {
+          setName(data.user.name ?? "");
+          setEmail(data.user.email);
+        }
       })
       .catch(() => {
         if (!cancelled) setMe({ user: null, dbReady: false });
@@ -81,11 +91,9 @@ export function ProfilePanel() {
 
   const level = levelFromXp(progress.xp);
   const route = routeProgress(progress);
-  const plan = me?.user?.plan === "pro" ? "Pro" : "Free";
-  const quota: TaskQuotaInfo | null = me?.taskQuota ?? null;
-  const freeTasks = quota?.limit ?? 3;
-  const remainingTasks = quota?.remaining ?? freeTasks;
-  const unlimitedTasks = quota?.unlimited ?? me?.user?.plan === "pro";
+  const rawPlan = me?.user?.plan;
+  const plan = rawPlan === "pro" ? "Pro" : rawPlan === "generator" ? "Generator" : "Free";
+  const hasGenerator = rawPlan === "generator";
 
   async function handleActivate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -123,6 +131,42 @@ export function ProfilePanel() {
       setError("Сеть недоступна: проверьте соединение.");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleProfile(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!me?.user) return;
+
+    setProfileBusy(true);
+    setNotice(null);
+    setError(null);
+
+    try {
+      const response = await fetch("/api/auth/me", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, email, currentPassword, newPassword }),
+      });
+      const data = (await response.json()) as MeResponse & { error?: string };
+
+      if (!response.ok || !data.user) {
+        setError(data.error ?? "Не удалось сохранить профиль.");
+        return;
+      }
+
+      setMe(data);
+      setCachedMe(data);
+      setName(data.user.name ?? "");
+      setEmail(data.user.email);
+      setCurrentPassword("");
+      setNewPassword("");
+      setNotice("Данные профиля сохранены.");
+      router.refresh();
+    } catch {
+      setError("Сеть недоступна: проверьте соединение.");
+    } finally {
+      setProfileBusy(false);
     }
   }
 
@@ -202,31 +246,100 @@ export function ProfilePanel() {
         ) : null}
       </section>
 
+      {me.user ? (
+        <section className={CARD}>
+          <p className="text-sm font-medium">Данные аккаунта</p>
+          <p className="mt-1 text-sm leading-6 text-muted-foreground">
+            Почта и пароль меняются только с текущим паролем. Имя можно изменить свободно.
+          </p>
+
+          <form onSubmit={handleProfile} className="mt-4 grid gap-3 sm:grid-cols-2">
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="profile-name" className="text-xs font-medium">
+                Имя
+              </label>
+              <input
+                id="profile-name"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                maxLength={80}
+                className={FIELD}
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="profile-email" className="text-xs font-medium">
+                Почта
+              </label>
+              <input
+                id="profile-email"
+                type="email"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                maxLength={254}
+                required
+                className={FIELD}
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="profile-current" className="text-xs font-medium">
+                Текущий пароль
+              </label>
+              <input
+                id="profile-current"
+                type="password"
+                value={currentPassword}
+                onChange={(event) => setCurrentPassword(event.target.value)}
+                autoComplete="current-password"
+                placeholder="Нужен для смены почты или пароля"
+                className={FIELD}
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="profile-new" className="text-xs font-medium">
+                Новый пароль
+              </label>
+              <input
+                id="profile-new"
+                type="password"
+                value={newPassword}
+                onChange={(event) => setNewPassword(event.target.value)}
+                autoComplete="new-password"
+                placeholder="Оставьте пустым, чтобы не менять"
+                className={FIELD}
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <Button type="submit" size="sm" disabled={profileBusy || email.trim().length === 0}>
+                {profileBusy ? "Сохраняю…" : "Сохранить профиль"}
+              </Button>
+            </div>
+          </form>
+        </section>
+      ) : null}
+
       <section className={CARD}>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <p className="text-sm font-medium">Генерация задач</p>
             <p className="mt-1 text-sm leading-6 text-muted-foreground">
-              {me.user
-                ? unlimitedTasks
-                  ? `Тариф ${plan}: без ограничений по количеству задач.`
-                  : `Тариф ${plan}: ${freeTasks} задачи в день. Счётчик обнуляется в UTC-полночь.`
-                : "Генератор задач доступен после входа: лимит считается по аккаунту, а не по браузеру."}
+              {!me.user
+                ? "Генератор задач доступен после входа на тарифе Generator."
+                : hasGenerator
+                  ? "Тариф Generator: личная генерация задач без дневного счётчика."
+                  : "Личная генерация задач доступна только на тарифе Generator. Преподаватели генерируют задания в админке класса."}
             </p>
           </div>
-          {me.user ? (
-            <span className="rounded-full border border-border/60 px-3 py-1 text-xs">
-              {unlimitedTasks
-                ? "Безлимит"
-                : `Осталось сегодня: ${remainingTasks} из ${freeTasks}`}
-            </span>
-          ) : null}
+          <span className="rounded-full border border-border/60 px-3 py-1 text-xs">
+            {hasGenerator ? "Generator" : "Не подключён"}
+          </span>
         </div>
-        {me.user && quota?.degraded ? (
-          <p className="mt-3 text-xs leading-5 text-muted-foreground">
-            Счётчик задач временно недоступен: генерация работает без ограничения, лимит вернётся
-            после восстановления хранилища.
-          </p>
+        {!hasGenerator ? (
+          <Link
+            href="/pricing"
+            className="mt-3 inline-block text-xs text-foreground underline underline-offset-4"
+          >
+            Посмотреть тарифы →
+          </Link>
         ) : null}
       </section>
 

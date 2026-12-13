@@ -10,17 +10,35 @@ dotenv.config({ path: ".env.local" });
 
 /**
  * Генератор ключей для вузов (B2B).
- * Использование: npx tsx scripts/generate-keys.ts "МГУ" 100
+ * Использование: npx tsx scripts/generate-keys.ts "МГУ" 100 [plan]
  *
  * Ключ живёт в `activation_keys` и привязан к лицензии организации. Студент
  * активирует его через `/api/billing/activate` — только после входа в аккаунт.
+ * `plan` — `student_pro` (по умолчанию) или `generator`; маппинг в
+ * `src/lib/billing/plan.ts`.
  */
 
 const ORG_NAME = process.argv[2] || "Тестовый ВУЗ";
 const SEATS_COUNT = Number.parseInt(process.argv[3] || "50", 10);
+const LICENSE_PLAN = process.argv[4] || "student_pro";
 
 if (!Number.isInteger(SEATS_COUNT) || SEATS_COUNT <= 0) {
   console.error("❌ Количество мест должно быть положительным целым числом");
+  process.exit(1);
+}
+
+const ALLOWED_PLANS = new Set([
+  "student_pro",
+  "student_edu",
+  "generator",
+  "student_generator",
+  "pro_plus",
+]);
+
+if (!ALLOWED_PLANS.has(LICENSE_PLAN)) {
+  console.error(
+    `❌ Неизвестный тариф «${LICENSE_PLAN}». Допустимо: ${[...ALLOWED_PLANS].join(", ")}`,
+  );
   process.exit(1);
 }
 
@@ -34,7 +52,9 @@ function generateKeyCode(): string {
 async function main(): Promise<void> {
   const db = getDb();
 
-  console.log(`[Init] Генерация ${SEATS_COUNT} ключей для организации: "${ORG_NAME}"...`);
+  console.log(
+    `[Init] Генерация ${SEATS_COUNT} ключей для организации: "${ORG_NAME}" (тариф ${LICENSE_PLAN})...`,
+  );
 
   let org = await db.query.organizations.findFirst({
     where: eq(organizations.name, ORG_NAME),
@@ -58,7 +78,7 @@ async function main(): Promise<void> {
     .insert(orgLicenses)
     .values({
       orgId: org.id,
-      plan: "student_pro",
+      plan: LICENSE_PLAN,
       totalSeats: SEATS_COUNT,
       usedSeats: 0,
       validUntil,

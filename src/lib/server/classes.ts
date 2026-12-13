@@ -96,6 +96,38 @@ export async function listMyClasses(userId: string): Promise<ClassSummary[]> {
   }));
 }
 
+/** Один класс, доступный участнику. Чужой id неотличим от несуществующего. */
+export async function getMyClass(userId: string, classId: string): Promise<ClassSummary> {
+  const db = getDb();
+  const [row] = await db
+    .select({
+      id: classes.id,
+      name: classes.name,
+      description: classes.description,
+      inviteCode: classes.inviteCode,
+      role: classMembers.role,
+      joinedAt: classMembers.joinedAt,
+    })
+    .from(classMembers)
+    .innerJoin(classes, eq(classMembers.classId, classes.id))
+    .where(and(eq(classMembers.userId, userId), eq(classMembers.classId, classId)))
+    .limit(1);
+
+  if (!row) throw new ClassError('not_found', 'Класс не найден.');
+
+  const members = await countMembers([row.id]);
+
+  return {
+    id: row.id,
+    name: row.name,
+    description: row.description,
+    inviteCode: row.inviteCode,
+    role: row.role,
+    members: members.get(row.id) ?? 1,
+    joinedAt: row.joinedAt.toISOString(),
+  };
+}
+
 export async function createClass(
   userId: string,
   input: { name: string; description?: string | null },

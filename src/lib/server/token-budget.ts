@@ -14,8 +14,8 @@ import { getKv, type KvStore } from './kv';
 /**
  * Дневной бюджет токенов на клиента (KV) для агента и наставника.
  *
- * Генератор задач (`/api/lessons/generate`) этот счётчик не тратит: его
- * стоимость ограничена количеством генераций (`task-quota.ts`).
+ * Генератор задач (`/api/lessons/generate`) этот счётчик не тратит: личная
+ * практика ограничена тарифом `generator`, а не токенами.
  *
  * Счётчик живёт в Redis, потому что «сколько потрачено за сутки» нельзя держать
  * в памяти инстанса: запросы раскидываются по разным лямбдам. Без Redis (dev,
@@ -39,6 +39,8 @@ export function planLimits(): BudgetLimits {
   return {
     free: readLimit('FREE_DAILY_TOKENS', DEFAULT_BUDGET_LIMITS.free),
     pro: readLimit('PRO_DAILY_TOKENS', DEFAULT_BUDGET_LIMITS.pro),
+    // Generator — отдельная возможность, а не отдельная экономика токенов.
+    generator: readLimit('GENERATOR_DAILY_TOKENS', DEFAULT_BUDGET_LIMITS.generator),
   };
 }
 

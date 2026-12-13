@@ -47,7 +47,8 @@ export function HomeScreen() {
         ) : me.user ? (
           <p className="text-sm text-muted-foreground">
             Вы вошли как <span className="text-foreground">{greeting}</span>. Тариф:{" "}
-            {me.user.plan === "pro" ? "Pro" : "Free"} · {DAILY_TOKENS} токенов в сутки.
+            {me.user.plan === "pro" ? "Pro" : me.user.plan === "generator" ? "Generator" : "Free"} ·{" "}
+            {DAILY_TOKENS} токенов в сутки.
           </p>
         ) : (
           <p className="text-sm text-muted-foreground">

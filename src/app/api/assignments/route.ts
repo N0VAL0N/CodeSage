@@ -22,6 +22,7 @@ const STATUS_BY_CODE: Record<AssignmentError['code'], number> = {
   invalid: 400,
   not_found: 404,
   forbidden: 403,
+  locked: 409,
   unavailable: 503,
 };
 
@@ -72,9 +73,11 @@ export async function POST(req: Request) {
       classId,
       title: typeof body.title === 'string' ? body.title : '',
       description: body.description,
+      stack: body.stack,
       starterFiles: body.starterFiles,
       hiddenTests: body.hiddenTests,
       allowCreateFiles: body.allowCreateFiles,
+      allowMultipleSubmissions: body.allowMultipleSubmissions,
     });
 
     return NextResponse.json({ assignment: created }, { status: 201 });

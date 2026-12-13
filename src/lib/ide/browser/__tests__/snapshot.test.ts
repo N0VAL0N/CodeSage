@@ -69,4 +69,15 @@ describe('summarizeSnapshot', () => {
   it('не падает на пустом снимке', () => {
     expect(summarizeSnapshot({ nodes: [], total: 0, truncated: false }).text).toBe('');
   });
+
+  it('показывает viewport, чтобы агент отличал мобильный снимок от десктопного', () => {
+    const summary = summarizeSnapshot(
+      payload([node({ ref: 1, tag: 'main', text: 'каталог' })], {
+        viewport: { width: 390, height: 844 },
+      }),
+    );
+
+    expect(summary.text.split('\n')[0]).toBe('viewport: 390×844');
+    expect(summary.text).toContain('main «каталог»');
+  });
 });

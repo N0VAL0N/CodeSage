@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 
-import { AssignmentsPanel } from "@/components/classes/AssignmentsPanel";
 import { ClassesPanel } from "@/components/classes/ClassesPanel";
 
 export const metadata: Metadata = {
@@ -21,17 +20,6 @@ export default function ClassesPage() {
       </header>
 
       <ClassesPanel />
-
-      <section className="flex flex-col gap-3">
-        <div>
-          <h2 className="text-xl font-semibold tracking-tight">Задания</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Задание открывается в песочнице: агент работает только с его файлами, а сдача уходит
-            преподавателю. В режиме задания токены не списываются.
-          </p>
-        </div>
-        <AssignmentsPanel />
-      </section>
     </div>
   );
 }

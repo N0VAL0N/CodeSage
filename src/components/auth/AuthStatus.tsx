@@ -76,7 +76,10 @@ export function AuthStatus() {
       <p className="truncate text-foreground" title={me.user.email}>
         {me.user.email}
       </p>
-      <p className="mt-1">{me.user.plan === "pro" ? "Pro" : "Free"} · 100k токенов в сутки</p>
+      <p className="mt-1">
+        {me.user.plan === "pro" ? "Pro" : me.user.plan === "generator" ? "Generator" : "Free"} · 100k
+        токенов в сутки
+      </p>
       <button
         type="button"
         onClick={handleLogout}

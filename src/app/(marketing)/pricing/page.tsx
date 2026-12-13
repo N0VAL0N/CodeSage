@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 export const metadata: Metadata = {
   title: "Цены",
   description:
-    "Free для первого диагноза, Pro за 490 ₽ в месяц для регулярных сессий с наставником, Team для компаний с требованиями ИБ. Оплата СБП и картой.",
+    "Free для первого диагноза, Pro для регулярных сессий, Generator для своих задач, Team для компаний с требованиями ИБ. Оплата СБП и картой.",
 };
 
 const plans = [
@@ -46,6 +46,23 @@ const plans = [
     highlight: true,
   },
   {
+    name: "Generator",
+    price: "890 ₽",
+    period: "в месяц",
+    description: "Для тех, кому нужны свои задачи под конкретную тему, стек и уровень.",
+    features: [
+      "Личная генерация задач без дневного счётчика",
+      "Стек: JavaScript, TypeScript, React",
+      "Уровни Junior / Middle / Senior",
+      "Стартовый код и скрытые тесты",
+      "Задача открывается в песочнице",
+      "Генератор для преподавателя в админке класса",
+    ],
+    cta: "Подключить Generator",
+    href: "/app",
+    highlight: false,
+  },
+  {
     name: "Team",
     price: "по запросу",
     period: "от 5 разработчиков",
@@ -65,18 +82,19 @@ const plans = [
 ];
 
 const comparison = [
-  { feature: "Сессии с наставником", free: "3 / мес", pro: "150 / мес", team: "по квоте" },
-  { feature: "Проекты", free: "1", pro: "5", team: "без ограничений" },
-  { feature: "Уровни строгости", free: "сократический", pro: "все три", team: "все три" },
-  { feature: "Аудит кода без LLM", free: "да", pro: "да", team: "да" },
-  { feature: "Задачи из каталога", free: "20", pro: "все", team: "все + свои" },
-  { feature: "XP, стрики, уровни", free: "да", pro: "да", team: "да" },
-  { feature: "Сертификат", free: "—", pro: "да", team: "да + отчёт" },
-  { feature: "Политика проекта (.md)", free: "—", pro: "—", team: "да" },
-  { feature: "Подпись переопределений", free: "—", pro: "—", team: "да" },
-  { feature: "Аудит-трейл", free: "—", pro: "30 дней", team: "12 месяцев" },
-  { feature: "Оплата", free: "—", pro: "СБП, карта", team: "счёт, договор" },
-  { feature: "Поддержка", free: "чат", pro: "чат 24 ч", team: "выделенный канал" },
+  { feature: "Сессии с наставником", free: "3 / мес", pro: "150 / мес", generator: "150 / мес", team: "по квоте" },
+  { feature: "Проекты", free: "1", pro: "5", generator: "5", team: "без ограничений" },
+  { feature: "Уровни строгости", free: "сократический", pro: "все три", generator: "все три", team: "все три" },
+  { feature: "Аудит кода без LLM", free: "да", pro: "да", generator: "да", team: "да" },
+  { feature: "Задачи из каталога", free: "20", pro: "все", generator: "все", team: "все + свои" },
+  { feature: "Личная генерация задач", free: "—", pro: "—", generator: "без счётчика", team: "по квоте" },
+  { feature: "XP, стрики, уровни", free: "да", pro: "да", generator: "да", team: "да" },
+  { feature: "Сертификат", free: "—", pro: "да", generator: "да", team: "да + отчёт" },
+  { feature: "Политика проекта (.md)", free: "—", pro: "—", generator: "—", team: "да" },
+  { feature: "Подпись переопределений", free: "—", pro: "—", generator: "—", team: "да" },
+  { feature: "Аудит-трейл", free: "—", pro: "30 дней", generator: "30 дней", team: "12 месяцев" },
+  { feature: "Оплата", free: "—", pro: "СБП, карта", generator: "СБП, карта", team: "счёт, договор" },
+  { feature: "Поддержка", free: "чат", pro: "чат 24 ч", generator: "чат 24 ч", team: "выделенный канал" },
 ];
 
 const faq = [
@@ -130,7 +148,7 @@ export default function PricingPage() {
 
       <section className="border-b border-border/60 bg-muted/30">
         <div className="mx-auto w-full max-w-6xl px-6 py-20">
-          <div className="grid gap-4 lg:grid-cols-3">
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
             {plans.map((plan) => (
               <div
                 key={plan.name}
@@ -208,12 +226,13 @@ export default function PricingPage() {
             Что входит в тариф
           </h2>
           <div className="mt-10 overflow-x-auto rounded-2xl border border-border/60">
-            <table className="w-full min-w-[44rem] border-collapse text-left text-sm">
+            <table className="w-full min-w-[54rem] border-collapse text-left text-sm">
               <thead>
                 <tr className="border-b border-border/60 text-xs uppercase tracking-wide text-muted-foreground">
                   <th className="p-4 font-medium">Возможность</th>
                   <th className="p-4 font-medium">Free</th>
                   <th className="p-4 font-medium">Pro</th>
+                  <th className="p-4 font-medium">Generator</th>
                   <th className="p-4 font-medium">Team</th>
                 </tr>
               </thead>
@@ -223,6 +242,7 @@ export default function PricingPage() {
                     <td className="p-4 font-medium">{row.feature}</td>
                     <td className="p-4 text-muted-foreground">{row.free}</td>
                     <td className="p-4">{row.pro}</td>
+                    <td className="p-4">{row.generator}</td>
                     <td className="p-4 text-muted-foreground">{row.team}</td>
                   </tr>
                 ))}

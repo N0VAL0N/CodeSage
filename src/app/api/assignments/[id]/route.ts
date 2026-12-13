@@ -13,6 +13,7 @@ const STATUS_BY_CODE: Record<AssignmentError['code'], number> = {
   invalid: 400,
   not_found: 404,
   forbidden: 403,
+  locked: 409,
   unavailable: 503,
 };
 

@@ -58,8 +58,25 @@ export function PreviewPane({ preview, isBuilding, onBuild, agent }: PreviewPane
 
   return (
     <div className="flex min-h-[24rem] flex-1 flex-col gap-2">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Предпросмотр</p>
+        <div className="flex items-center gap-1 rounded-lg border border-border/60 p-0.5">
+          {(["desktop", "mobile"] as const).map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              onClick={() => agent.setDevice(mode)}
+              aria-pressed={agent.device === mode}
+              className={
+                agent.device === mode
+                  ? "rounded-md bg-foreground px-2 py-0.5 text-[10px] font-medium text-background"
+                  : "rounded-md px-2 py-0.5 text-[10px] text-muted-foreground hover:text-foreground"
+              }
+            >
+              {mode === "desktop" ? "Desktop" : "Mobile"}
+            </button>
+          ))}
+        </div>
         <button
           type="button"
           onClick={onBuild}
@@ -75,7 +92,7 @@ export function PreviewPane({ preview, isBuilding, onBuild, agent }: PreviewPane
         srcDoc={preview}
         title="Предпросмотр проекта"
         sandbox="allow-scripts"
-        onLoad={() => agent.attach(frameRef.current?.contentWindow ?? null)}
+        onLoad={() => agent.attach(frameRef.current?.contentWindow ?? null, frameRef.current)}
         className="min-h-[22rem] w-full flex-1 rounded-2xl border border-border/60 bg-background"
       />
 

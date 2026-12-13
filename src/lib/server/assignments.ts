@@ -3,12 +3,15 @@ import { and, count, desc, eq, inArray, ne } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { assignments, classMembers, classes, submissions, users } from '@/db/schema';
 import {
+  DEFAULT_ASSIGNMENT_STACK,
   checkAssignmentFileAccess,
   parseAssignmentFiles,
   parseHiddenTests,
   validateAssignmentDescription,
+  validateAssignmentStack,
   validateAssignmentTitle,
   type AssignmentFile,
+  type AssignmentStack,
   type HiddenTest,
 } from '@/lib/classes/assignment-logic';
 import {
@@ -41,13 +44,18 @@ export interface AssignmentSummary {
   title: string;
   description: string | null;
   dueDate: string | null;
+  stack: AssignmentStack;
   allowCreateFiles: boolean;
+  /** Преподаватель разрешил перезаписывать принятую работу. */
+  allowMultipleSubmissions: boolean;
   files: number;
   tests: number;
   role: ClassRole;
   /** Студент: сдавал ли он работу и когда. */
   submitted: boolean;
   submittedAt: string | null;
+  /** Студент: принятая работа и запрет повторной сдачи. */
+  locked?: boolean;
   /** Преподаватель: сколько работ сдано из числа студентов класса. */
   submittedCount?: number;
   students?: number;
@@ -86,7 +94,12 @@ export interface SubmissionOutcome extends Omit<AssignmentSummary, 'tests'> {
   tests: HiddenTestResult[];
 }
 
-export type AssignmentErrorCode = 'invalid' | 'not_found' | 'forbidden' | 'unavailable';
+export type AssignmentErrorCode =
+  | 'invalid'
+  | 'not_found'
+  | 'forbidden'
+  | 'locked'
+  | 'unavailable';
 
 export class AssignmentError extends Error {
   readonly code: AssignmentErrorCode;
@@ -146,11 +159,15 @@ function summaryOf(row: {
   title: string;
   description: string | null;
   dueDate: Date | null;
+  stack: string;
   allowCreateFiles: boolean;
+  allowMultipleSubmissions: boolean;
   starterFiles: string;
   hiddenTests: string;
   role: ClassRole;
 }): AssignmentSummary {
+  const stack = validateAssignmentStack(row.stack);
+
   return {
     id: row.id,
     classId: row.classId,
@@ -158,7 +175,9 @@ function summaryOf(row: {
     title: row.title,
     description: row.description,
     dueDate: row.dueDate ? row.dueDate.toISOString() : null,
+    stack: stack.ok ? stack.value : DEFAULT_ASSIGNMENT_STACK,
     allowCreateFiles: row.allowCreateFiles,
+    allowMultipleSubmissions: row.allowMultipleSubmissions,
     files: parseFiles(row.starterFiles).length,
     tests: parseTests(row.hiddenTests).length,
     role: row.role,
@@ -195,7 +214,9 @@ export async function listMyAssignments(userId: string, classId?: string): Promi
       title: assignments.title,
       description: assignments.description,
       dueDate: assignments.dueDate,
+      stack: assignments.stack,
       allowCreateFiles: assignments.allowCreateFiles,
+      allowMultipleSubmissions: assignments.allowMultipleSubmissions,
       starterFiles: assignments.starterFiles,
       hiddenTests: assignments.hiddenTests,
       role: classMembers.role,
@@ -217,6 +238,7 @@ export async function listMyAssignments(userId: string, classId?: string): Promi
   const [mine, submissionCounts, studentCounts] = await Promise.all([
     db
       .select({
+        id: submissions.id,
         assignmentId: submissions.assignmentId,
         status: submissions.status,
         submittedAt: submissions.submittedAt,
@@ -260,6 +282,7 @@ export async function listMyAssignments(userId: string, classId?: string): Promi
       submitted: accepted,
       submittedAt: own ? own.submittedAt.toISOString() : null,
       lastStatus: own?.status ?? null,
+      locked: accepted && !summary.allowMultipleSubmissions,
     };
   });
 }
@@ -270,9 +293,11 @@ export async function createAssignment(
     classId: string;
     title: string;
     description?: unknown;
+    stack?: unknown;
     starterFiles?: unknown;
     hiddenTests?: unknown;
     allowCreateFiles?: unknown;
+    allowMultipleSubmissions?: unknown;
   },
 ): Promise<AssignmentSummary> {
   const role = await classRole(userId, input.classId);
@@ -288,11 +313,20 @@ export async function createAssignment(
   );
   if (!description.ok) throw new AssignmentError('invalid', description.error);
 
+  const stack = validateAssignmentStack(input.stack);
+  if (!stack.ok) throw new AssignmentError('invalid', stack.error);
+
   const files = parseAssignmentFiles(input.starterFiles);
   if (!files.ok) throw new AssignmentError('invalid', files.error);
+  if (files.value.length === 0) {
+    throw new AssignmentError('invalid', 'Добавьте хотя бы один стартовый файл задания.');
+  }
 
   const tests = parseHiddenTests(input.hiddenTests);
   if (!tests.ok) throw new AssignmentError('invalid', tests.error);
+  if (tests.value.length === 0) {
+    throw new AssignmentError('invalid', 'Добавьте хотя бы один скрытый тест.');
+  }
 
   const db = getDb();
   const [row] = await db
@@ -301,9 +335,11 @@ export async function createAssignment(
       classId: input.classId,
       title: title.value,
       description: description.value,
+      stack: stack.value,
       starterFiles: JSON.stringify(files.value),
       hiddenTests: JSON.stringify(tests.value),
       allowCreateFiles: input.allowCreateFiles === true,
+      allowMultipleSubmissions: input.allowMultipleSubmissions === true,
     })
     .returning({
       id: assignments.id,
@@ -311,7 +347,9 @@ export async function createAssignment(
       title: assignments.title,
       description: assignments.description,
       dueDate: assignments.dueDate,
+      stack: assignments.stack,
       allowCreateFiles: assignments.allowCreateFiles,
+      allowMultipleSubmissions: assignments.allowMultipleSubmissions,
       starterFiles: assignments.starterFiles,
       hiddenTests: assignments.hiddenTests,
     });
@@ -345,7 +383,9 @@ export async function getAssignment(userId: string, assignmentId: string): Promi
       title: assignments.title,
       description: assignments.description,
       dueDate: assignments.dueDate,
+      stack: assignments.stack,
       allowCreateFiles: assignments.allowCreateFiles,
+      allowMultipleSubmissions: assignments.allowMultipleSubmissions,
       starterFiles: assignments.starterFiles,
       hiddenTests: assignments.hiddenTests,
       role: classMembers.role,
@@ -369,6 +409,22 @@ export async function getAssignment(userId: string, assignmentId: string): Promi
   // Скрытые тесты — только преподавателю: студенту они не уходят даже в JSON.
   if (row.role === 'teacher') detail.hiddenTests = parseTests(row.hiddenTests);
 
+  if (row.role === 'student') {
+    const [own] = await db
+      .select({ status: submissions.status, submittedAt: submissions.submittedAt })
+      .from(submissions)
+      .where(and(eq(submissions.assignmentId, assignmentId), eq(submissions.studentId, userId)))
+      .limit(1);
+
+    if (own) {
+      const accepted = own.status !== 'failed';
+      detail.submitted = accepted;
+      detail.submittedAt = own.submittedAt.toISOString();
+      detail.lastStatus = own.status;
+      detail.locked = accepted && !detail.allowMultipleSubmissions;
+    }
+  }
+
   return detail;
 }
 
@@ -389,6 +445,13 @@ export async function submitAssignment(
 
   if (detail.role !== 'student') {
     throw new AssignmentError('forbidden', 'Сдавать задание может только студент класса.');
+  }
+
+  if (detail.locked) {
+    throw new AssignmentError(
+      'locked',
+      'Работа уже принята, а преподаватель запретил повторную сдачу.',
+    );
   }
 
   const files = parseAssignmentFiles(rawFiles);
@@ -476,6 +539,7 @@ export async function submitAssignment(
     submitted: passed,
     submittedAt: now.toISOString(),
     lastStatus: status,
+    locked: passed && !detail.allowMultipleSubmissions,
     status,
     passed,
     tests: outcome.tests,
@@ -573,6 +637,113 @@ export async function getSubmissionReport(
     testsTotal: summary.total,
     submittedAt: row.submittedAt.toISOString(),
     report,
+  };
+}
+
+export interface ClassReportStudent {
+  id: string;
+  name: string | null;
+  email: string;
+}
+
+export interface ClassReportSubmission {
+  assignmentId: string;
+  studentId: string;
+  submissionId: string;
+  status: string;
+  passed: boolean;
+  submittedAt: string;
+  testsPassed: number;
+  testsTotal: number;
+}
+
+export interface ClassReportAssignment extends AssignmentSummary {
+  submissions: ClassReportSubmission[];
+}
+
+export interface ClassReports {
+  classId: string;
+  className: string;
+  students: ClassReportStudent[];
+  assignments: ClassReportAssignment[];
+}
+
+/**
+ * Отчёты преподавателя: все задания класса и все студенты, включая тех, кто
+ * ещё ничего не сдал. Список сдач — отдельный запрос по всем заданиям сразу,
+ * чтобы таблица не делала N+1 на каждую строку.
+ */
+export async function getClassReports(userId: string, classId: string): Promise<ClassReports> {
+  const assignmentsList = await listMyAssignments(userId, classId);
+  if (assignmentsList.length > 0 && assignmentsList[0].role !== 'teacher') {
+    throw new AssignmentError('forbidden', 'Отчёты видит только преподаватель класса.');
+  }
+
+  const db = getDb();
+  const [classRow] = await db
+    .select({ id: classes.id, name: classes.name, role: classMembers.role })
+    .from(classes)
+    .innerJoin(
+      classMembers,
+      and(eq(classMembers.classId, classes.id), eq(classMembers.userId, userId)),
+    )
+    .where(eq(classes.id, classId))
+    .limit(1);
+
+  if (!classRow) throw new AssignmentError('not_found', 'Класс не найден.');
+  if (classRow.role !== 'teacher') {
+    throw new AssignmentError('forbidden', 'Отчёты видит только преподаватель класса.');
+  }
+
+  const students = await db
+    .select({ id: users.id, name: users.name, email: users.email })
+    .from(classMembers)
+    .innerJoin(users, eq(classMembers.userId, users.id))
+    .where(and(eq(classMembers.classId, classId), eq(classMembers.role, 'student')))
+    .orderBy(users.name, users.email);
+
+  const assignmentIds = assignmentsList.map((assignment) => assignment.id);
+  const submissionRows =
+    assignmentIds.length === 0
+      ? []
+      : await db
+          .select({
+            id: submissions.id,
+            assignmentId: submissions.assignmentId,
+            studentId: submissions.studentId,
+            status: submissions.status,
+            report: submissions.report,
+            submittedAt: submissions.submittedAt,
+          })
+          .from(submissions)
+          .where(inArray(submissions.assignmentId, assignmentIds))
+          .orderBy(desc(submissions.submittedAt));
+
+  const byAssignment = new Map<string, ClassReportSubmission[]>();
+  for (const row of submissionRows) {
+    const summary = summarizeHiddenTests(parseStoredReport(row.report).tests);
+    const list = byAssignment.get(row.assignmentId) ?? [];
+    list.push({
+      assignmentId: row.assignmentId,
+      studentId: row.studentId,
+      submissionId: row.id,
+      status: row.status,
+      passed: row.status !== 'failed',
+      submittedAt: row.submittedAt.toISOString(),
+      testsPassed: summary.passed,
+      testsTotal: summary.total,
+    });
+    byAssignment.set(row.assignmentId, list);
+  }
+
+  return {
+    classId,
+    className: classRow.name,
+    students,
+    assignments: assignmentsList.map((assignment) => ({
+      ...assignment,
+      submissions: byAssignment.get(assignment.id) ?? [],
+    })),
   };
 }
 

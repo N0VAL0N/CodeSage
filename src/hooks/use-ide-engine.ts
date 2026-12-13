@@ -303,7 +303,7 @@ export function useIdeEngine() {
    * iframe готов: движок не должен знать про React и `contentWindow`.
    */
   const setDomProbe = useCallback(
-    async (probe: (() => Promise<string | null>) | null) => {
+    async (probe: ((device?: 'desktop' | 'mobile') => Promise<string | null>) | null) => {
       const engine = await ensureEngine();
       engine.setDomProbe(probe);
     },

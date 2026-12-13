@@ -23,6 +23,22 @@ export interface HiddenTest {
   code: string;
 }
 
+export type AssignmentStack = 'javascript' | 'typescript' | 'react';
+
+export interface AssignmentStackOption {
+  id: AssignmentStack;
+  label: string;
+}
+
+/** Стеки задания — те же три, что и у генератора (`task-generation.ts`). */
+export const ASSIGNMENT_STACKS: readonly AssignmentStackOption[] = [
+  { id: 'javascript', label: 'JavaScript' },
+  { id: 'typescript', label: 'TypeScript' },
+  { id: 'react', label: 'React' },
+] as const;
+
+export const DEFAULT_ASSIGNMENT_STACK: AssignmentStack = 'typescript';
+
 /** Режим задания: всё, что агент может делать с файлами. */
 export interface AssignmentScope {
   allowCreateFiles: boolean;
@@ -77,6 +93,14 @@ export function validateAssignmentDescription(
   }
 
   return valid(value);
+}
+
+export function validateAssignmentStack(input: unknown): Validation<AssignmentStack> {
+  if (ASSIGNMENT_STACKS.some((stack) => stack.id === input)) {
+    return valid(input as AssignmentStack);
+  }
+
+  return invalid('Выберите стек задания: JavaScript, TypeScript или React.');
 }
 
 /** `./src/App.tsx`, `src\\App.tsx`, `/src/App.tsx` → `src/App.tsx`. */

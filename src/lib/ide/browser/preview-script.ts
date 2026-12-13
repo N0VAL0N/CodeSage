@@ -109,7 +109,8 @@ export const PREVIEW_BRIDGE_SCRIPT = String.raw`
       nodes: nodes,
       total: total,
       truncated: total > nodes.length,
-      lang: document.documentElement.getAttribute('lang') || ''
+      lang: document.documentElement.getAttribute('lang') || '',
+      viewport: { width: window.innerWidth, height: window.innerHeight }
     };
   }
 

@@ -54,6 +54,17 @@ export function summarizeSnapshot(
   const lines: string[] = [];
   let used = 0;
 
+  // Первая строка — фактический viewport: по ней модель понимает, мобильный это
+  // снимок или десктопный, и не путает адаптивность с ошибкой вёрстки.
+  const viewport = payload.viewport;
+  if (viewport && Number.isFinite(viewport.width) && Number.isFinite(viewport.height)) {
+    const line = `viewport: ${Math.round(viewport.width)}×${Math.round(viewport.height)}`;
+    if (line.length + 1 <= maxChars) {
+      lines.push(line);
+      used += line.length + 1;
+    }
+  }
+
   for (const node of nodes) {
     const line = formatNode(node);
     // +1 — перевод строки: бюджет считаем по итоговому тексту, а не по узлам.

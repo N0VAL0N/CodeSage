@@ -22,25 +22,19 @@ import {
   type TaskDifficulty,
   type TaskLanguage,
 } from '@/lib/classes/task-generation';
+import { canGenerateTasks } from '@/lib/billing/plan';
 import { databaseUnavailable, readJson, tooManyRequests } from '@/lib/server/api-errors';
 import { getSessionUser } from '@/lib/server/auth';
 import { getClassRole } from '@/lib/server/classes';
 import { checkRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
-import {
-  safeConsumeTaskQuota,
-  safeRefundTaskQuota,
-  taskQuotaExhaustedMessage,
-  type TaskQuotaState,
-} from '@/lib/server/task-quota';
 
 /**
  * Генератор учебных задач: личная практика (`/tasks`) и помощник преподавателя.
  *
- * Стоимость ограничивает количество генераций, а не токены: Free списывает
- * одну задачу из дневного лимита (`3` по умолчанию, Pro — безлимит), плюс
- * общий rate limit от спама. Токенную квоту агента и наставника этот роут не
- * расходует. Режим преподавателя дополнительно проверяет `classId` по
- * `class_members`.
+ * Личная практика доступна только тарифу Generator (`canGenerateTasks`); Free и
+ * Pro получают 403 до вызова модели. Режим преподавателя проверяет `classId` по
+ * `class_members` и тарифом не ограничен. Токенную квоту агента и наставника
+ * этот роут не расходует: генераций мало, а размер задачи ограничен промптом.
  */
 
 const RATE_LIMIT = Number(process.env.LESSONS_RATE_LIMIT ?? 10);
@@ -198,13 +192,12 @@ export async function POST(req: Request) {
   if (!user) return NextResponse.json({ error: 'Нужен вход в аккаунт' }, { status: 401 });
 
   const userId = user.id;
-  const userPlan = user.plan;
 
   const body = await readJson(req);
   if (!body) return NextResponse.json({ error: 'Тело запроса должно быть JSON' }, { status: 400 });
 
   // Режим преподавателя включается только явным `classId`; без него это личная
-  // практика на `/tasks`, где проверять роль не в чем, но лимит Free действует.
+  // практика на `/tasks`, где доступ проверяется по тарифу Generator.
   const classId = typeof body.classId === 'string' ? body.classId.trim() : '';
   const classMode = classId.length > 0;
 
@@ -247,7 +240,19 @@ export async function POST(req: Request) {
     }
   }
 
-  // Без ключа модель не будет вызвана: дневная задача не тратится.
+  // Личная генерация — только тариф Generator. Преподаватель в своём классе
+  // пользуется генератором независимо от тарифа: это инструмент админки.
+  if (!classMode && !canGenerateTasks(user.plan)) {
+    return NextResponse.json(
+      {
+        error: 'Генерация задач доступна на тарифе Generator.',
+        code: 'generator_required',
+      },
+      { status: 403 },
+    );
+  }
+
+  // Без ключа модель не будет вызвана: ничего не списываем.
   if (!process.env.DEEPSEEK_API_KEY) {
     return NextResponse.json(
       { error: 'Генератор заданий не настроен: на сервере нет DEEPSEEK_API_KEY' },
@@ -255,56 +260,8 @@ export async function POST(req: Request) {
     );
   }
 
-  const now = Date.now();
-  let taskQuota: TaskQuotaState | null = null;
-  let taskQuotaReserved = false;
-
-  if (!classMode) {
-    const reservation = await safeConsumeTaskQuota(userId, { plan: userPlan, now });
-    if (reservation) {
-      taskQuota = reservation.state;
-      if (!reservation.allowed) {
-        return NextResponse.json(
-          { error: taskQuotaExhaustedMessage(reservation.state, now), quota: reservation.state },
-          {
-            status: 429,
-            headers: {
-              'Retry-After': String(Math.max(1, Math.ceil((reservation.state.resetAt - now) / 1000))),
-            },
-          },
-        );
-      }
-      taskQuotaReserved = !reservation.state.unlimited;
-    }
-  }
-
-  /**
-   * Ошибка до выдачи задачи: снимаем резерв, чтобы неудачная попытка не съедала
-   * дневной лимит. Токены не возвращаем — провайдер уже потратил их на запрос.
-   */
-  async function failureResponse(
-    error: string,
-    status: number,
-    retry: string,
-  ): Promise<NextResponse> {
-    let refunded = false;
-
-    if (taskQuotaReserved) {
-      taskQuotaReserved = false;
-      const state = await safeRefundTaskQuota(userId, { plan: userPlan, now });
-      if (state) {
-        taskQuota = state;
-        refunded = true;
-      }
-    }
-
-    return NextResponse.json(
-      {
-        error: refunded ? `${error} Генерация не списана. ${retry}` : `${error} ${retry}`,
-        ...(taskQuota ? { quota: taskQuota } : {}),
-      },
-      { status },
-    );
+  function failureResponse(error: string, status: number, retry: string): NextResponse {
+    return NextResponse.json({ error: `${error} ${retry}` }, { status });
   }
 
   try {
@@ -369,10 +326,7 @@ export async function POST(req: Request) {
       );
     }
 
-    return NextResponse.json({
-      task,
-      ...(taskQuota ? { quota: taskQuota } : {}),
-    });
+    return NextResponse.json({ task });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : String(error);
 

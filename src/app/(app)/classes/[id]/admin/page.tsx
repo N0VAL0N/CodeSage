@@ -1,21 +1,17 @@
-import type { Metadata } from "next";
+import { redirect } from "next/navigation";
 
-import { TeacherAssistant } from "@/components/classes/TeacherAssistant";
-
-export const metadata: Metadata = {
-  title: "Помощник преподавателя",
-  description: "Генерация черновика задания и сохранение его в класс.",
-};
-
-// Страница класса зависит от runtime-параметра и сессии: статически её не
-// prerender-им. Next 16 иначе блокирует сборку (cacheComponents).
+// Runtime-параметр и сессия: страница не должна prerender-иться.
 export const instant = false;
 
+/**
+ * Старый адрес помощника преподавателя. Генератор теперь живёт прямо в форме
+ * нового задания, поэтому ссылку не ломаем — переводим на конструктор.
+ */
 export default async function ClassAdminPage({
   params,
 }: {
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  return <TeacherAssistant classId={id} />;
+  redirect(`/classes/${id}/assignments/new`);
 }

@@ -30,7 +30,7 @@ export class CodeSageEngine {
    * регистрирует воркспейс, когда предпросмотр открыт. Без пробы инструмент
    * честно отвечает, что смотреть нечего.
    */
-  private domProbe: (() => Promise<string | null>) | null = null;
+  private domProbe: ((device?: 'desktop' | 'mobile') => Promise<string | null>) | null = null;
 
   constructor(onStatusChange: (status: IdeStatus) => void) {
     this.onStatusChange = onStatusChange;
@@ -152,15 +152,15 @@ export class CodeSageEngine {
   }
 
   /** Регистрация моста к предпросмотру: `null` — предпросмотр закрыт. */
-  setDomProbe(probe: (() => Promise<string | null>) | null): void {
+  setDomProbe(probe: ((device?: 'desktop' | 'mobile') => Promise<string | null>) | null): void {
     this.domProbe = probe;
   }
 
   /** Сжатый DOM предпросмотра; `null` — моста нет, смотреть нечего. */
-  async domSnapshot(): Promise<string | null> {
+  async domSnapshot(device?: 'desktop' | 'mobile'): Promise<string | null> {
     if (!this.domProbe) return null;
     try {
-      return await this.domProbe();
+      return await this.domProbe(device);
     } catch {
       return null;
     }

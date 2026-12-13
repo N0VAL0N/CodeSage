@@ -73,8 +73,12 @@ export const assignments = pgTable("assignments", {
   starterFiles: text("starter_files").default("[]").notNull(),
   /** Скрытые тесты преподавателя: JSON `[{ name, code }]`. Студенту не отдаются. */
   hiddenTests: text("hidden_tests").default("[]").notNull(),
+  /** Стек задания: `javascript` | `typescript` | `react` (`src/lib/classes/assignment-logic.ts`). */
+  stack: text("stack").default("typescript").notNull(),
   /** Разрешил ли преподаватель агенту создавать новые файлы внутри задания. */
   allowCreateFiles: boolean("allow_create_files").default(false).notNull(),
+  /** Если false, принятая работа блокирует повторную сдачу. */
+  allowMultipleSubmissions: boolean("allow_multiple_submissions").default(false).notNull(),
   dueDate: timestamp("due_date"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });

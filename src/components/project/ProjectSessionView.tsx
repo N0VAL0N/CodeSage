@@ -44,7 +44,11 @@ import {
   getServerProjectSource,
   subscribeProjectSource,
 } from "@/lib/client/project-source";
-import { clearProjectSession, type ProjectSession } from "@/lib/client/session-storage";
+import {
+  clearProjectSession,
+  saveProjectSession,
+  type ProjectSession,
+} from "@/lib/client/session-storage";
 import { resetLayout } from "@/lib/client/workspace-layout";
 import type { HiddenTestResult } from "@/lib/classes/test-results";
 import { planProgressOf } from "@/lib/core/agent/planner";
@@ -91,6 +95,8 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
   const [leftVisible, setLeftVisible] = useState(false);
   // Канвас плана: открывается из меню и из шапки агента.
   const [planOpen, setPlanOpen] = useState(false);
+  // Принятая работа без права пересдачи блокирует кнопку до перезагрузки.
+  const [submitLocked, setSubmitLocked] = useState(false);
   // Сдача задания: одна кнопка, но с честным статусом (ошибка/готово).
   const [submitState, setSubmitState] = useState<{
     busy: boolean;
@@ -196,6 +202,7 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
   }, [saveFolder]);
 
   const assignment = session.assignment;
+  const submissionLocked = submitLocked || assignment?.locked === true;
 
   // Сдача — снимок текущих файлов песочницы плюс отчёт: план агента, его
   // запросы и шаги инструментов. Тесты исполняет сервер, клиент их не видит.
@@ -223,12 +230,14 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
       });
       const data = (await response.json()) as {
         error?: string;
+        code?: string;
         passed?: boolean;
         status?: string;
         tests?: HiddenTestResult[];
       };
 
       if (!response.ok) {
+        if (data.code === "locked") setSubmitLocked(true);
         setSubmitState({
           busy: false,
           message: data.error ?? "Не удалось сдать работу: попробуйте ещё раз.",
@@ -240,13 +249,22 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
 
       const tests = Array.isArray(data.tests) ? data.tests : [];
       const passed = tests.filter((test) => test.status === "passed").length;
+      const locked = assignment.allowMultipleSubmissions === false;
+      if (locked) {
+        setSubmitLocked(true);
+        // Перезагрузка не должна снова включать кнопку: сервер всё равно
+        // ответит 409, но честнее показать блокировку сразу.
+        saveProjectSession({ ...session, assignment: { ...assignment, locked: true } });
+      }
 
       setSubmitState({
         busy: false,
         message:
           tests.length > 0
-            ? `Работа сдана: ${files.length} файлов, скрытые тесты ${passed}/${tests.length}.`
-            : `Работа сдана: ${files.length} файлов. Повторная сдача перезапишет решение.`,
+            ? `Работа сдана: ${files.length} файлов, скрытые тесты ${passed}/${tests.length}.` +
+              (locked ? " Повторная сдача запрещена преподавателем." : "")
+            : `Работа сдана: ${files.length} файлов.` +
+              (locked ? " Повторная сдача запрещена преподавателем." : " Повторная сдача перезапишет решение."),
         error: false,
         tests,
       });
@@ -258,7 +276,7 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
         tests: [],
       });
     }
-  }, [assignment, ide, session.sessionId]);
+  }, [assignment, ide, session]);
 
   const handleBuild = useCallback(() => {
     setCenterTab("preview");
@@ -428,6 +446,7 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
           <p className="min-w-0 text-xs leading-5">
             Задание: <span className="font-medium">{assignment.title}</span> · {assignment.className} ·{" "}
             {assignment.allowCreateFiles ? "новые файлы разрешены" : "только существующие файлы"}
+            {submissionLocked ? " · работа принята, пересдача запрещена" : ""}
           </p>
           <div className="flex min-w-0 items-center gap-3">
             {submitState.message ? (
@@ -444,9 +463,9 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
             <Button
               size="sm"
               onClick={() => void handleSubmit()}
-              disabled={submitState.busy || ide.files.length === 0}
+              disabled={submitState.busy || ide.files.length === 0 || submissionLocked}
             >
-              {submitState.busy ? "Сдаю…" : "Сдать задание"}
+              {submissionLocked ? "Сдано" : submitState.busy ? "Сдаю…" : "Сдать задание"}
             </Button>
           </div>
         </div>

@@ -12,7 +12,7 @@ import {
 
 /** 2026-12-11T20:00:00Z: до сброса 4 часа. */
 const NOW = Date.UTC(2026, 11, 11, 20, 0, 0);
-const LIMITS = { free: 1_000, pro: 5_000 };
+const LIMITS = { free: 1_000, pro: 5_000, generator: 5_000 };
 
 afterEach(() => {
   vi.unstubAllEnvs();

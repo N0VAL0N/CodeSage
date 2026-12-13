@@ -62,11 +62,32 @@ export interface RawDomNode {
   attrs?: Record<string, string>;
 }
 
+export type DeviceMode = 'desktop' | 'mobile';
+
+export interface DeviceProfile {
+  id: DeviceMode;
+  label: string;
+  /** Ширина iframe: media queries предпросмотра реагируют именно на неё. */
+  width: number | null;
+  height: number | null;
+}
+
+export const DEVICE_PROFILES: Record<DeviceMode, DeviceProfile> = {
+  desktop: { id: 'desktop', label: 'Desktop', width: null, height: null },
+  mobile: { id: 'mobile', label: 'Mobile · 390×844', width: 390, height: 844 },
+};
+
+export function isDeviceMode(value: unknown): value is DeviceMode {
+  return value === 'desktop' || value === 'mobile';
+}
+
 export interface SnapshotPayload {
   nodes: RawDomNode[];
   total: number;
   truncated: boolean;
   lang?: string;
+  /** Фактический viewport iframe: агент видит, в каком режиме снят DOM. */
+  viewport?: { width: number; height: number };
 }
 
 export const SNAPSHOT_MAX_NODES = 400;
