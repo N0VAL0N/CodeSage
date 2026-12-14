@@ -17,13 +17,13 @@
 
 ## 2. Текущее состояние
 
-**Стек:** Next.js 16.5.1 (App Router, Turbopack, React 19.3), Tailwind v4, shadcn `base-vega` на `@base-ui/react`, `lucide-react`, Drizzle ORM + Neon (`neon-http`), Vitest. Тестов — 67 файлов / 484.
+**Стек:** Next.js 16.5.1 (App Router, Turbopack, React 19.3), Tailwind v4, shadcn `base-vega` на `@base-ui/react`, `lucide-react`, Drizzle ORM + Neon (`neon-http`), Vitest. Тестов — 69 файлов / 498.
 
 **Работает:**
 - [x] Маркетинг: `/`, `/how-it-works`, `/security`, `/pricing`, `/business` — полный RU-контент.
 - [x] Приложение: `/home` (проекты, классы, аккаунт), `/projects` (список проектов), `/project` (воркспейс: полный из трёх панелей или минималистичный `MinimalWorkspace`), `/project/new`, `/classes` (список групп), `/classes/[id]` (обзор, роли, 3 последних задания), `/classes/[id]/assignments`, `/classes/[id]/assignments/new`, `/classes/[id]/reports`, `/profile`, `/settings`, `/app` (маршрут), `/tasks[/id][/solve]`, `/tasks/generated/[id]/solve`.
 - [x] Вход: `/login`, `/register`, серверные сессии `sessions`, `users.password_hash` / `users.plan`, активация ключа вуза из аккаунта.
-- [x] Агент: инструменты (`read_file`, `search_code`, `create_file`, терминал, git, предпросмотр), четыре контура как данные, диффы «Применить / Отклонить», DOM-агент (план-harness).
+- [x] Агент: инструменты (`read_file`, `search_code`, `create_file`, терминал, git, предпросмотр), два контура как данные («Разработка» и «Наставник»), диффы «Применить / Отклонить» / живое применение по потоку, настройки автономности `agent-settings` с подтверждением команд и изменяющих инструментов, DOM-агент (план-harness).
 - [x] Стрим агента: SSE `/api/agent/chat` (`stream: true`), первый токен сразу, «Стоп» и «Повторить», tool calls собираются из дельт; квота списывается один раз по `usage`.
 - [x] Чекпоинты: авто-коммит перед агентом и правкой, откат к коммиту из «Истории» (файлы восстанавливаются, добавленные после — удаляются); тест «плохой патч → откат → файл как был».
 - [x] Создание проекта с нуля: модалка на `/project/new`, шаблоны React+TS / TS / JS, тот же анализ и маскер, начальный чекпоинт; в React-шаблоне есть `src/styles.css` и реальный CSS-импорт.
@@ -131,7 +131,7 @@ commercial-safe: `npm run licenses:check` падает только на GPL/AGP
 |---|---|---|
 | Платёжный провайдер с СБП | блок 28 | открыт |
 | RF-only LLM как обязательный режим | блоки 21–23 | открыт |
-| Файловое хранилище для `dev_team` | блок 23 | открыт |
+| Файловое хранилище для B2B-организаций | блок 23 | открыт |
 | Токен git: OAuth GitHub App или PAT в KV | блок 19 | открыт |
 | Плагины/IDE-обвязка: расширение VS Code или CLI | после блока 20 | открыт |
 | Стоимость облачных прогонов e2e | блок 27 | открыт |
@@ -178,7 +178,8 @@ commercial-safe: `npm run licenses:check` падает только на GPL/AGP
 | 18. Чекпоинты и откат | закрыт | — | `ensureCheckpoint` перед агентом/правкой, `GitEngine.restore`, кнопка «откатить», тест «плохой патч → откат» |
 | Проект с нуля | закрыт | — | модалка на `/project/new`, шаблоны React+TS/TS/JS, тот же анализ и начальный чекпоинт |
 | Форматы и CSS | закрыт | `ddfe3c5` | реестр `formats.ts`, импорт без потери стилей, `.env` не импортируется, `{ js, css }` и `<style>` в предпросмотре |
-| Минималистичный режим, tutor-only, сворачиваемый вывод | закрыт | — | `MinimalWorkspace` + `workspace-mode`, агент отключён в `learn_with_teacher`/задании, наставник с 3-й попытки даёт код текстом, reasoning/шаги в `<details>`, markdown-рендер |
+| Минималистичный режим, tutor-only, сворачиваемый вывод | закрыт | `e1a25aa` | `MinimalWorkspace` + `workspace-mode`, агент отключён в `learn_with_teacher`/задании, наставник с 3-й попытки даёт код текстом, reasoning/шаги в `<details>`, markdown-рендер |
+| Редактор в минимализме, два контура, настройки агента, живые правки | закрыт | — | `MinimalEditorDock` слева с файлами и git-ветками, только «Разработка»/«Наставник» (`label` без смены промпта), `agent-settings` + `ToolApprovalList`, потоковый `PatchStreamTracker` → `onPatch` → `ide.syncEngine` |
 | 25. Classroom (полный) | закрыт | — | анти-чит-снимок, история попыток в `report.attempts`, экспорт CSV/JSON |
 | 29. Редактор как продукт | запланирован | — | вкладки, go-to-definition, форматирование, diff-редактор, поиск/замена, мобильное редактирование |
 | 30. Strict MIT-only | решение отложено | — | замена Apache/ISC/MPL/LGPL-зависимостей; сейчас commercial-safe + `licenses:check` |

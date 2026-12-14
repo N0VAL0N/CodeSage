@@ -4,6 +4,7 @@ import { executeIdeTool, type ToolScope } from '../../ide/tools/executor';
 import { checkAssignmentFileAccess } from '../../classes/assignment-logic';
 import { parseAIResponse } from '../diff/parser';
 import { applyPatch } from '../diff/applier';
+import { PatchStreamTracker, patchKey } from '../diff/stream';
 import {
   COMPACT_TRIGGER,
   buildCompacted,
@@ -51,6 +52,29 @@ export interface AgentToolEvent {
   kind: 'tool' | 'patch';
   name: string;
   detail: string;
+}
+
+/** Вызов инструмента, который можно попросить подтвердить у пользователя. */
+export interface AgentToolCall {
+  name: string;
+  args: Record<string, unknown>;
+}
+
+/**
+ * Событие по конкретному патчу: пришло из потока или из итогового разбора.
+ * `applied: true` — патч уже записан в песочницу (живое изменение кода).
+ */
+export interface AgentPatchEvent {
+  patch: CodePatch;
+  filePath: string;
+  applied: boolean;
+  ok: boolean;
+  error?: string;
+}
+
+interface LivePatchApplication {
+  patch: CodePatch;
+  outcome: AppliedPatch;
 }
 
 /** Текущий шаг общего плана, который подмешивается к формулировке задачи. */
@@ -122,6 +146,10 @@ export interface AgentRunnerOptions {
    * парсит строки журнала.
    */
   onTool?: (event: AgentToolEvent) => void;
+  /** Живое изменение файла: патч применён по мере потока или предложен человеку. */
+  onPatch?: (event: AgentPatchEvent) => void;
+  /** Подтверждение инструмента: false — вызов отклонён пользователем. */
+  approveTool?: (call: AgentToolCall) => Promise<boolean> | boolean;
   /**
    * Хеш плана сессии. Уходит на сервер вместе с запросом: он ничего не меняет
    * в промпте (кэш-префикс на месте), но сервер помнит, к какому плану
@@ -173,6 +201,44 @@ function prepareHistory(messages: AgentMessage[]): AgentMessage[] {
   return compactLocally(deduped);
 }
 
+/** Применяет один патч к VFS песочницы и рассказывает об этом в лог. */
+async function applyOnePatch(
+  engine: CodeSageEngine,
+  patch: CodePatch,
+  onChunk: (text: string) => void,
+  onTool?: (event: AgentToolEvent) => void,
+  scope?: ToolScope,
+): Promise<AppliedPatch> {
+  const filePath = patch.filePath ?? DEFAULT_PATCH_FILE;
+
+  // Режим задания: патч вне файлов задания не применяем и говорим почему.
+  if (scope) {
+    const verdict = checkAssignmentFileAccess(filePath, scope, 'write');
+    if (!verdict.ok) {
+      notifyTool({ kind: 'patch', name: filePath, detail: verdict.error }, onTool, onChunk);
+      return { filePath, ok: false, error: verdict.error };
+    }
+  }
+
+  const source = engine.readFileSync(filePath);
+
+  if (source === null) {
+    const error = `файл ${filePath} не найден в песочнице`;
+    notifyTool({ kind: 'patch', name: filePath, detail: error }, onTool, onChunk);
+    return { filePath, ok: false, error };
+  }
+
+  try {
+    await engine.writeFile(filePath, applyPatch(source, patch));
+    notifyTool({ kind: 'patch', name: filePath, detail: 'применён' }, onTool, onChunk);
+    return { filePath, ok: true };
+  } catch (error: unknown) {
+    const message = toMessage(error);
+    notifyTool({ kind: 'patch', name: filePath, detail: message }, onTool, onChunk);
+    return { filePath, ok: false, error: message };
+  }
+}
+
 /** Применяет патчи модели к VFS песочницы и рассказывает об этом в лог. */
 async function applyPatches(
   engine: CodeSageEngine,
@@ -180,43 +246,20 @@ async function applyPatches(
   onChunk: (text: string) => void,
   onTool?: (event: AgentToolEvent) => void,
   scope?: ToolScope,
+  onPatch?: (event: AgentPatchEvent) => void,
 ): Promise<AppliedPatch[]> {
   const applied: AppliedPatch[] = [];
 
   for (const patch of patches) {
-    const filePath = patch.filePath ?? DEFAULT_PATCH_FILE;
-
-    // Режим задания: патч вне файлов задания не применяем и говорим почему.
-    if (scope) {
-      const verdict = checkAssignmentFileAccess(filePath, scope, 'write');
-      if (!verdict.ok) {
-        applied.push({ filePath, ok: false, error: verdict.error });
-        notifyTool({ kind: 'patch', name: filePath, detail: verdict.error }, onTool, onChunk);
-        continue;
-      }
-    }
-
-    const source = engine.readFileSync(filePath);
-
-    if (source === null) {
-      const error = `файл ${filePath} не найден в песочнице`;
-      applied.push({ filePath, ok: false, error });
-      notifyTool({ kind: 'patch', name: filePath, detail: error }, onTool, onChunk);
-      continue;
-    }
-
-    try {
-      await engine.writeFile(filePath, applyPatch(source, patch));
-      applied.push({ filePath, ok: true });
-      notifyTool({ kind: 'patch', name: filePath, detail: 'применён' }, onTool, onChunk);
-    } catch (error: unknown) {
-      applied.push({ filePath, ok: false, error: toMessage(error) });
-      notifyTool(
-        { kind: 'patch', name: filePath, detail: toMessage(error) },
-        onTool,
-        onChunk,
-      );
-    }
+    const outcome = await applyOnePatch(engine, patch, onChunk, onTool, scope);
+    onPatch?.({
+      patch,
+      filePath: outcome.filePath,
+      applied: true,
+      ok: outcome.ok,
+      ...(outcome.error ? { error: outcome.error } : {}),
+    });
+    applied.push(outcome);
   }
 
   return applied;
@@ -240,6 +283,43 @@ async function runTool(
   return executeIdeTool(call.name, call.args, engine, scope);
 }
 
+interface FinishWithTextOptions {
+  /** В SSE-режиме текст уже пришёл в onChunk по кускам: второй раз не дублируем. */
+  emitText?: boolean;
+  /** Патчи, уже применённые по мере потока: их не пишем повторно. */
+  live?: readonly LivePatchApplication[];
+  onPatch?: (event: AgentPatchEvent) => void;
+}
+
+/** Сопоставляет потоковые патчи с итоговым разбором текста (по одному на блок). */
+function consumeLivePatches(
+  patches: readonly CodePatch[],
+  live: readonly LivePatchApplication[],
+): { remaining: CodePatch[]; matched: AppliedPatch[]; unmatched: LivePatchApplication[] } {
+  const queues = new Map<string, LivePatchApplication[]>();
+  for (const item of live) {
+    const key = patchKey(item.patch, DEFAULT_PATCH_FILE);
+    const queue = queues.get(key);
+    if (queue) queue.push(item);
+    else queues.set(key, [item]);
+  }
+
+  const remaining: CodePatch[] = [];
+  const matched: AppliedPatch[] = [];
+
+  for (const patch of patches) {
+    const queue = queues.get(patchKey(patch, DEFAULT_PATCH_FILE));
+    const entry = queue?.shift();
+    if (entry) matched.push(entry.outcome);
+    else remaining.push(patch);
+  }
+
+  const unmatched: LivePatchApplication[] = [];
+  for (const queue of queues.values()) unmatched.push(...queue);
+
+  return { remaining, matched, unmatched };
+}
+
 /**
  * Финальный текст модели: патчи из него разбираем по тем же правилам, что и в
  * обычном раунде. Вынесено отдельно, потому что этот путь используют и обычный
@@ -254,8 +334,9 @@ async function finishWithText(
   extra: { budget?: BudgetState; usage?: AgentUsage } = {},
   onTool?: (event: AgentToolEvent) => void,
   scope?: ToolScope,
-  emitText = true,
+  options: FinishWithTextOptions = {},
 ): Promise<AgentRunResult> {
+  const { emitText = true, live = [], onPatch } = options;
   const parsed = parseAIResponse(text);
 
   // В SSE-режиме текст уже пришёл в onChunk по кускам: второй раз не дублируем.
@@ -283,7 +364,14 @@ async function finishWithText(
     );
   }
 
-  if (patches.length === 0) return { text: parsed.text, applied: [], patches: [], ...extra };
+  if (patches.length === 0) {
+    return {
+      text: parsed.text,
+      applied: live.map((item) => item.outcome),
+      patches: live.map((item) => item.patch),
+      ...extra,
+    };
+  }
 
   // Контур «с преподавателем»: патч — предложение студенту, а не готовое изменение.
   if (profile.fileAccess === 'suggest') {
@@ -313,10 +401,15 @@ async function finishWithText(
     return { text: parsed.text, applied: [], patches, ...extra };
   }
 
+  const consumed = consumeLivePatches(patches, live);
+  const appliedNow = await applyPatches(engine, consumed.remaining, onChunk, onTool, scope, onPatch);
+  const unmatchedPatches = consumed.unmatched.map((item) => item.patch);
+  const unmatchedApplied = consumed.unmatched.map((item) => item.outcome);
+
   return {
     text: parsed.text,
-    applied: await applyPatches(engine, patches, onChunk, onTool, scope),
-    patches,
+    applied: [...consumed.matched, ...appliedNow, ...unmatchedApplied],
+    patches: [...patches, ...unmatchedPatches],
     ...extra,
   };
 }
@@ -332,6 +425,8 @@ export async function runAgent({
   patchMode = 'apply',
   onThinking,
   onTool,
+  onPatch,
+  approveTool,
   planHash,
   planStep,
   assignment,
@@ -342,6 +437,13 @@ export async function runAgent({
   const scope: ToolScope | undefined = assignment
     ? { allowCreateFiles: assignment.allowCreateFiles, allowedPaths: assignment.allowedPaths }
     : undefined;
+  // Живое применение: только когда контур разрешает правки и включён режим apply.
+  const liveApply = patchMode === 'apply' && profile.fileAccess !== 'suggest';
+  const liveApplied: LivePatchApplication[] = [];
+  const liveResult = () => ({
+    applied: liveApplied.map((item) => item.outcome),
+    patches: liveApplied.map((item) => item.patch),
+  });
 
   let messages: AgentMessage[] = [
     ...buildSystemMessages(payload.cachePrefix, profile),
@@ -393,6 +495,40 @@ export async function runAgent({
   for (;;) {
     messages = prepareHistory(messages);
 
+    // Потоковый разбор: как только очередной SEARCH/REPLACE-блок закрылся,
+    // применяем его в VFS и сразу отдаём интерфейсу событие для редактора.
+    const tracker = new PatchStreamTracker();
+    let liveQueue = Promise.resolve();
+    const handleText = (chunk: string) => {
+      onChunk(chunk);
+      if (!liveApply || !chunk) return;
+
+      const fresh = tracker.push(chunk);
+      if (fresh.length === 0) return;
+
+      liveQueue = liveQueue.then(async () => {
+        for (const patch of fresh) {
+          if (signal?.aborted) break;
+          if (
+            scope &&
+            !checkAssignmentFileAccess(patch.filePath ?? DEFAULT_PATCH_FILE, scope, 'write').ok
+          ) {
+            continue;
+          }
+
+          const outcome = await applyOnePatch(engine, patch, onChunk, onTool, scope);
+          liveApplied.push({ patch, outcome });
+          onPatch?.({
+            patch,
+            filePath: outcome.filePath,
+            applied: true,
+            ok: outcome.ok,
+            ...(outcome.error ? { error: outcome.error } : {}),
+          });
+        }
+      });
+    };
+
     const data = await requestAgent(messages, {
       sessionId,
       contour: profile.id,
@@ -400,9 +536,10 @@ export async function runAgent({
       assignmentId: assignment?.id,
       signal,
       // Живой текст: пользователь видит ответ до конца раунда.
-      onText: onChunk,
+      onText: handleText,
       onReasoning: onThinking,
     });
+    await liveQueue;
     if (data.budget) budget = data.budget;
     collectUsage(data.usage);
     // JSON-фолбэк без SSE: reasoning приходит одним полем в ответе.
@@ -412,8 +549,7 @@ export async function runAgent({
     if (data.stopped) {
       return {
         text: data.content ?? '',
-        applied: [],
-        patches: [],
+        ...liveResult(),
         budget,
         usage,
         stopped: true,
@@ -436,7 +572,7 @@ export async function runAgent({
         { budget, usage },
         onTool,
         scope,
-        !data.streamed,
+        { emitText: !data.streamed, live: liveApplied, onPatch },
       );
     }
 
@@ -464,8 +600,7 @@ export async function runAgent({
       if (report.stopped) {
         return {
           text: report.content ?? '',
-          applied: [],
-          patches: [],
+          ...liveResult(),
           budget,
           usage,
           stopped: true,
@@ -481,7 +616,7 @@ export async function runAgent({
         { budget, usage },
         onTool,
         scope,
-        !report.streamed,
+        { emitText: !report.streamed, live: liveApplied, onPatch },
       );
     }
 
@@ -497,6 +632,35 @@ export async function runAgent({
     });
 
     for (const call of toolCalls) {
+      // Неразрешённый контуром инструмент не спрашиваем у пользователя: движок
+      // сам вернёт модели отказ. Подтверждение нужно только для валидных вызовов.
+      const allowed = isToolAllowed(profile, call.name);
+      const approved =
+        allowed && approveTool
+          ? await approveTool({ name: call.name, args: call.args })
+          : true;
+
+      if (signal?.aborted) {
+        return {
+          text: '',
+          ...liveResult(),
+          budget,
+          usage,
+          stopped: true,
+        };
+      }
+
+      if (!approved) {
+        const denied = `Пользователь отклонил инструмент ${call.name}. Не вызывай его снова без явной просьбы.`;
+        notifyTool(
+          { kind: 'tool', name: call.name, detail: 'отклонён пользователем' },
+          onTool,
+          onChunk,
+        );
+        messages.push({ role: 'tool', tool_call_id: call.id, content: denied });
+        continue;
+      }
+
       const result = await runTool(profile, call, engine, scope);
       notifyTool({ kind: 'tool', name: call.name, detail: result }, onTool, onChunk);
       messages.push({ role: 'tool', tool_call_id: call.id, content: result });

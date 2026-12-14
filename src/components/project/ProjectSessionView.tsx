@@ -591,6 +591,10 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
           tutorOnly={tutorOnly}
           step={plan.step}
           attempt={chat.attempt}
+          activePath={activePath}
+          isBooting={isBooting}
+          editorReadOnly={isMobile}
+          onSelectFile={handleSelectFile}
           onOpenPalette={() => setPaletteOpen(true)}
           onResetSession={handleReset}
           onSwitchToFull={() => saveWorkspaceMode("full")}

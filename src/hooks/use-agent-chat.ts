@@ -6,6 +6,12 @@ import type { ChatItem } from "@/components/chat/ChatMessages";
 import type { PatchStatus } from "@/components/project/DiffCard";
 import type { IdeEngineApi } from "@/hooks/use-ide-engine";
 import type { UsageEntry } from "@/hooks/use-mentor-chat";
+import {
+  getAgentSettingsSnapshot,
+  getServerAgentSettingsSnapshot,
+  requiresToolApproval,
+  subscribeAgentSettings,
+} from "@/lib/client/agent-settings";
 import { appendAgentTurn } from "@/lib/client/agent-report";
 import {
   advanceAgentPlan,
@@ -39,8 +45,9 @@ import type { SubmissionEventEntry } from "@/lib/classes/test-results";
 import type { BudgetState } from "@/lib/core/agent/budget";
 import type { AgentMessage } from "@/lib/core/agent/history";
 import { PLAN_NODE_IDS, planDigest, planProgressOf } from "@/lib/core/agent/planner";
-import { runAgent, type AgentToolEvent } from "@/lib/core/agent/runner";
+import { runAgent, type AgentToolCall, type AgentToolEvent } from "@/lib/core/agent/runner";
 import { buildContext } from "@/lib/core/context/builder";
+import { patchKey } from "@/lib/core/diff/stream";
 import { patchSummary, toPatchViews, type PatchView } from "@/lib/core/diff/view";
 import type { AssignmentPolicy, ContourId } from "@/lib/core/profiles";
 import type { CodePatch, PlanStep } from "@/lib/core/types";
@@ -48,6 +55,20 @@ import type { CodePatch, PlanStep } from "@/lib/core/types";
 /** Патч без пути в ответе модели применяется к точке входа — как и в runAgent. */
 const DEFAULT_PATCH_FILE = "src/App.tsx";
 const USAGE_LOG_LIMIT = 12;
+
+/** Инструменты, после которых файлы или git могли измениться вне редактора. */
+const MUTATING_TOOL_NAMES: ReadonlySet<string> = new Set([
+  "create_file",
+  "run_terminal_command",
+  "git_init",
+  "git_commit",
+]);
+
+export interface AgentApprovalRequest {
+  id: string;
+  name: string;
+  args: Record<string, unknown>;
+}
 
 export interface PatchEntry {
   view: PatchView;
@@ -95,6 +116,15 @@ export function useAgentChat({
   const [totals, setTotals] = useState<Usage>(emptyUsage);
   const [usageLog, setUsageLog] = useState<UsageEntry[]>([]);
   const [lastPrompt, setLastPrompt] = useState<string | null>(null);
+  const [approvals, setApprovals] = useState<AgentApprovalRequest[]>([]);
+
+  // Настройки автономности — внешний стор: переключатель в /settings сразу
+  // меняет поведение следующего запуска без перезагрузки страницы.
+  const settings = useSyncExternalStore(
+    subscribeAgentSettings,
+    getAgentSettingsSnapshot,
+    getServerAgentSettingsSnapshot,
+  );
 
   // План — внешний стор: его обновляет этот хук, а читает канвас.
   const getPlanSnapshot = useCallback(() => getWorkPlanSnapshot(sessionId), [sessionId]);
@@ -117,6 +147,12 @@ export function useAgentChat({
   const seqRef = useRef(0);
   const eventSeqRef = useRef(0);
   const requestSeqRef = useRef(0);
+  const approvalSeqRef = useRef(0);
+  const patchSeqRef = useRef(0);
+  /** Разрешения ожидающих подтверждений: id → resolve(boolean). */
+  const approvalResolversRef = useRef(new Map<string, (allow: boolean) => void>());
+  /** Ключи патчей, уже пришедших потоковыми событиями в этом ходе. */
+  const livePatchKeysRef = useRef<string[]>([]);
   // «Стоп» обрывает fetch и поток модели; «Повторить» повторяет последний запрос.
   const abortRef = useRef<AbortController | null>(null);
   // Шаги текущего хода: уходят в отчёт преподавателю вместе с запросом и ответом.
@@ -163,6 +199,33 @@ export function useAgentChat({
     setItems((previous) => previous.map((item) => (item.id === agentId ? patch(item) : item)));
   }, []);
 
+  const resolveApproval = useCallback((id: string, allow: boolean) => {
+    const resolver = approvalResolversRef.current.get(id);
+    if (!resolver) return;
+
+    approvalResolversRef.current.delete(id);
+    setApprovals((previous) => previous.filter((item) => item.id !== id));
+    resolver(allow);
+  }, []);
+
+  const requestApproval = useCallback((call: AgentToolCall): Promise<boolean> => {
+    return new Promise<boolean>((resolve) => {
+      const id = `approval-${(approvalSeqRef.current += 1)}`;
+      approvalResolversRef.current.set(id, resolve);
+      setApprovals((previous) => [...previous, { id, name: call.name, args: call.args }]);
+    });
+  }, []);
+
+  /** Отклоняет все ожидающие подтверждения: «Стоп» не должен оставлять их висеть. */
+  const clearApprovals = useCallback(() => {
+    if (approvalResolversRef.current.size === 0) return;
+
+    const pending = [...approvalResolversRef.current.values()];
+    approvalResolversRef.current.clear();
+    setApprovals([]);
+    for (const resolve of pending) resolve(false);
+  }, []);
+
   const submit = useCallback(
     async (raw: string) => {
       const text = raw.trim();
@@ -170,6 +233,7 @@ export function useAgentChat({
 
       // Новый ход — новый набор шагов: иначе отчёт склеит чужие инструменты.
       turnEventsRef.current = [];
+      livePatchKeysRef.current = [];
 
       // В режиме задания оффтоп и инъекции отбиваем до платного запроса.
       // Сервер делает ту же проверку — клиентская нужна для мгновенного ответа.
@@ -285,11 +349,41 @@ export function useAgentChat({
               ...item,
               thinking: (item.thinking ?? "") + chunk,
             })),
+          onPatch: (event) => {
+            if (!event.applied) return;
+
+            livePatchKeysRef.current.push(patchKey(event.patch, DEFAULT_PATCH_FILE));
+            const [baseView] = toPatchViews([event.patch], DEFAULT_PATCH_FILE);
+            if (!baseView) return;
+
+            const view: PatchView = {
+              ...baseView,
+              id: `${baseView.filePath}#${(patchSeqRef.current += 1)}`,
+            };
+            setPatches((previous) => [
+              ...previous,
+              {
+                view,
+                patch: event.patch,
+                status: event.ok ? "applied" : "failed",
+                ...(event.error ? { error: event.error } : {}),
+              },
+            ]);
+
+            // Патч уже записан в VFS движком: редактор и дерево файлов
+            // перечитывают состояние сразу, как в Cline/Cursor.
+            void ide.syncEngine();
+            if (event.ok) advanceWorkPlan(sessionId, PLAN_NODE_IDS.fix, true);
+          },
           onTool: (event: AgentToolEvent) => {
             turnEventsRef.current.push({
               name: event.kind === "tool" ? event.name : `patch:${event.name}`,
               detail: event.detail,
             });
+
+            if (event.kind === "tool" && MUTATING_TOOL_NAMES.has(event.name)) {
+              void ide.syncEngine();
+            }
 
             appendToAgent(agentId, (item) => {
               // Текст раунда, после которого модель позвала инструмент, —
@@ -335,9 +429,13 @@ export function useAgentChat({
                 },
               }
             : {}),
+          approveTool: (call) => {
+            if (!requiresToolApproval(call.name, settings)) return true;
+            return requestApproval(call);
+          },
           contour,
           sessionId,
-          patchMode: "propose",
+          patchMode: settings.autoApproveEdits ? "apply" : "propose",
           signal: controller.signal,
           ...(assignment ? { assignment } : {}),
         });
@@ -379,15 +477,38 @@ export function useAgentChat({
           setUsageLog((previous) => [...previous, entry].slice(-USAGE_LOG_LIMIT));
         }
 
+        // Патчи, уже пришедшие потоковыми событиями, не дублируем: в очередь
+        // попадают только те, что ждут решения человека (режим propose).
+        const remainingLive = new Map<string, number>();
+        for (const key of livePatchKeysRef.current) {
+          remainingLive.set(key, (remainingLive.get(key) ?? 0) + 1);
+        }
+
         const views = toPatchViews(result.patches, DEFAULT_PATCH_FILE);
         const proposed: PatchEntry[] = [];
         result.patches.forEach((patch, index) => {
+          const key = patchKey(patch, DEFAULT_PATCH_FILE);
+          const left = remainingLive.get(key) ?? 0;
+          if (left > 0) {
+            remainingLive.set(key, left - 1);
+            return;
+          }
+
           const view = views[index];
-          if (view) proposed.push({ view, patch, status: "pending" });
+          if (view) {
+            proposed.push({
+              view: { ...view, id: `${view.filePath}#${(patchSeqRef.current += 1)}` },
+              patch,
+              status: "pending",
+            });
+          }
         });
 
         if (proposed.length > 0) {
           setPatches((previous) => [...previous, ...proposed]);
+          void ide.refreshGit();
+        } else if (livePatchKeysRef.current.length > 0) {
+          ide.persist("правки агента");
           void ide.refreshGit();
         }
 
@@ -451,10 +572,26 @@ export function useAgentChat({
         });
       } finally {
         abortRef.current = null;
+        clearApprovals();
         setIsRunning(false);
       }
     },
-    [appendToAgent, assignment, contour, enabled, globalPlan, ide, isRunning, policyMd, sessionId, skeletonText, step],
+    [
+      appendToAgent,
+      assignment,
+      clearApprovals,
+      contour,
+      enabled,
+      globalPlan,
+      ide,
+      isRunning,
+      policyMd,
+      requestApproval,
+      sessionId,
+      settings,
+      skeletonText,
+      step,
+    ],
   );
 
   const apply = useCallback(
@@ -516,22 +653,25 @@ export function useAgentChat({
 
   const stop = useCallback(() => {
     abortRef.current?.abort();
-  }, []);
+    clearApprovals();
+  }, [clearApprovals]);
 
   const reset = useCallback(() => {
     abortRef.current?.abort();
+    clearApprovals();
     setItems([]);
     setPatches([]);
     setError(null);
     historyRef.current = [];
     setMemoryCount(0);
     setLastPrompt(null);
+    livePatchKeysRef.current = [];
     // «Новая задача» — чистая память и чистый план: старое облако этой сессии
     // больше не нужно, канвас не должен показывать прошлый маршрут.
     clearWorkPlan(sessionId);
     void resetAgentPlan(sessionId);
     void clearRemoteHistory(sessionId);
-  }, [sessionId]);
+  }, [clearApprovals, sessionId]);
 
   const activePlanProgress = globalPlan?.progress ?? planProgress;
   const planLabel = activePlanProgress
@@ -552,6 +692,9 @@ export function useAgentChat({
     lastPrompt,
     planProgress,
     planLabel,
+    settings,
+    approvals,
+    resolveApproval,
     summary: patchSummary(patches.map((item) => item.view)),
     pendingCount: patches.filter((item) => item.status === "pending").length,
     submit,

@@ -63,6 +63,6 @@ describe('доступность агента', () => {
     expect(isTutorOnlyContext({ contour: 'dev_solo', assignmentId: 'a1' })).toBe(true);
     expect(isAgentAvailable({ contour: 'dev_solo', assignment: false })).toBe(true);
     expect(isAgentAvailable({ contour: 'dev_solo' })).toBe(true);
-    expect(isAgentAvailable({ contour: 'learn_solo' })).toBe(true);
+    expect(isAgentAvailable({ contour: 'learn_with_teacher' })).toBe(false);
   });
 });

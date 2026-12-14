@@ -22,9 +22,10 @@ const toolNames = (tools: readonly { function: { name: string } }[]) =>
 const CACHE_PREFIX = '=== PROJECT SKELETON ===\nfiles: 3';
 
 describe('реестр контуров', () => {
-  it('содержит ровно четыре контура, и каждый соответствует ContourId', () => {
-    expect(CONTOURS).toHaveLength(4);
+  it('содержит ровно два контура — разработку и наставника', () => {
+    expect(CONTOURS).toHaveLength(2);
     expect(CONTOURS.map((profile) => profile.id)).toEqual([...CONTOUR_IDS]);
+    expect(CONTOURS.map((profile) => profile.label)).toEqual(['Разработка', 'Наставник']);
   });
 
   it('ссылается только на существующие инструменты движка', () => {
@@ -51,7 +52,10 @@ describe('реестр контуров', () => {
     expect(getProfile('nope').id).toBe('dev_solo');
     expect(isContourId('nope')).toBe(false);
     expect(isContourId(42)).toBe(false);
-    expect(isContourId('learn_solo')).toBe(true);
+    expect(isContourId('dev_solo')).toBe(true);
+    expect(isContourId('learn_with_teacher')).toBe(true);
+    expect(isContourId('learn_solo')).toBe(false);
+    expect(isContourId('dev_team')).toBe(false);
   });
 });
 
@@ -65,10 +69,8 @@ describe('filterTools', () => {
     expect(tools).not.toContain('git_commit');
   });
 
-  it('в dev_solo и dev_team доступен полный набор', () => {
-    for (const contour of ['dev_solo', 'dev_team'] as const) {
-      expect(toolNames(filterTools(ideTools, getProfile(contour)))).toEqual([...ALL_TOOL_NAMES]);
-    }
+  it('в контуре разработки доступен полный набор', () => {
+    expect(toolNames(filterTools(ideTools, getProfile('dev_solo')))).toEqual([...ALL_TOOL_NAMES]);
   });
 
   it('isToolAllowed согласован с фильтром', () => {
@@ -104,14 +106,12 @@ describe('системный промпт контура', () => {
     expect(dev).toContain('git_commit');
   });
 
-  it('dev-контуры прямо разрешают писать код и не называют агента наставником', () => {
-    for (const contour of ['dev_solo', 'dev_team'] as const) {
-      const text = buildSystemInstruction(getProfile(contour));
+  it('контур разработки прямо разрешает писать код и не называет агента наставником', () => {
+    const text = buildSystemInstruction(getProfile('dev_solo'));
 
-      expect(text).toContain('Ты не наставник');
-      expect(text).toContain('не отказывайся писать код');
-      expect(text).toContain('файлы и патчи');
-    }
+    expect(text).toContain('Ты не наставник');
+    expect(text).toContain('не отказывайся писать код');
+    expect(text).toContain('файлы и патчи');
   });
 
   it('учебный контур по-прежнему запрещает готовый код', () => {
@@ -130,9 +130,9 @@ describe('системный промпт контура', () => {
   });
 
   it('внутри контура промпт не меняется, при смене контура — меняется', () => {
-    const first = JSON.stringify(buildSystemMessages(CACHE_PREFIX, getProfile('learn_solo')));
-    const second = JSON.stringify(buildSystemMessages(CACHE_PREFIX, getProfile('learn_solo')));
-    const other = JSON.stringify(buildSystemMessages(CACHE_PREFIX, getProfile('dev_team')));
+    const first = JSON.stringify(buildSystemMessages(CACHE_PREFIX, getProfile('dev_solo')));
+    const second = JSON.stringify(buildSystemMessages(CACHE_PREFIX, getProfile('dev_solo')));
+    const other = JSON.stringify(buildSystemMessages(CACHE_PREFIX, getProfile('learn_with_teacher')));
 
     expect(first).toBe(second);
     expect(first).not.toBe(other);
@@ -196,7 +196,7 @@ describe('enforceSystemMessages', () => {
   });
 
   it('порядок диалога и tool-сообщений не ломает', () => {
-    const profile = getProfile('dev_team');
+    const profile = getProfile('learn_with_teacher');
     const dialogue = [
       { role: 'user' as const, content: 'почини тест' },
       {

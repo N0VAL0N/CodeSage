@@ -2,14 +2,19 @@ import { VirtualFileSystem } from './vfs';
 import type { BuildResult } from './build-result';
 import { createPreviewHtml } from './runtime';
 import { runShellCommand } from './shell';
-import { GitEngine, type GitCommitInfo, type GitFileStatus } from './git-engine';
+import {
+  GitEngine,
+  type GitBranchInfo,
+  type GitCommitInfo,
+  type GitFileStatus,
+} from './git-engine';
 import { SymbolIndex, formatSymbolMatches, isIndexableFile } from './index/symbols';
 import { parseFileSymbolsOffThread } from './workers/symbols';
 import { bundleSources, type WasmSourceFile } from './workers/protocol';
 import { compileProjectInWorker, WasmWorkerError } from './workers/client';
 import type { IdeStatus, CommandResult } from './types';
 
-export type { GitCommitInfo, GitFileStatus };
+export type { GitBranchInfo, GitCommitInfo, GitFileStatus };
 
 function toMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -273,6 +278,21 @@ export class CodeSageEngine {
 
   async gitCommits(depth = 10): Promise<GitCommitInfo[]> {
     return this.getGit().log(depth);
+  }
+
+  /** Ветки локального репозитория песочницы: для панели «Редактор» в минимализме. */
+  async gitBranches(): Promise<GitBranchInfo> {
+    return this.getGit().branches();
+  }
+
+  async gitCreateBranch(name: string): Promise<CommandResult> {
+    const result = await this.getGit().createBranch(name);
+    return { exitCode: result.ok ? 0 : 1, output: result.message };
+  }
+
+  async gitCheckoutBranch(name: string): Promise<CommandResult> {
+    const result = await this.getGit().checkoutBranch(name);
+    return { exitCode: result.ok ? 0 : 1, output: result.message };
   }
 
 }

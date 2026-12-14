@@ -37,17 +37,19 @@ export function fileCommands(files: readonly string[], limit = 400): Command[] {
   }));
 }
 
-export function contourCommands(contours: ReadonlyArray<{ id: string; title: string }>): Command[] {
+export function contourCommands(
+  contours: ReadonlyArray<{ id: string; title: string; label?: string }>,
+): Command[] {
   return contours.map((contour) => ({
     id: `contour:${contour.id}`,
-    title: `Контур: ${contour.title}`,
+    title: `Контур: ${contour.label ?? contour.title}`,
     group: "Контур",
   }));
 }
 
 export function buildCommands(input: {
   files: readonly string[];
-  contours: ReadonlyArray<{ id: string; title: string }>;
+  contours: ReadonlyArray<{ id: string; title: string; label?: string }>;
   /** В учебном режиме команда «Перейти к агенту» не нужна. */
   allowAgent?: boolean;
 }): Command[] {

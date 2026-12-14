@@ -19,7 +19,12 @@ import {
   loadWorkspace,
   saveWorkspace,
 } from "@/lib/ide/persistence";
-import type { CodeSageEngine, GitCommitInfo, GitFileStatus } from "@/lib/ide/engine";
+import type {
+  CodeSageEngine,
+  GitBranchInfo,
+  GitCommitInfo,
+  GitFileStatus,
+} from "@/lib/ide/engine";
 import type { ProjectSourceFile } from "@/lib/client/project-source";
 import type { CommandResult, IdeStatus } from "@/lib/ide/types";
 
@@ -80,6 +85,10 @@ export function useIdeEngine() {
   const [folderName, setFolderName] = useState<string | null>(null);
   const [changes, setChanges] = useState<GitFileStatus[]>([]);
   const [commits, setCommits] = useState<GitCommitInfo[]>([]);
+  const [branchInfo, setBranchInfo] = useState<GitBranchInfo>({
+    current: "main",
+    branches: ["main"],
+  });
   /**
    * Номер изменения содержимого ФС. Редактор по нему понимает, что файл
    * изменился не его руками (например, применён дифф агента), и перечитывает буфер.
@@ -270,13 +279,28 @@ export function useIdeEngine() {
   }, [appendLog, ensureEngine]);
 
   const syncGit = useCallback(async (engine: CodeSageEngine) => {
-    const [nextChanges, nextCommits] = await Promise.all([
+    const [nextChanges, nextCommits, nextBranches] = await Promise.all([
       engine.gitChanges(),
       engine.gitCommits(),
+      engine.gitBranches(),
     ]);
     setChanges(nextChanges);
     setCommits(nextCommits);
+    setBranchInfo(nextBranches);
   }, []);
+
+  /**
+   * Синхронизация после внешней записи в движок (живой патч агента, create_file,
+   * команда терминала): дерево файлов, редактор и git-панели обновляются сразу.
+   */
+  const syncEngine = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+
+    syncFiles(engine);
+    setRevision((value) => value + 1);
+    void syncGit(engine);
+  }, [syncFiles, syncGit]);
 
   const refreshGit = useCallback(async () => {
     const engine = await ensureEngine();
@@ -310,6 +334,40 @@ export function useIdeEngine() {
       return result;
     },
     [appendLog, ensureEngine, persist, syncGit],
+  );
+
+  /** Создание ветки от HEAD; ветке нужен хотя бы один коммит. */
+  const createBranch = useCallback(
+    async (name: string): Promise<CommandResult> => {
+      const engine = await ensureEngine();
+      const result = await engine.gitCreateBranch(name);
+      appendLog(`git: ${result.output}`);
+      if (result.exitCode === 0) {
+        await syncGit(engine);
+        persist("новая ветка");
+      }
+      return result;
+    },
+    [appendLog, ensureEngine, persist, syncGit],
+  );
+
+  /** Переключение ветки: только на чистом дереве, иначе просим чекпоинт. */
+  const switchBranch = useCallback(
+    async (name: string): Promise<CommandResult> => {
+      const engine = await ensureEngine();
+      const result = await engine.gitCheckoutBranch(name);
+      appendLog(`git: ${result.output}`);
+      if (result.exitCode === 0) {
+        syncFiles(engine);
+        setRevision((value) => value + 1);
+        await syncGit(engine);
+        persist("переключение ветки");
+      } else {
+        await syncGit(engine);
+      }
+      return result;
+    },
+    [appendLog, ensureEngine, persist, syncFiles, syncGit],
   );
 
   /** Откат к чекпоинту: файлы возвращаются, добавленные после него — удаляются. */
@@ -400,6 +458,7 @@ export function useIdeEngine() {
     setSnapshotInfo(null);
     setChanges([]);
     setCommits([]);
+    setBranchInfo({ current: "main", branches: ["main"] });
     setRevision(0);
   }, []);
 
@@ -413,6 +472,7 @@ export function useIdeEngine() {
     folderName,
     changes,
     commits,
+    branchInfo,
     revision,
     bootstrap,
     persist,
@@ -420,7 +480,10 @@ export function useIdeEngine() {
     saveFolder,
     checkpoint,
     autoCheckpoint,
+    createBranch,
+    switchBranch,
     rollbackCheckpoint,
+    syncEngine,
     refreshGit,
     getEngine,
     setDomProbe,

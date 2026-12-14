@@ -17,7 +17,7 @@ export interface TutorOnlyContext {
 }
 
 export const TUTOR_ONLY_MESSAGE =
-  'В учебном режиме доступен только наставник: агент отключён.';
+  'Учебный режим: агент отключён, доступен только наставник.';
 
 export function isTutorOnlyContext({
   contour,

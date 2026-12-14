@@ -4,6 +4,13 @@ import { useCallback, useState, useSyncExternalStore } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
+  getAgentSettingsSnapshot,
+  getServerAgentSettingsSnapshot,
+  saveAgentSettings,
+  subscribeAgentSettings,
+  type AgentSettings,
+} from "@/lib/client/agent-settings";
+import {
   getContourSnapshot,
   getServerContourSnapshot,
   saveContour,
@@ -82,7 +89,37 @@ export function SettingsPanel() {
     getServerWorkspaceModeSnapshot,
   );
   const contour = useSyncExternalStore(subscribeContour, getContourSnapshot, getServerContourSnapshot);
+  const agentSettings = useSyncExternalStore(
+    subscribeAgentSettings,
+    getAgentSettingsSnapshot,
+    getServerAgentSettingsSnapshot,
+  );
   const projects = useSyncExternalStore(subscribeProjects, getProjectsSnapshot, getServerProjectsSnapshot);
+
+  const agentToggles: ReadonlyArray<{
+    key: keyof AgentSettings;
+    label: string;
+    description: string;
+  }> = [
+    {
+      key: "autoApproveEdits",
+      label: "Правки в файлах — сразу",
+      description:
+        "SEARCH/REPLACE-патчи применяются по мере ответа, и код меняется в редакторе в реальном времени. Выключи, чтобы агент только предлагал диффы с кнопкой «Применить».",
+    },
+    {
+      key: "autoApproveCommands",
+      label: "Команды терминала — без подтверждения",
+      description:
+        "Разрешает агенту выполнять run_terminal_command самому. Выключено — каждый вызов ждёт «Разрешить / Отклонить».",
+    },
+    {
+      key: "autoApproveTools",
+      label: "Остальные инструменты — без подтверждения",
+      description:
+        "Создание файлов, сборка предпросмотра и git-коммиты без вопроса. Чтение файлов, поиск и git status подтверждения не требуют никогда.",
+    },
+  ];
 
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -152,7 +189,7 @@ export function SettingsPanel() {
                   )}
                 >
                   <span className="flex flex-wrap items-baseline justify-between gap-2">
-                    <span className="text-sm font-medium">{profile.title}</span>
+                    <span className="text-sm font-medium">{profile.label}</span>
                     <span className="font-mono text-[11px] text-muted-foreground">
                       {profile.tools.length} инструментов · без лимита шагов
                     </span>
@@ -169,8 +206,41 @@ export function SettingsPanel() {
           })}
         </ul>
         <p className="mt-3 text-[11px] text-muted-foreground">
-          Сейчас выбран: {getProfile(contour).title}.
+          Сейчас выбран: {getProfile(contour).label}.
         </p>
+      </section>
+
+      <section className={CARD}>
+        <p className="text-sm font-medium">Настройки агента</p>
+        <p className="mt-1 text-xs leading-5 text-muted-foreground">
+          Что агент делает без подтверждения. Хранятся на этом устройстве в localStorage под ключом
+          agent-settings. Безопасные read-only инструменты разрешены всегда.
+        </p>
+        <ul className="mt-4 flex flex-col gap-3">
+          {agentToggles.map((option) => {
+            const enabled = agentSettings[option.key];
+
+            return (
+              <li key={option.key} className="flex items-start justify-between gap-4">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium">{option.label}</p>
+                  <p className="mt-1 text-xs leading-5 text-muted-foreground">{option.description}</p>
+                </div>
+                <Button
+                  size="sm"
+                  variant={enabled ? "default" : "outline"}
+                  aria-pressed={enabled}
+                  onClick={() =>
+                    saveAgentSettings({ [option.key]: !enabled } as Partial<AgentSettings>)
+                  }
+                  className="shrink-0"
+                >
+                  {enabled ? "Включено" : "Выключено"}
+                </Button>
+              </li>
+            );
+          })}
+        </ul>
       </section>
 
       <section className={CARD}>

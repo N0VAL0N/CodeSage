@@ -6,7 +6,9 @@ import { Code2, GitBranch, Home as HomeIcon } from "lucide-react";
 
 import { ChatMessages, type ChatItem } from "@/components/chat/ChatMessages";
 import { DiffCard } from "@/components/project/DiffCard";
+import { ToolApprovalList } from "@/components/project/ToolApprovalList";
 import { MinimalComposer } from "@/components/workspace/MinimalComposer";
+import { MinimalEditorDock } from "@/components/workspace/MinimalEditorDock";
 import { PreviewPane } from "@/components/workspace/PreviewPane";
 import { TerminalPane } from "@/components/workspace/TerminalPane";
 import type { AgentChatApi } from "@/hooks/use-agent-chat";
@@ -144,6 +146,10 @@ interface MinimalWorkspaceProps {
   tutorOnly: boolean;
   step: PlanStep | null;
   attempt?: MentorAttempt | null;
+  activePath: string;
+  isBooting: boolean;
+  editorReadOnly: boolean;
+  onSelectFile: (path: string) => void;
   onOpenPalette: () => void;
   onResetSession: () => void;
   onSwitchToFull: () => void;
@@ -182,6 +188,10 @@ export function MinimalWorkspace({
   tutorOnly,
   step,
   attempt,
+  activePath,
+  isBooting,
+  editorReadOnly,
+  onSelectFile,
   onOpenPalette,
   onResetSession,
   onSwitchToFull,
@@ -203,6 +213,7 @@ export function MinimalWorkspace({
   } = ide;
 
   const [panelOpen, setPanelOpen] = useState(true);
+  const [editorOpen, setEditorOpen] = useState(false);
   const [rightTab, setRightTab] = useState<RightTab>("changes");
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
@@ -280,6 +291,7 @@ export function MinimalWorkspace({
           onSelect: () => void checkpoint("Чекпоинт из минимального режима"),
         },
         { id: "reset-layout", label: "Сбросить раскладку", onSelect: resetLayout },
+        { id: "full-mode", label: "Полный режим воркспейса", onSelect: onSwitchToFull },
       ],
     },
     {
@@ -334,6 +346,7 @@ export function MinimalWorkspace({
 
   return (
     <div className="fixed inset-0 z-30 flex flex-col bg-background text-foreground">
+      <h1 className="sr-only">{session.name}</h1>
       <header
         ref={menuRef}
         className="flex h-12 shrink-0 items-center gap-1 border-b border-border/60 bg-background px-2 sm:px-3"
@@ -356,10 +369,16 @@ export function MinimalWorkspace({
 
         <button
           type="button"
-          onClick={onSwitchToFull}
+          onClick={() => setEditorOpen((open) => !open)}
           aria-label="Редактор"
-          title="Редактор (полный режим)"
-          className="flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          aria-pressed={editorOpen}
+          title="Редактор слева: файлы и ветки"
+          className={cn(
+            "flex size-8 items-center justify-center rounded-lg transition-colors",
+            editorOpen
+              ? "bg-foreground text-background"
+              : "text-muted-foreground hover:bg-muted hover:text-foreground",
+          )}
         >
           <Code2 className="size-4" />
         </button>
@@ -444,12 +463,29 @@ export function MinimalWorkspace({
       {banner ? <div className="shrink-0 border-b border-border/60 px-4 py-2">{banner}</div> : null}
 
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-        <main className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        {editorOpen ? (
+          <MinimalEditorDock
+            ide={ide}
+            activePath={activePath}
+            isBooting={isBooting}
+            readOnly={editorReadOnly}
+            onSelectFile={onSelectFile}
+            onOpenPalette={onOpenPalette}
+            onClose={() => setEditorOpen(false)}
+          />
+        ) : null}
+
+        <main
+          className={cn(
+            "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
+            editorOpen && "hidden lg:flex",
+          )}
+        >
           <div className="flex min-h-0 flex-1 flex-col items-center overflow-hidden px-4 pb-4 pt-6 sm:pt-10">
             <header className="w-full max-w-3xl shrink-0 text-center">
-              <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">
+              <h2 className="text-2xl font-semibold tracking-tight sm:text-3xl">
                 CodeSage <span className="text-muted-foreground">·</span> чем займёмся?
-              </h1>
+              </h2>
               <p className="mt-2 flex flex-wrap items-center justify-center gap-2 font-mono text-[11px] text-muted-foreground">
                 <span className="max-w-full truncate">{projectPath}</span>
                 <span aria-hidden="true">·</span>
@@ -468,7 +504,8 @@ export function MinimalWorkspace({
                   <div className="max-h-56 shrink-0 space-y-2 overflow-y-auto border-t border-border/60 px-3 py-2">
                     <div className="flex items-center justify-between gap-2">
                       <p className="text-[11px] font-medium">
-                        Предложенные правки · {agentChat.summary.files.length} файл(ов)
+                        Правки агента · {agentChat.summary.files.length} файл(ов)
+                        {agentChat.pendingCount === 0 ? " · применено" : ""}
                       </p>
                       <button
                         type="button"
@@ -504,6 +541,14 @@ export function MinimalWorkspace({
                 </p>
               ) : null}
 
+              {isAgentMode ? (
+                <ToolApprovalList
+                  approvals={agentChat.approvals}
+                  onResolve={agentChat.resolveApproval}
+                  className="mb-2 space-y-2"
+                />
+              ) : null}
+
               {tutorOnly ? (
                 <p className="mb-2 rounded-xl border border-border/60 bg-muted/40 px-3 py-2 text-[11px] leading-5 text-muted-foreground">
                   Режим задания: доступен только наставник. Патчи и SEARCH/REPLACE не
@@ -537,7 +582,12 @@ export function MinimalWorkspace({
         </main>
 
         {panelOpen ? (
-          <aside className="flex min-h-0 max-h-[45vh] w-full shrink-0 flex-col border-t border-border/60 bg-background lg:max-h-none lg:w-[380px] lg:border-l lg:border-t-0">
+          <aside
+            className={cn(
+              "flex min-h-0 max-h-[45vh] w-full shrink-0 flex-col border-t border-border/60 bg-background lg:max-h-none lg:w-[340px] lg:border-l lg:border-t-0 xl:w-[380px]",
+              editorOpen && "hidden lg:flex",
+            )}
+          >
             <div
               role="tablist"
               aria-label="Правая панель"

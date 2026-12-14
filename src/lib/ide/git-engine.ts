@@ -43,6 +43,22 @@ export interface GitCommitResult {
   created?: boolean;
 }
 
+export interface GitBranchInfo {
+  current: string;
+  branches: string[];
+}
+
+const BRANCH_NAME = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,79}$/;
+
+function cleanBranchName(raw: string): string | null {
+  const name = raw.trim().replace(/^refs\/heads\//, '');
+  if (!name || !BRANCH_NAME.test(name)) return null;
+  if (name.includes('..') || name.endsWith('.') || name.endsWith('/') || name.endsWith('.lock')) {
+    return null;
+  }
+  return name;
+}
+
 function isTrackable(path: string): boolean {
   if (!path || path.startsWith('.git/')) return false;
   return !IGNORED_PREFIXES.some((prefix) => path.startsWith(prefix));
@@ -189,6 +205,81 @@ export class GitEngine {
       return await git.resolveRef({ fs, dir: REPO_DIR, ref: 'HEAD' });
     } catch {
       return null;
+    }
+  }
+
+  /** Ветки песочницы: текущая и все локальные. До первого коммита — только main. */
+  async branches(): Promise<GitBranchInfo> {
+    try {
+      const { git, fs } = await this.ensureRepo();
+      const currentRaw = await git.currentBranch({ fs, dir: REPO_DIR, fullname: false });
+      const current = typeof currentRaw === 'string' && currentRaw ? currentRaw : 'main';
+      const listed = await git.listBranches({ fs, dir: REPO_DIR });
+      const branches = new Set<string>(listed);
+      branches.add(current);
+      return { current, branches: [...branches].sort((left, right) => left.localeCompare(right)) };
+    } catch {
+      return { current: 'main', branches: ['main'] };
+    }
+  }
+
+  async createBranch(rawName: string, checkout = true): Promise<GitCommitResult> {
+    const ref = cleanBranchName(rawName);
+    if (!ref) {
+      return {
+        ok: false,
+        message: 'Некорректное имя ветки: буквы, цифры, точка, дефис, подчёркивание и слэш.',
+      };
+    }
+
+    try {
+      const { git, fs } = await this.ensureRepo();
+      if (!(await this.head())) {
+        return { ok: false, message: 'Сначала сделайте git-чекпоинт: новой ветке нужен коммит.' };
+      }
+
+      const info = await this.branches();
+      if (info.branches.includes(ref)) {
+        return { ok: false, message: `Ветка ${ref} уже существует.` };
+      }
+
+      await git.branch({ fs, dir: REPO_DIR, ref, checkout });
+      return {
+        ok: true,
+        message: `Ветка ${ref} создана${checkout ? ' и выбрана' : ''}.`,
+      };
+    } catch (error: unknown) {
+      return { ok: false, message: `Ветка не создана: ${toMessage(error)}` };
+    }
+  }
+
+  async checkoutBranch(rawName: string): Promise<GitCommitResult> {
+    const ref = cleanBranchName(rawName);
+    if (!ref) return { ok: false, message: 'Некорректное имя ветки.' };
+
+    try {
+      const { git, fs } = await this.ensureRepo();
+      const info = await this.branches();
+      if (!info.branches.includes(ref)) {
+        return { ok: false, message: `Ветка ${ref} не найдена.` };
+      }
+      if (info.current === ref) {
+        return { ok: true, message: `Уже открыта ветка ${ref}.` };
+      }
+
+      // Грязное дерево при переключении можно потерять: просим сначала чекпоинт.
+      const changes = await this.status();
+      if (changes.length > 0) {
+        return {
+          ok: false,
+          message: 'Сначала закоммитьте изменения (git-чекпоинт), затем переключайте ветку.',
+        };
+      }
+
+      await git.checkout({ fs, dir: REPO_DIR, ref });
+      return { ok: true, message: `Переключено на ветку ${ref}.` };
+    } catch (error: unknown) {
+      return { ok: false, message: `Ветка не переключена: ${toMessage(error)}` };
     }
   }
 

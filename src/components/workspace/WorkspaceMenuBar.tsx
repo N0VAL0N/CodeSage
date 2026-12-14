@@ -140,7 +140,7 @@ export function WorkspaceMenuBar({
       label: "Контур",
       items: CONTOURS.map((profile) => ({
         id: `contour-${profile.id}`,
-        label: profile.title,
+        label: profile.label,
         hint: `${profile.tools.length} инструментов`,
         checked: profile.id === contour,
         onSelect: () => onContourChange(profile.id),
@@ -163,7 +163,7 @@ export function WorkspaceMenuBar({
 
   // Подпись меню «Контур» показывает выбранный контур: разрешения не прячем.
   const menuLabel = useCallback(
-    (group: MenuGroup) => (group.id === "contour" ? getProfile(contour).title : group.label),
+    (group: MenuGroup) => (group.id === "contour" ? getProfile(contour).label : group.label),
     [contour],
   );
 

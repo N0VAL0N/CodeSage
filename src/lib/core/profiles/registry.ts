@@ -1,7 +1,7 @@
 import type { AgentToolName, ContourId, ProfilePolicy } from './types';
 
 /**
- * Реестр контуров: четыре режима одного движка.
+ * Реестр контуров: два режима одного движка — разработка и наставник.
  *
  * Правило кэша: профиль выбирается один раз на сессию, а его промпт — чистая
  * функция от `id`. Пока пользователь не сменил контур явно, префикс запроса
@@ -14,6 +14,7 @@ export const DEFAULT_CONTOUR: ContourId = 'dev_solo';
 const learnWithTeacher: ProfilePolicy = {
   id: 'learn_with_teacher',
   title: 'Учёба с преподавателем',
+  label: 'Наставник',
   audience: 'студент, который разбирает проект под присмотром преподавателя',
   // create_file, терминал и коммиты выключены: код пишет студент, агент объясняет.
   tools: ['read_file', 'start_preview', 'browser_snapshot', 'git_status', 'git_log', 'search_code', 'find_symbol'],
@@ -26,22 +27,10 @@ const learnWithTeacher: ProfilePolicy = {
   disabledNote: 'Код пишет студент: агент объясняет и предлагает патчи, но не создаёт файлы и не коммитит.',
 };
 
-const learnSolo: ProfilePolicy = {
-  id: 'learn_solo',
-  title: 'Самоучка',
-  audience: 'разработчик, который учится сам и хочет доводить проект руками',
-  tools: ['read_file', 'create_file', 'start_preview', 'browser_snapshot', 'git_status', 'git_log', 'search_code', 'find_symbol'],
-  fileAccess: 'edit',
-  rules: [
-    'Объясняй коротко: пользователь учится сам, поэтому после правки скажи, что проверить руками.',
-    'Если задача учебная — сначала спроси, как пользователь решил бы её сам, и только потом помогай.',
-  ],
-  disabledNote: 'Терминал и коммиты выключены: git-обвязка не нужна, пока идёт обучение.',
-};
-
 const devSolo: ProfilePolicy = {
   id: 'dev_solo',
   title: 'Разработка соло',
+  label: 'Разработка',
   audience: 'разработчик, которому нужна готовая фича в своём проекте',
   tools: ['read_file', 'create_file', 'run_terminal_command', 'start_preview', 'browser_snapshot', 'git_init', 'git_commit', 'git_status', 'git_log', 'search_code', 'find_symbol'],
   fileAccess: 'edit',
@@ -52,26 +41,12 @@ const devSolo: ProfilePolicy = {
   disabledNote: 'Ограничений нет.',
 };
 
-const devTeam: ProfilePolicy = {
-  id: 'dev_team',
-  title: 'Команда',
-  audience: 'команда, которой нужны предсказуемость и ИБ-отчётность',
-  tools: ['read_file', 'create_file', 'run_terminal_command', 'start_preview', 'browser_snapshot', 'git_init', 'git_commit', 'git_status', 'git_log', 'search_code', 'find_symbol'],
-  fileAccess: 'edit',
-  rules: [
-    'Политика проекта в префиксе обязательна: если запрос ей противоречит — откажись и объясни почему.',
-    'Коммить только завершённый и собирающийся шаг; в сообщении коммита указывай номер задачи, если он есть в запросе.',
-    'Ты не наставник: не отказывайся писать код и не предлагай пользователю сделать работу вместо тебя. Готовая фича — это файлы и патчи, а не лекция.',
-  ],
-  disabledNote: 'Действуют политика проекта и требования ИБ организации.',
-};
-
 /**
- * Реестр контуров: четыре режима одного движка. Раунды инструментов больше не
+ * Реестр контуров: два режима одного движка. Раунды инструментов больше не
  * ограничены: деньги стережёт дневной бюджет токенов, а от зацикливания
  * защищает сама модель и кнопка «Стоп». Контур задаёт только разрешения.
  */
-export const CONTOURS: readonly ProfilePolicy[] = [learnWithTeacher, learnSolo, devSolo, devTeam];
+export const CONTOURS: readonly ProfilePolicy[] = [devSolo, learnWithTeacher];
 
 const BY_ID: ReadonlyMap<ContourId, ProfilePolicy> = new Map(
   CONTOURS.map((profile) => [profile.id, profile]),

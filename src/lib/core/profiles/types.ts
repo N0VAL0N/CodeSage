@@ -7,14 +7,9 @@
  * не ограничены, стоимость стережёт дневная квота токенов.
  */
 
-export type ContourId = 'learn_with_teacher' | 'learn_solo' | 'dev_solo' | 'dev_team';
+export type ContourId = 'learn_with_teacher' | 'dev_solo';
 
-export const CONTOUR_IDS: readonly ContourId[] = [
-  'learn_with_teacher',
-  'learn_solo',
-  'dev_solo',
-  'dev_team',
-];
+export const CONTOUR_IDS: readonly ContourId[] = ['dev_solo', 'learn_with_teacher'];
 
 /** Имена должны совпадать с определениями в `src/lib/ide/tools/*` — это проверяет тест. */
 export type AgentToolName =
@@ -54,8 +49,10 @@ export type FileAccess = 'suggest' | 'edit';
 
 export interface ProfilePolicy {
   id: ContourId;
-  /** Как контур называется в UI. */
+  /** Полное имя контура: попадает в системный промпт, поэтому менять его — инвалидация кэша. */
   title: string;
+  /** Короткая подпись для меню и настроек: пользователю достаточно «Разработка» и «Наставник». */
+  label: string;
   /** Кого этот контур обслуживает — попадает в системный промпт. */
   audience: string;
   /** Полный список разрешённых инструментов: всё остальное сервер модели не показывает. */

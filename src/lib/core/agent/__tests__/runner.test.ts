@@ -422,6 +422,130 @@ describe('SSE-стрим агента', () => {
   });
 });
 
+describe('живые правки и подтверждения', () => {
+  it('применяет SSE-патч по мере потока и отдаёт событие onPatch без дублей', async () => {
+    const { engine, store } = createEngine({ 'src/App.tsx': 'const count = 0;' });
+    const message = (text: string) => `event: message\ndata: ${JSON.stringify({ text })}\n\n`;
+    const pieces = [
+      message('Готово.\n\nsrc/App.tsx\n<<<<<<< SEARCH\nconst count = 0;\n=======\nconst count = 1;\n'),
+      message('>>>>>>> REPLACE\n'),
+      'event: done\ndata: {"aborted":false}\n\n',
+    ];
+    const encoder = new TextEncoder();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        const body = new ReadableStream({
+          start(controller) {
+            for (const piece of pieces) controller.enqueue(encoder.encode(piece));
+            controller.close();
+          },
+        });
+        return new Response(body, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        });
+      }),
+    );
+
+    const patches: unknown[] = [];
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'поставь 1',
+      onChunk: () => {},
+      onPatch: (event) => patches.push(event),
+    });
+
+    expect(patches).toHaveLength(1);
+    expect(patches[0]).toMatchObject({ applied: true, ok: true, filePath: 'src/App.tsx' });
+    expect(result.applied).toEqual([{ filePath: 'src/App.tsx', ok: true }]);
+    expect(result.patches).toHaveLength(1);
+    expect(store['src/App.tsx']).toBe('const count = 1;');
+  });
+
+  it('в режиме propose не трогает файл и не шлёт live-событие', async () => {
+    const { engine, store } = createEngine({ 'src/App.tsx': 'const count = 0;' });
+    const message = (text: string) => `event: message\ndata: ${JSON.stringify({ text })}\n\n`;
+    const body = [
+      message('src/App.tsx\n<<<<<<< SEARCH\nconst count = 0;\n=======\nconst count = 5;\n>>>>>>> REPLACE\n'),
+      'event: done\ndata: {"aborted":false}\n\n',
+    ].join('');
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })),
+    );
+
+    const patches: unknown[] = [];
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'поставь 5',
+      onChunk: () => {},
+      onPatch: (event) => patches.push(event),
+      patchMode: 'propose',
+    });
+
+    expect(patches).toEqual([]);
+    expect(result.applied).toEqual([]);
+    expect(result.patches).toHaveLength(1);
+    expect(store['src/App.tsx']).toBe('const count = 0;');
+  });
+
+  it('отклонённый пользователем инструмент не выполняется', async () => {
+    const { engine, store } = createEngine({ 'src/App.tsx': 'код' });
+    const requests = mockChat([
+      {
+        type: 'tool_calls',
+        toolCalls: [{ id: 'c1', name: 'create_file', args: { path: 'src/New.tsx', content: 'x' } }],
+      },
+      { type: 'text', content: 'Понял, файл не создаю.' },
+    ]);
+
+    const calls: string[] = [];
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'создай файл',
+      onChunk: () => {},
+      approveTool: (call) => {
+        calls.push(call.name);
+        return false;
+      },
+    });
+
+    expect(calls).toEqual(['create_file']);
+    expect('src/New.tsx' in store).toBe(false);
+    expect(result.text).toBe('Понял, файл не создаю.');
+    const toolResult = requests[1].history.find((message) => message.role === 'tool');
+    expect(toolResult?.content).toContain('отклонил');
+  });
+
+  it('разрешённый пользователем инструмент выполняется как обычно', async () => {
+    const { engine, store } = createEngine({ 'src/App.tsx': 'код' });
+    mockChat([
+      {
+        type: 'tool_calls',
+        toolCalls: [{ id: 'c1', name: 'create_file', args: { path: 'src/New.tsx', content: 'x' } }],
+      },
+      { type: 'text', content: 'Готово.' },
+    ]);
+
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'создай файл',
+      onChunk: () => {},
+      approveTool: () => true,
+    });
+
+    expect(result.text).toBe('Готово.');
+    expect(store['src/New.tsx']).toBe('x');
+  });
+});
+
 describe('без лимита шагов', () => {
   it('проходит больше десяти раундов инструментов и заканчивает текстом', async () => {
     const { engine } = createEngine({ 'src/App.tsx': 'код' });

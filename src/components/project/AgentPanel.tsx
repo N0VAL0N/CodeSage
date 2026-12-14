@@ -4,6 +4,7 @@ import { ChatComposer } from "@/components/chat/ChatComposer";
 import { ChatMessages } from "@/components/chat/ChatMessages";
 import { BudgetMeter } from "@/components/project/BudgetMeter";
 import { DiffCard } from "@/components/project/DiffCard";
+import { ToolApprovalList } from "@/components/project/ToolApprovalList";
 import { UsageMeter } from "@/components/project/UsageMeter";
 import type { AgentChatApi } from "@/hooks/use-agent-chat";
 import { getProfile, type AssignmentPolicy, type ContourId } from "@/lib/core/profiles";
@@ -45,7 +46,10 @@ export function AgentPanel({
         <div className="min-w-0">
           <h2 className="text-sm font-medium">Агент</h2>
           <p className="mt-0.5 text-[11px] leading-4 text-muted-foreground">
-            {profile.title} · инструментов {profile.tools.length} · правки подтверждает человек
+            {profile.label} · инструментов {profile.tools.length} ·{" "}
+            {chat.settings.autoApproveEdits
+              ? "правки применяются сразу"
+              : "правки подтверждает человек"}
             {assignment ? ` · задание: ${assignment.title}` : ""}
             {chat.memoryCount > 0 ? ` · память: ${chat.memoryCount} сообщ.` : ""}
           </p>
@@ -102,8 +106,9 @@ export function AgentPanel({
         empty={
           <div className="space-y-3">
             <p className="text-sm leading-6 text-muted-foreground">
-              Агент читает файлы, работает в терминале и git, но правки возвращает диффами:
-              применить их или отклонить решаешь ты. План работы — на кнопке «План».
+              {chat.settings.autoApproveEdits
+                ? "Агент читает файлы, работает в терминале и git, а правки применяет в редактор по мере ответа — как Cline/Cursor. План работы — на кнопке «План»."
+                : "Агент читает файлы, работает в терминале и git, но правки возвращает диффами: применить их или отклонить решаешь ты. План работы — на кнопке «План»."}
             </p>
             <div className="flex flex-wrap gap-2">
               {QUICK_TASKS.map((task) => (
@@ -166,13 +171,23 @@ export function AgentPanel({
         </p>
       ) : null}
 
+      <ToolApprovalList
+        approvals={chat.approvals}
+        onResolve={chat.resolveApproval}
+        className="mx-4 mb-2 space-y-2"
+      />
+
       <ChatComposer
         value={chat.draft}
         onChange={chat.setDraft}
         onSubmit={() => void chat.submit(chat.draft)}
         streaming={chat.isRunning}
         onStop={chat.stop}
-        placeholder="Что сделать в проекте? Агент вернёт диффы — применишь сам."
+        placeholder={
+          chat.settings.autoApproveEdits
+            ? "Что сделать в проекте? Правки появятся в редакторе сразу."
+            : "Что сделать в проекте? Агент вернёт диффы — применишь сам."
+        }
         footnote={
           step
             ? `контекст шага: ${step.title}${chat.planProgress ? ` · план ${chat.planProgress.done}/${chat.planProgress.total}` : ""}`

@@ -115,6 +115,33 @@ describe('GitEngine', () => {
     expect(second.oid).toMatch(/^[0-9a-f]{40}$/);
   });
 
+  it('создаёт ветку от коммита и переключается только на чистом дереве', async () => {
+    const { vfs, git } = createRepo();
+
+    expect(await git.branches()).toEqual({ current: 'main', branches: ['main'] });
+    expect((await git.createBranch('feature/ui')).ok).toBe(false);
+
+    await git.commit('база');
+    const created = await git.createBranch('feature/ui');
+    expect(created.ok).toBe(true);
+    expect(created.message).toContain('feature/ui');
+
+    const afterCreate = await git.branches();
+    expect(afterCreate.current).toBe('feature/ui');
+    expect(afterCreate.branches).toEqual(['feature/ui', 'main']);
+
+    // На грязном дереве переключение отклоняется, чтобы не потерять правки.
+    vfs.writeFile('src/App.tsx', 'export default function App() { return "dirty"; }');
+    const dirty = await git.checkoutBranch('main');
+    expect(dirty.ok).toBe(false);
+    expect(dirty.message).toContain('чекпоинт');
+
+    await git.commit('правка в ветке');
+    const switched = await git.checkoutBranch('main');
+    expect(switched.ok).toBe(true);
+    expect((await git.branches()).current).toBe('main');
+  });
+
   it('не тащит в коммит служебные каталоги', async () => {
     const { vfs, git } = createRepo();
     vfs.writeFile('node_modules/left-pad/index.js', 'module.exports = 1;');

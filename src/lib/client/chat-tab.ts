@@ -8,5 +8,5 @@ export type ChatTab = "mentor" | "agent";
  * Учебные контуры начинают с наставника, который объясняет и задаёт вопросы.
  */
 export function defaultChatTab(contour: ContourId): ChatTab {
-  return contour === "dev_solo" || contour === "dev_team" ? "agent" : "mentor";
+  return contour === "dev_solo" ? "agent" : "mentor";
 }
