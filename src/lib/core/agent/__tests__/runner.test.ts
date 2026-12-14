@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { runAgent } from '../runner';
+import { runAgent, type AgentToolEvent } from '../runner';
 import type { CodeSageEngine } from '../../../ide/engine';
 
 interface FakeEngine {
@@ -322,6 +322,69 @@ describe('SSE-стрим агента', () => {
     expect(result.text).toBe('Готово: правка не нужна.');
     expect(chunks).toEqual(['Готово', ': правка не нужна.']);
     expect(result.usage).toMatchObject({ promptTokens: 10, cacheHitTokens: 7 });
+  });
+
+  it('отделяет reasoning и служебные шаги от итогового текста', async () => {
+    const { engine } = createEngine({ 'src/App.tsx': 'const count = 0;' });
+    let call = 0;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        call += 1;
+        const body =
+          call === 1
+            ? [
+                'event: reasoning',
+                'data: {"text":"сначала"}',
+                '',
+                'event: tool_calls',
+                'data: {"toolCalls":[{"id":"r1","name":"read_file","args":{"path":"src/App.tsx"}}]}',
+                '',
+                'event: done',
+                'data: {"aborted":false}',
+                '',
+                '',
+              ].join('\n')
+            : [
+                'event: reasoning',
+                'data: {"text":"готово"}',
+                '',
+                'event: message',
+                'data: {"text":"Готово.\\n\\nsrc/App.tsx\\n```tsx\\n<<<<<<< SEARCH\\nconst count = 0;\\n=======\\nconst count = 1;\\n>>>>>>> REPLACE\\n```"}',
+                '',
+                'event: done',
+                'data: {"aborted":false}',
+                '',
+                '',
+              ].join('\n');
+
+        return new Response(body, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        });
+      }),
+    );
+
+    const chunks: string[] = [];
+    const thinking: string[] = [];
+    const tools: AgentToolEvent[] = [];
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'поставь 1',
+      onChunk: (chunk) => chunks.push(chunk),
+      onThinking: (chunk) => thinking.push(chunk),
+      onTool: (event) => tools.push(event),
+      patchMode: 'propose',
+    });
+
+    expect(thinking).toEqual(['сначала', 'готово']);
+    expect(chunks.join('')).not.toContain('[read_file]');
+    expect(tools[0]).toMatchObject({ kind: 'tool', name: 'read_file' });
+    expect(result.text).toBe('Готово.');
+    expect(result.text).not.toContain('SEARCH');
+    expect(result.patches).toHaveLength(1);
   });
 
   it('остановленный поток возвращает stopped без ошибки', async () => {

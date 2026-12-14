@@ -17,18 +17,20 @@
 
 ## 2. Текущее состояние
 
-**Стек:** Next.js 16.5.1 (App Router, Turbopack, React 19.3), Tailwind v4, shadcn `base-vega` на `@base-ui/react`, `lucide-react`, Drizzle ORM + Neon (`neon-http`), Vitest. Тестов — 65 файлов / 477.
+**Стек:** Next.js 16.5.1 (App Router, Turbopack, React 19.3), Tailwind v4, shadcn `base-vega` на `@base-ui/react`, `lucide-react`, Drizzle ORM + Neon (`neon-http`), Vitest. Тестов — 67 файлов / 484.
 
 **Работает:**
 - [x] Маркетинг: `/`, `/how-it-works`, `/security`, `/pricing`, `/business` — полный RU-контент.
-- [x] Приложение: `/home` (проекты, классы, аккаунт), `/projects` (список проектов), `/project` (воркспейс из трёх панелей), `/project/new`, `/classes` (список групп), `/classes/[id]` (обзор, роли, 3 последних задания), `/classes/[id]/assignments`, `/classes/[id]/assignments/new`, `/classes/[id]/reports`, `/profile`, `/settings`, `/app` (маршрут), `/tasks[/id][/solve]`, `/tasks/generated/[id]/solve`.
+- [x] Приложение: `/home` (проекты, классы, аккаунт), `/projects` (список проектов), `/project` (воркспейс: полный из трёх панелей или минималистичный `MinimalWorkspace`), `/project/new`, `/classes` (список групп), `/classes/[id]` (обзор, роли, 3 последних задания), `/classes/[id]/assignments`, `/classes/[id]/assignments/new`, `/classes/[id]/reports`, `/profile`, `/settings`, `/app` (маршрут), `/tasks[/id][/solve]`, `/tasks/generated/[id]/solve`.
 - [x] Вход: `/login`, `/register`, серверные сессии `sessions`, `users.password_hash` / `users.plan`, активация ключа вуза из аккаунта.
 - [x] Агент: инструменты (`read_file`, `search_code`, `create_file`, терминал, git, предпросмотр), четыре контура как данные, диффы «Применить / Отклонить», DOM-агент (план-harness).
 - [x] Стрим агента: SSE `/api/agent/chat` (`stream: true`), первый токен сразу, «Стоп» и «Повторить», tool calls собираются из дельт; квота списывается один раз по `usage`.
 - [x] Чекпоинты: авто-коммит перед агентом и правкой, откат к коммиту из «Истории» (файлы восстанавливаются, добавленные после — удаляются); тест «плохой патч → откат → файл как был».
 - [x] Создание проекта с нуля: модалка на `/project/new`, шаблоны React+TS / TS / JS, тот же анализ и маскер, начальный чекпоинт; в React-шаблоне есть `src/styles.css` и реальный CSS-импорт.
 - [x] Форматы воркспейса: единый реестр `src/lib/core/formats.ts` (анализ / VFS / импорт / esbuild-loader), импорт CSS/JSON/HTML/MD/конфигов без отправки на сервер, `.env` не импортируется; CSS собирается отдельным `{ js, css }` и вставляется в iframe как `<style>`.
-- [x] Чат агента как у наставника: общие `ChatMessages`/`ChatComposer`, `UsageMeter`, `BudgetMeter`, история из KV, шаги инструментов — инлайн-события.
+- [x] Чат агента как у наставника: общие `ChatMessages`/`ChatComposer`, `UsageMeter`, `BudgetMeter`, история из KV, шаги инструментов — инлайн-события; reasoning и промежуточные шаги сворачиваются в «Размышления», итоговый ответ рендерится markdown, служебные блоки не смешиваются с ответом.
+- [x] Минималистичный воркспейс (`workspace-mode` в `/settings`): `MinimalWorkspace` с верхней панелью, полем задачи и вложениями, селектором «Агент / Наставник», сворачиваемой правой панелью «Терминал / Браузер / Изменения» и списком недавних изменений из git/VFS.
+- [x] Tutor-only в `learn_with_teacher` и режиме задания: вкладка и API агента отключены (`403 tutor_only`), наставник с 3-й попытки может выдать готовый код markdown-блоком без автоматического применения патчей.
 - [x] План агента: кнопка «План» в меню и в чате → канвас (`src/components/project/PlanCanvas.tsx`), статусы обновляются локально на каждом шаге, на сервер уходит только `planDigest` (промпт и кэш не трогаются).
 - [x] Прогресс в БД: `learning_progress` (XP, стрик, закрытые шаги), `/api/progress`, мерж localStorage ↔ БД при входе; localStorage остаётся кэшем и гостевым режимом.
 - [x] Деньги: дневная квота токенов в KV (`user:<id>` / `ip:<адрес>`), бюджетная полоска в интерфейсе, юнит-экономика `src/lib/billing/pricing.ts`.
@@ -176,6 +178,7 @@ commercial-safe: `npm run licenses:check` падает только на GPL/AGP
 | 18. Чекпоинты и откат | закрыт | — | `ensureCheckpoint` перед агентом/правкой, `GitEngine.restore`, кнопка «откатить», тест «плохой патч → откат» |
 | Проект с нуля | закрыт | — | модалка на `/project/new`, шаблоны React+TS/TS/JS, тот же анализ и начальный чекпоинт |
 | Форматы и CSS | закрыт | `ddfe3c5` | реестр `formats.ts`, импорт без потери стилей, `.env` не импортируется, `{ js, css }` и `<style>` в предпросмотре |
+| Минималистичный режим, tutor-only, сворачиваемый вывод | закрыт | — | `MinimalWorkspace` + `workspace-mode`, агент отключён в `learn_with_teacher`/задании, наставник с 3-й попытки даёт код текстом, reasoning/шаги в `<details>`, markdown-рендер |
 | 25. Classroom (полный) | закрыт | — | анти-чит-снимок, история попыток в `report.attempts`, экспорт CSV/JSON |
 | 29. Редактор как продукт | запланирован | — | вкладки, go-to-definition, форматирование, diff-редактор, поиск/замена, мобильное редактирование |
 | 30. Strict MIT-only | решение отложено | — | замена Apache/ISC/MPL/LGPL-зависимостей; сейчас commercial-safe + `licenses:check` |

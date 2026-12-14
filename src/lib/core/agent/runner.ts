@@ -112,6 +112,12 @@ export interface AgentRunnerOptions {
   /** Текущий шаг общего плана: задача формулируется как часть маршрута. */
   planStep?: AgentPlanStepContext;
   /**
+   * Промежуточные рассуждения/шаги: reasoning модели и текст раундов с
+   * инструментами. Интерфейс показывает их свёрнутым блоком, не смешивая с
+   * итоговым ответом.
+   */
+  onThinking?: (text: string) => void;
+  /**
    * Шаги инструментов как события: интерфейс рисует их под ответом, а не
    * парсит строки журнала.
    */
@@ -131,6 +137,28 @@ export interface AgentRunnerOptions {
 
 function toMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Служебное событие идёт в структурный канал `onTool`; старые вызовы без него
+ * получают прежнюю строку в `onChunk`. Так UI агента не смешивает шаги с
+ * итоговым markdown-ответом, а обратная совместимость сохраняется.
+ */
+function notifyTool(
+  event: AgentToolEvent,
+  onTool: ((event: AgentToolEvent) => void) | undefined,
+  onChunk: (text: string) => void,
+): void {
+  if (onTool) {
+    onTool(event);
+    return;
+  }
+
+  onChunk(
+    event.kind === 'tool'
+      ? `[${event.name}] ${event.detail}`
+      : `[patch] ${event.name}: ${event.detail}`,
+  );
 }
 
 
@@ -163,8 +191,7 @@ async function applyPatches(
       const verdict = checkAssignmentFileAccess(filePath, scope, 'write');
       if (!verdict.ok) {
         applied.push({ filePath, ok: false, error: verdict.error });
-        onChunk(`[patch] ${filePath}: ${verdict.error}`);
-        onTool?.({ kind: 'patch', name: filePath, detail: verdict.error });
+        notifyTool({ kind: 'patch', name: filePath, detail: verdict.error }, onTool, onChunk);
         continue;
       }
     }
@@ -174,20 +201,21 @@ async function applyPatches(
     if (source === null) {
       const error = `файл ${filePath} не найден в песочнице`;
       applied.push({ filePath, ok: false, error });
-      onChunk(`[patch] ${filePath}: ${error}`);
-      onTool?.({ kind: 'patch', name: filePath, detail: error });
+      notifyTool({ kind: 'patch', name: filePath, detail: error }, onTool, onChunk);
       continue;
     }
 
     try {
       await engine.writeFile(filePath, applyPatch(source, patch));
       applied.push({ filePath, ok: true });
-      onChunk(`[patch] ${filePath}: применён`);
-      onTool?.({ kind: 'patch', name: filePath, detail: 'применён' });
+      notifyTool({ kind: 'patch', name: filePath, detail: 'применён' }, onTool, onChunk);
     } catch (error: unknown) {
       applied.push({ filePath, ok: false, error: toMessage(error) });
-      onChunk(`[patch] ${filePath}: ${toMessage(error)}`);
-      onTool?.({ kind: 'patch', name: filePath, detail: toMessage(error) });
+      notifyTool(
+        { kind: 'patch', name: filePath, detail: toMessage(error) },
+        onTool,
+        onChunk,
+      );
     }
   }
 
@@ -228,10 +256,12 @@ async function finishWithText(
   scope?: ToolScope,
   emitText = true,
 ): Promise<AgentRunResult> {
-  // В SSE-режиме текст уже пришёл в onChunk по кускам: второй раз не дублируем.
-  if (text && emitText) onChunk(text);
-
   const parsed = parseAIResponse(text);
+
+  // В SSE-режиме текст уже пришёл в onChunk по кускам: второй раз не дублируем.
+  // Наружу отдаём очищенный текст: SEARCH/REPLACE-блоки живут в диффах, а не в ответе.
+  if (parsed.text && emitText) onChunk(parsed.text);
+
   // Правки вне задания отбрасываем до показа диффа: студент не должен случайно
   // применить патч к чужому файлу, даже если модель его придумала.
   const patches = scope
@@ -242,42 +272,49 @@ async function finishWithText(
 
   if (parsed.patches.length > patches.length) {
     const skipped = parsed.patches.length - patches.length;
-    onChunk(`[patch] ${skipped} правок вне задания отброшено`);
-    onTool?.({
-      kind: 'patch',
-      name: 'вне задания',
-      detail: `${skipped} правок вне файлов задания отброшено`,
-    });
+    notifyTool(
+      {
+        kind: 'patch',
+        name: 'вне задания',
+        detail: `${skipped} правок вне файлов задания отброшено`,
+      },
+      onTool,
+      onChunk,
+    );
   }
 
-  if (patches.length === 0) return { text, applied: [], patches: [], ...extra };
+  if (patches.length === 0) return { text: parsed.text, applied: [], patches: [], ...extra };
 
   // Контур «с преподавателем»: патч — предложение студенту, а не готовое изменение.
   if (profile.fileAccess === 'suggest') {
-    onChunk(
-      `[patch] ${profile.title}: правки не применяются автоматически — примените их сами (${patches.length} шт.)`,
+    notifyTool(
+      {
+        kind: 'patch',
+        name: profile.title,
+        detail: `правки не применяются автоматически — примените их сами (${patches.length} шт.)`,
+      },
+      onTool,
+      onChunk,
     );
-    onTool?.({
-      kind: 'patch',
-      name: profile.title,
-      detail: `правки не применяются автоматически — примените их сами (${patches.length} шт.)`,
-    });
-    return { text, applied: [], patches, ...extra };
+    return { text: parsed.text, applied: [], patches, ...extra };
   }
 
   // Интерфейс воркспейса сам решает, когда писать патч в файл.
   if (patchMode === 'propose') {
-    onChunk(`[patch] предложено правок: ${patches.length} — примените их вручную`);
-    onTool?.({
-      kind: 'patch',
-      name: 'предложение правок',
-      detail: `предложено правок: ${patches.length} — примените их вручную`,
-    });
-    return { text, applied: [], patches, ...extra };
+    notifyTool(
+      {
+        kind: 'patch',
+        name: 'предложение правок',
+        detail: `предложено правок: ${patches.length} — примените их вручную`,
+      },
+      onTool,
+      onChunk,
+    );
+    return { text: parsed.text, applied: [], patches, ...extra };
   }
 
   return {
-    text,
+    text: parsed.text,
     applied: await applyPatches(engine, patches, onChunk, onTool, scope),
     patches,
     ...extra,
@@ -293,6 +330,7 @@ export async function runAgent({
   sessionId,
   contour,
   patchMode = 'apply',
+  onThinking,
   onTool,
   planHash,
   planStep,
@@ -363,9 +401,12 @@ export async function runAgent({
       signal,
       // Живой текст: пользователь видит ответ до конца раунда.
       onText: onChunk,
+      onReasoning: onThinking,
     });
     if (data.budget) budget = data.budget;
     collectUsage(data.usage);
+    // JSON-фолбэк без SSE: reasoning приходит одним полем в ответе.
+    if (data.reasoning && !data.streamed) onThinking?.(data.reasoning);
 
     // «Стоп» — не ошибка и не повод слать ещё один платный запрос.
     if (data.stopped) {
@@ -413,6 +454,7 @@ export async function runAgent({
           assignmentId: assignment?.id,
           signal,
           onText: onChunk,
+          onReasoning: onThinking,
         },
       );
 
@@ -456,8 +498,7 @@ export async function runAgent({
 
     for (const call of toolCalls) {
       const result = await runTool(profile, call, engine, scope);
-      onChunk(`[${call.name}] ${result}`);
-      onTool?.({ kind: 'tool', name: call.name, detail: result });
+      notifyTool({ kind: 'tool', name: call.name, detail: result }, onTool, onChunk);
       messages.push({ role: 'tool', tool_call_id: call.id, content: result });
     }
   }

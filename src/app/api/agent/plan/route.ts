@@ -4,6 +4,7 @@ import { billableTokens, budgetResetSeconds, isBudgetExhausted } from '@/lib/cor
 import { agentPlanView } from '@/lib/core/agent/global-plan';
 import { generateSmartPlan } from '@/lib/core/agent/plan-generator';
 import { checkAssignmentRequest } from '@/lib/classes/assignment-logic';
+import { TUTOR_ONLY_MESSAGE, isTutorOnlyContext } from '@/lib/core/profiles';
 import type { PlanDocument } from '@/lib/core/plan';
 import { getSessionUser, GUEST_PLAN } from '@/lib/server/auth';
 import { AssignmentError, loadAssignmentForAgent } from '@/lib/server/assignments';
@@ -136,6 +137,11 @@ export async function POST(req: Request) {
 
   if (!isValidSessionId(body.sessionId)) {
     return NextResponse.json({ error: 'sessionId обязателен и должен быть UUID' }, { status: 400 });
+  }
+
+  // Режим задания: агентский план не генерируется и не двигается — там только наставник.
+  if (isTutorOnlyContext({ assignmentId: body.assignmentId })) {
+    return NextResponse.json({ error: TUTOR_ONLY_MESSAGE, code: 'tutor_only' }, { status: 403 });
   }
 
   const repository = getAgentPlanRepository();

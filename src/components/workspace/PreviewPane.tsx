@@ -20,6 +20,8 @@ interface PreviewPaneProps {
   onBuild: () => void;
   /** Сценарный прогон: один вызов модели за планом, дальше — harness. */
   agent: BrowserAgentApi;
+  /** В учебном режиме и режиме задания браузерный агент недоступен. */
+  scenarioEnabled?: boolean;
 }
 
 /**
@@ -33,7 +35,13 @@ interface PreviewPaneProps {
  * на сервер. Статус сборки объявляется через `role="status"` в шапке центральной
  * панели, а не строкой в логе.
  */
-export function PreviewPane({ preview, isBuilding, onBuild, agent }: PreviewPaneProps) {
+export function PreviewPane({
+  preview,
+  isBuilding,
+  onBuild,
+  agent,
+  scenarioEnabled = true,
+}: PreviewPaneProps) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [scenario, setScenario] = useState("");
 
@@ -96,60 +104,71 @@ export function PreviewPane({ preview, isBuilding, onBuild, agent }: PreviewPane
         className="min-h-[22rem] w-full flex-1 rounded-2xl border border-border/60 bg-background"
       />
 
-      <form onSubmit={handleSubmit} className="flex flex-wrap items-center gap-2">
-        <label htmlFor="browser-scenario" className="sr-only">
-          Сценарий проверки
-        </label>
-        <input
-          id="browser-scenario"
-          value={scenario}
-          onChange={(event) => setScenario(event.target.value)}
-          placeholder="Сценарий: добавить товар и проверить счётчик"
-          disabled={agent.isRunning}
-          className="min-w-[12rem] flex-1 rounded-xl border border-border/60 bg-background px-2 py-1 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        />
-        <Button
-          type="submit"
-          size="sm"
-          variant="outline"
-          disabled={agent.isRunning || scenario.trim().length === 0}
-        >
-          {PHASE_LABEL[agent.phase]}
-        </Button>
-      </form>
+      {scenarioEnabled ? (
+        <>
+          <form onSubmit={handleSubmit} className="flex flex-wrap items-center gap-2">
+            <label htmlFor="browser-scenario" className="sr-only">
+              Сценарий проверки
+            </label>
+            <input
+              id="browser-scenario"
+              value={scenario}
+              onChange={(event) => setScenario(event.target.value)}
+              placeholder="Сценарий: добавить товар и проверить счётчик"
+              disabled={agent.isRunning}
+              className="min-w-[12rem] flex-1 rounded-xl border border-border/60 bg-background px-2 py-1 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            />
+            <Button
+              type="submit"
+              size="sm"
+              variant="outline"
+              disabled={agent.isRunning || scenario.trim().length === 0}
+            >
+              {PHASE_LABEL[agent.phase]}
+            </Button>
+          </form>
 
-      {agent.steps.length > 0 ? (
-        <ol aria-live="polite" className="space-y-0.5 text-[11px] leading-5 text-muted-foreground">
-          {agent.steps.map((step) => (
-            <li key={step.index} className="flex min-w-0 gap-1.5">
-              <span aria-hidden="true" className={step.ok ? "text-foreground" : "text-destructive"}>
-                {step.ok ? "✓" : "✗"}
-              </span>
-              <span className="shrink-0">{step.label}</span>
-              {step.detail !== "ок" ? <span className="truncate">— {step.detail}</span> : null}
-            </li>
-          ))}
-        </ol>
-      ) : null}
+          {agent.steps.length > 0 ? (
+            <ol aria-live="polite" className="space-y-0.5 text-[11px] leading-5 text-muted-foreground">
+              {agent.steps.map((step) => (
+                <li key={step.index} className="flex min-w-0 gap-1.5">
+                  <span aria-hidden="true" className={step.ok ? "text-foreground" : "text-destructive"}>
+                    {step.ok ? "✓" : "✗"}
+                  </span>
+                  <span className="shrink-0">{step.label}</span>
+                  {step.detail !== "ок" ? <span className="truncate">— {step.detail}</span> : null}
+                </li>
+              ))}
+            </ol>
+          ) : null}
 
-      {agent.notes.length > 0 ? (
-        <p className="text-[11px] leading-5 text-muted-foreground">План: {agent.notes.join("; ")}</p>
-      ) : null}
+          {agent.notes.length > 0 ? (
+            <p className="text-[11px] leading-5 text-muted-foreground">
+              План: {agent.notes.join("; ")}
+            </p>
+          ) : null}
 
-      {agent.report ? (
-        <p
-          role="status"
-          className="rounded-xl border border-border/60 bg-muted/40 p-2 text-xs leading-5 text-foreground"
-        >
-          {agent.report}
+          {agent.report ? (
+            <p
+              role="status"
+              className="rounded-xl border border-border/60 bg-muted/40 p-2 text-xs leading-5 text-foreground"
+            >
+              {agent.report}
+            </p>
+          ) : null}
+
+          {agent.error ? (
+            <p role="alert" className="text-[11px] leading-5 text-destructive">
+              {agent.error}
+            </p>
+          ) : null}
+        </>
+      ) : (
+        <p className="rounded-xl border border-border/60 bg-muted/30 px-3 py-2 text-[11px] leading-5 text-muted-foreground">
+          Браузерный агент в учебном режиме недоступен: сборка и предпросмотр работают, а
+          проверять задание помогает наставник.
         </p>
-      ) : null}
-
-      {agent.error ? (
-        <p role="alert" className="text-[11px] leading-5 text-destructive">
-          {agent.error}
-        </p>
-      ) : null}
+      )}
     </div>
   );
 }

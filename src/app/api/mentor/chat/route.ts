@@ -99,7 +99,19 @@ export async function POST(req: Request) {
           controller.enqueue(encoder.encode(`event: attempt\ndata: ${attemptEvent}\n\n`));
 
           for await (const chunk of stream) {
-            const content = chunk.choices[0]?.delta?.content || '';
+            const delta = chunk.choices[0]?.delta as
+              | { content?: string | null; reasoning_content?: string | null }
+              | undefined;
+
+            if (delta?.reasoning_content) {
+              controller.enqueue(
+                encoder.encode(
+                  `event: reasoning\ndata: ${JSON.stringify({ text: delta.reasoning_content })}\n\n`,
+                ),
+              );
+            }
+
+            const content = delta?.content || '';
             if (content) {
               controller.enqueue(encoder.encode(`event: message\ndata: ${JSON.stringify({ text: content })}\n\n`));
             }

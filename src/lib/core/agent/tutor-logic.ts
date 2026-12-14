@@ -16,6 +16,9 @@ import { FREE_ATTEMPTS, HINT_LEVELS, MAX_HINT_LEVEL } from '../../../content/tut
 /** Уровни и лимит попыток берутся из контента — один источник правды. */
 export { FREE_ATTEMPTS, MAX_HINT_LEVEL };
 
+/** С этой попытки наставник может выдать готовый код обычным текстом. */
+export const READY_CODE_ATTEMPTS = 3;
+
 /** Длинный файл в промпт не влезет: код студента режем до разумного куска. */
 export const MAX_STUDENT_CODE_CHARS = 6_000;
 
@@ -83,11 +86,12 @@ export function buildStudentDynamicPrompt(
     );
   }
 
-  if (level >= 4) {
+  if (attempts >= READY_CODE_ATTEMPTS) {
     parts.push(
-      `=== ФОРМАТ ОТВЕТА ===\n` +
-        `Ты на уровне ${level}: можно дать решение. Используй формат:\n` +
-        `<<<<<<< SEARCH\nстарый код\n=======\nновый код\n>>>>>>> REPLACE`,
+      `=== ГОТОВЫЙ КОД ТЕКСТОМ ===\n` +
+        `С ${READY_CODE_ATTEMPTS}-й попытки можно выдать готовый код в обычном markdown-блоке кода. ` +
+        `Не оформляй правку как SEARCH/REPLACE-патч: в учебном контуре патчи не применяются автоматически. ` +
+        `Студент скопирует код из ответа сам — сначала коротко объясни, что именно меняется.`,
     );
   }
 

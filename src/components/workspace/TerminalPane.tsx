@@ -9,6 +9,8 @@ const QUICK_COMMANDS = ["ls", "ls src", "cat package.json"] as const;
 interface TerminalPaneProps {
   logs: readonly string[];
   onRun: (command: string) => Promise<unknown>;
+  /** В минималистичной правой панели терминал открыт сразу. */
+  defaultOpen?: boolean;
 }
 
 /**
@@ -16,8 +18,9 @@ interface TerminalPaneProps {
  * Это не «единственный вывод» — результат работы виден в файлах, диффах и
  * предпросмотре; лог здесь только для тех, кто спрашивает напрямую.
  */
-export function TerminalPane({ logs, onRun }: TerminalPaneProps) {
+export function TerminalPane({ logs, onRun, defaultOpen = false }: TerminalPaneProps) {
   const [command, setCommand] = useState<string>("ls");
+  const [open, setOpen] = useState(defaultOpen);
   const logsRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -32,7 +35,11 @@ export function TerminalPane({ logs, onRun }: TerminalPaneProps) {
   }, [command, onRun]);
 
   return (
-    <details className="rounded-2xl border border-border/60">
+    <details
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+      className="rounded-2xl border border-border/60"
+    >
       <summary className="cursor-pointer px-3 py-2 text-xs text-muted-foreground">
         Терминал песочницы · {logs.length > 0 ? `${logs.length} строк` : "пусто"}
       </summary>

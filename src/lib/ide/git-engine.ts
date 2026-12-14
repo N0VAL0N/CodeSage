@@ -22,6 +22,8 @@ const IGNORED_PREFIXES = ['node_modules/', 'dist/', '.next/', 'public/wasm/', 'p
 export interface GitFileStatus {
   path: string;
   state: 'added' | 'modified' | 'deleted';
+  /** Время последнего изменения файла в VFS (мс): для списка «Недавние изменения». */
+  modifiedAt?: number;
 }
 
 export interface GitCommitInfo {
@@ -106,9 +108,21 @@ export class GitEngine {
         // 1/1 — файл в HEAD и в рабочем каталоге одинаков; 0/0 — его нет нигде.
         if (headStatus === workdirStatus) continue;
 
+        let modifiedAt: number | undefined;
+        if (workdirStatus !== 0) {
+          try {
+            const stat = await this.vfs.fsPromises.stat(`/${filepath}`);
+            const mtime = Number(stat.mtimeMs);
+            if (Number.isFinite(mtime)) modifiedAt = Math.round(mtime);
+          } catch {
+            // Удалённый или недоступный файл: время просто не показываем.
+          }
+        }
+
         changes.push({
           path: filepath,
           state: workdirStatus === 0 ? 'deleted' : headStatus === 0 ? 'added' : 'modified',
+          ...(modifiedAt ? { modifiedAt } : {}),
         });
       }
 

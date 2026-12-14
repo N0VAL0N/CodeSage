@@ -19,6 +19,13 @@ import { resetLearningProgress } from "@/lib/client/progress";
 import { clearProjectSession } from "@/lib/client/session-storage";
 import { getServerThemeSnapshot, getThemeSnapshot, setTheme, subscribeTheme } from "@/lib/client/theme";
 import { resetLayout } from "@/lib/client/workspace-layout";
+import {
+  getServerWorkspaceModeSnapshot,
+  getWorkspaceModeSnapshot,
+  saveWorkspaceMode,
+  subscribeWorkspaceMode,
+  type WorkspaceMode,
+} from "@/lib/client/workspace-mode";
 import { CONTOURS, getProfile } from "@/lib/core/profiles";
 import { cn } from "@/lib/utils";
 
@@ -69,6 +76,11 @@ function ConfirmButton({
  */
 export function SettingsPanel() {
   const theme = useSyncExternalStore(subscribeTheme, getThemeSnapshot, getServerThemeSnapshot);
+  const workspaceMode = useSyncExternalStore(
+    subscribeWorkspaceMode,
+    getWorkspaceModeSnapshot,
+    getServerWorkspaceModeSnapshot,
+  );
   const contour = useSyncExternalStore(subscribeContour, getContourSnapshot, getServerContourSnapshot);
   const projects = useSyncExternalStore(subscribeProjects, getProjectsSnapshot, getServerProjectsSnapshot);
 
@@ -162,7 +174,34 @@ export function SettingsPanel() {
       </section>
 
       <section className={CARD}>
-        <p className="text-sm font-medium">Воркспейс</p>
+        <p className="text-sm font-medium">Режим воркспейса: Полный / Минималистичный</p>
+        <p className="mt-1 text-xs leading-5 text-muted-foreground">
+          Полный — три панели с файлами, редактором и чатом. Минималистичный — одно поле задачи
+          и сворачиваемая панель с терминалом, браузером и изменениями. Выбор хранится в
+          localStorage под ключом workspace-mode.
+        </p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          {(
+            [
+              { value: "full", label: "Полный" },
+              { value: "minimal", label: "Минималистичный" },
+            ] as const satisfies ReadonlyArray<{ value: WorkspaceMode; label: string }>
+          ).map((option) => (
+            <Button
+              key={option.value}
+              size="sm"
+              variant={workspaceMode === option.value ? "default" : "outline"}
+              aria-pressed={workspaceMode === option.value}
+              onClick={() => saveWorkspaceMode(option.value)}
+            >
+              {option.label}
+            </Button>
+          ))}
+        </div>
+      </section>
+
+      <section className={CARD}>
+        <p className="text-sm font-medium">Раскладка полного режима</p>
         <p className="mt-1 text-xs leading-5 text-muted-foreground">
           Ширина панелей и скрытые колонки хранятся в браузере. Сброс вернёт стартовую раскладку.
         </p>

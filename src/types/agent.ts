@@ -21,6 +21,8 @@ export interface AgentChatRequest {
 export interface AgentChatResponse {
   type: 'text' | 'tool_calls';
   content?: string;       // Если type === 'text'
+  /** Reasoning-дельта модели: интерфейс показывает её свёрнутым блоком. */
+  reasoning?: string;
   toolCalls?: Array<{     // Если type === 'tool_calls'
     id: string;
     name: string;

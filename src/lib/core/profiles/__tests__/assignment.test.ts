@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { buildSystemInstruction } from '../instruction';
 import { withAssignmentPolicy } from '../assignment';
+import { isAgentAvailable, isTutorOnlyContext } from '../access';
 import { getProfile } from '../registry';
 
 const assignment = {
@@ -52,5 +53,16 @@ describe('режим задания', () => {
     // правило «код пишет студент», а только снимает запрет там, где он был.
     expect(profile.tools).not.toContain('create_file');
     expect(profile.fileAccess).toBe('suggest');
+  });
+});
+
+describe('доступность агента', () => {
+  it('в учебном контуре и режиме задания агент выключен', () => {
+    expect(isTutorOnlyContext({ contour: 'learn_with_teacher' })).toBe(true);
+    expect(isTutorOnlyContext({ contour: 'dev_solo', assignment: true })).toBe(true);
+    expect(isTutorOnlyContext({ contour: 'dev_solo', assignmentId: 'a1' })).toBe(true);
+    expect(isAgentAvailable({ contour: 'dev_solo', assignment: false })).toBe(true);
+    expect(isAgentAvailable({ contour: 'dev_solo' })).toBe(true);
+    expect(isAgentAvailable({ contour: 'learn_solo' })).toBe(true);
   });
 });

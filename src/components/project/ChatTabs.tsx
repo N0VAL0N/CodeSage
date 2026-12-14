@@ -14,17 +14,27 @@ interface ChatTabsProps {
   /** Короткая метка справа от названия: счётчик сообщений или правок. */
   mentorBadge?: string | null;
   agentBadge?: string | null;
+  /** В учебном режиме и режиме задания вкладки «Агент» не существует. */
+  allowAgent?: boolean;
 }
 
 /** Два режима одной панели: сократический наставник и агент с инструментами. */
-export function ChatTabs({ active, onChange, mentorBadge, agentBadge }: ChatTabsProps) {
+export function ChatTabs({
+  active,
+  onChange,
+  mentorBadge,
+  agentBadge,
+  allowAgent = true,
+}: ChatTabsProps) {
+  const tabs = allowAgent ? TABS : TABS.filter((tab) => tab.id !== "agent");
+
   return (
     <div
       role="tablist"
       aria-label="Режим панели"
       className="flex items-center gap-1 rounded-xl border border-border/60 p-1"
     >
-      {TABS.map((tab) => {
+      {tabs.map((tab) => {
         const badge = tab.id === "mentor" ? mentorBadge : agentBadge;
         const isActive = active === tab.id;
 

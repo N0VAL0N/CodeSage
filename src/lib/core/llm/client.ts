@@ -140,6 +140,8 @@ export interface AgentStreamToolCall {
 
 export interface AgentStreamResult {
   content: string;
+  /** Промежуточные рассуждения модели (DeepSeek `reasoning_content`). */
+  reasoningContent: string;
   toolCalls: AgentStreamToolCall[];
   usage?: DeepSeekUsage;
   /** Пользователь нажал «Стоп» или соединение оборвалось. */
@@ -152,6 +154,8 @@ export interface AgentStreamOptions {
   signal?: AbortSignal;
   /** Живой текст ответа: сервер отдаёт его SSE-событиями. */
   onText?: (text: string) => void;
+  /** Живые рассуждения модели: отдельное SSE-событие, не итоговый ответ. */
+  onReasoning?: (text: string) => void;
 }
 
 function parseArguments(raw: string): Record<string, unknown> {
@@ -179,6 +183,7 @@ export async function askAgentStream(
   const deepseek = getClient();
   const partials = new Map<number, { id: string; name: string; args: string }>();
   let content = '';
+  let reasoningContent = '';
   let usage: DeepSeekUsage | undefined;
   let aborted = false;
 
@@ -198,7 +203,22 @@ export async function askAgentStream(
     );
 
     for await (const chunk of stream) {
-      const delta = chunk.choices[0]?.delta;
+      const delta = chunk.choices[0]?.delta as
+        | {
+            content?: string | null;
+            reasoning_content?: string | null;
+            tool_calls?: Array<{
+              index?: number;
+              id?: string;
+              function?: { name?: string; arguments?: string };
+            }>;
+          }
+        | undefined;
+
+      if (delta?.reasoning_content) {
+        reasoningContent += delta.reasoning_content;
+        options.onReasoning?.(delta.reasoning_content);
+      }
 
       if (delta?.content) {
         content += delta.content;
@@ -238,5 +258,5 @@ export async function askAgentStream(
       ];
     });
 
-  return { content, toolCalls, usage, aborted };
+  return { content, reasoningContent, toolCalls, usage, aborted };
 }

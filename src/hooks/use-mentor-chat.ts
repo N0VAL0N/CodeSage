@@ -19,6 +19,8 @@ export interface ChatMessage {
   id: string;
   role: "user" | "mentor";
   text: string;
+  /** Reasoning-дельта модели: показывается в свёрнутом блоке, не в ответе. */
+  thinking?: string;
   status: "streaming" | "done" | "error";
 }
 
@@ -123,6 +125,21 @@ export function useMentorChat(sessionId: string | null) {
           } catch {
             // Без бюджета чат работает: шкала просто не обновится.
           }
+          return;
+        }
+
+        if (event === "reasoning") {
+          let payload: { text?: string } = {};
+          try {
+            payload = JSON.parse(data) as { text?: string };
+          } catch {
+            return;
+          }
+          if (!payload.text) return;
+          patchMessage(mentorId, (message) => ({
+            ...message,
+            thinking: (message.thinking ?? "") + payload.text,
+          }));
           return;
         }
 
@@ -261,3 +278,5 @@ export function useMentorChat(sessionId: string | null) {
 
   return { messages, isStreaming, error, totals, usageLog, attempt, budget, send, stop, reset };
 }
+
+export type MentorChatApi = ReturnType<typeof useMentorChat>;

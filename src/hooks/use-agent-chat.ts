@@ -1,0 +1,570 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+
+import type { ChatItem } from "@/components/chat/ChatMessages";
+import type { PatchStatus } from "@/components/project/DiffCard";
+import type { IdeEngineApi } from "@/hooks/use-ide-engine";
+import type { UsageEntry } from "@/hooks/use-mentor-chat";
+import { appendAgentTurn } from "@/lib/client/agent-report";
+import {
+  advanceAgentPlan,
+  ensureAgentPlan,
+  getAgentPlanSnapshot,
+  getServerAgentPlanSnapshot,
+  resetAgentPlan,
+  subscribeAgentPlan,
+} from "@/lib/client/agent-plan";
+import { clearRemoteHistory, loadRemoteHistory } from "@/lib/client/agent-session";
+import { getActiveCode } from "@/lib/client/editor-state";
+import { applyPatchEntry } from "@/lib/client/patch-apply";
+import {
+  addUsage,
+  cacheHitRate,
+  emptyUsage,
+  estimateCostUsd,
+  normalizeUsage,
+  type Usage,
+} from "@/lib/client/usage";
+import {
+  advanceWorkPlan,
+  clearWorkPlan,
+  getServerWorkPlanSnapshot,
+  getWorkPlanSnapshot,
+  startWorkPlan,
+  subscribeWorkPlan,
+} from "@/lib/client/work-plan";
+import { checkAssignmentRequest } from "@/lib/classes/assignment-logic";
+import type { SubmissionEventEntry } from "@/lib/classes/test-results";
+import type { BudgetState } from "@/lib/core/agent/budget";
+import type { AgentMessage } from "@/lib/core/agent/history";
+import { PLAN_NODE_IDS, planDigest, planProgressOf } from "@/lib/core/agent/planner";
+import { runAgent, type AgentToolEvent } from "@/lib/core/agent/runner";
+import { buildContext } from "@/lib/core/context/builder";
+import { patchSummary, toPatchViews, type PatchView } from "@/lib/core/diff/view";
+import type { AssignmentPolicy, ContourId } from "@/lib/core/profiles";
+import type { CodePatch, PlanStep } from "@/lib/core/types";
+
+/** Патч без пути в ответе модели применяется к точке входа — как и в runAgent. */
+const DEFAULT_PATCH_FILE = "src/App.tsx";
+const USAGE_LOG_LIMIT = 12;
+
+export interface PatchEntry {
+  view: PatchView;
+  patch: CodePatch;
+  status: PatchStatus;
+  error?: string;
+}
+
+export interface UseAgentChatOptions {
+  ide: IdeEngineApi;
+  sessionId: string;
+  skeletonText: string;
+  policyMd?: string;
+  contour: ContourId;
+  step: PlanStep | null;
+  assignment?: AssignmentPolicy;
+  /** false в учебном режиме: история не читается, отправка заблокирована. */
+  enabled?: boolean;
+}
+
+/**
+ * Состояние агентского чата без привязки к разметке.
+ *
+ * Им пользуются и полный `AgentPanel`, и минималистичный `MinimalWorkspace`:
+ * переключение режима воркспейса не теряет диалог, диффы и активный стрим.
+ */
+export function useAgentChat({
+  ide,
+  sessionId,
+  skeletonText,
+  policyMd,
+  contour,
+  step,
+  assignment,
+  enabled = true,
+}: UseAgentChatOptions) {
+  const [items, setItems] = useState<ChatItem[]>([]);
+  const [patches, setPatches] = useState<PatchEntry[]>([]);
+  const [draft, setDraft] = useState("");
+  const [isRunning, setIsRunning] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [memoryCount, setMemoryCount] = useState(0);
+  // Дневная квота: приходит с сервера, общий счётчик с наставником.
+  const [budget, setBudget] = useState<BudgetState | null>(null);
+  const [totals, setTotals] = useState<Usage>(emptyUsage);
+  const [usageLog, setUsageLog] = useState<UsageEntry[]>([]);
+  const [lastPrompt, setLastPrompt] = useState<string | null>(null);
+
+  // План — внешний стор: его обновляет этот хук, а читает канвас.
+  const getPlanSnapshot = useCallback(() => getWorkPlanSnapshot(sessionId), [sessionId]);
+  const plan = useSyncExternalStore(
+    subscribeWorkPlan,
+    getPlanSnapshot,
+    getServerWorkPlanSnapshot,
+  );
+  const planProgress = plan ? planProgressOf(plan) : null;
+
+  // Общий план задачи из KV: генерируется один раз сервером, живёт между
+  // перезагрузками и не путается с планом текущего запроса.
+  const getGlobalPlanSnapshot = useCallback(() => getAgentPlanSnapshot(sessionId), [sessionId]);
+  const globalPlan = useSyncExternalStore(
+    subscribeAgentPlan,
+    getGlobalPlanSnapshot,
+    getServerAgentPlanSnapshot,
+  );
+
+  const seqRef = useRef(0);
+  const eventSeqRef = useRef(0);
+  const requestSeqRef = useRef(0);
+  // «Стоп» обрывает fetch и поток модели; «Повторить» повторяет последний запрос.
+  const abortRef = useRef<AbortController | null>(null);
+  // Шаги текущего хода: уходят в отчёт преподавателю вместе с запросом и ответом.
+  const turnEventsRef = useRef<SubmissionEventEntry[]>([]);
+  // Короткая память диалога: сервер держит её в KV, клиент отправляет вместе с запросом.
+  const historyRef = useRef<AgentMessage[]>([]);
+
+  useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+
+    // После перезагрузки вкладки диалог продолжается: история приходит из KV.
+    void (async () => {
+      const remote = await loadRemoteHistory(sessionId);
+      if (cancelled || remote.messages.length === 0) return;
+
+      historyRef.current = remote.messages;
+      setMemoryCount(remote.messages.length);
+
+      const restored: ChatItem[] = [];
+      remote.messages.forEach((message, index) => {
+        if (message.role !== "user" && message.role !== "assistant") return;
+        const text = typeof message.content === "string" ? message.content.trim() : "";
+        if (text.length === 0) return;
+
+        restored.push({
+          id: `remote-${index}`,
+          role: message.role === "user" ? "user" : "assistant",
+          author: message.role === "user" ? "ты" : "агент",
+          text,
+          status: "done",
+        });
+      });
+
+      if (restored.length > 0) setItems((previous) => (previous.length > 0 ? previous : restored));
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [enabled, sessionId]);
+
+  const appendToAgent = useCallback((agentId: string, patch: (item: ChatItem) => ChatItem) => {
+    setItems((previous) => previous.map((item) => (item.id === agentId ? patch(item) : item)));
+  }, []);
+
+  const submit = useCallback(
+    async (raw: string) => {
+      const text = raw.trim();
+      if (!enabled || !text || isRunning) return;
+
+      // Новый ход — новый набор шагов: иначе отчёт склеит чужие инструменты.
+      turnEventsRef.current = [];
+
+      // В режиме задания оффтоп и инъекции отбиваем до платного запроса.
+      // Сервер делает ту же проверку — клиентская нужна для мгновенного ответа.
+      if (assignment) {
+        const verdict = checkAssignmentRequest(text, {
+          title: assignment.title,
+          description: assignment.description,
+        });
+
+        if (!verdict.ok) {
+          const reason = verdict.reason ?? "Запрос отклонён.";
+          setError(reason);
+          setDraft("");
+          setItems((previous) => [
+            ...previous,
+            { id: `user-${seqRef.current + 1}`, role: "user", author: "ты", text, status: "done" },
+            {
+              id: `agent-${seqRef.current + 2}`,
+              role: "assistant",
+              author: "агент",
+              text: reason,
+              status: "done",
+              events: [],
+            },
+          ]);
+          seqRef.current += 2;
+          // Отказ — тоже часть работы студента: преподаватель должен видеть попытку.
+          appendAgentTurn(sessionId, {
+            request: text,
+            response: reason,
+            events: [{ name: "assignment-filter", detail: verdict.code ?? "rejected" }],
+            rejected: true,
+          });
+          return;
+        }
+      }
+
+      setDraft("");
+      setError(null);
+      setLastPrompt(text);
+
+      const agentId = `agent-${seqRef.current + 1}`;
+      const userId = `user-${seqRef.current + 2}`;
+      seqRef.current += 2;
+
+      setItems((previous) => [
+        ...previous,
+        { id: userId, role: "user", author: "ты", text, status: "done" },
+        { id: agentId, role: "assistant", author: "агент", text: "", status: "streaming", events: [] },
+      ]);
+      setIsRunning(true);
+
+      // План строится локально: это данные, а не запрос к модели.
+      const active = getActiveCode();
+      const planFiles = [active?.path, ...ide.files]
+        .filter((path): path is string => typeof path === "string" && path.length > 0)
+        .slice(0, 5);
+      const workPlan = startWorkPlan(sessionId, text, planFiles);
+
+      const requestIndex = requestSeqRef.current + 1;
+      requestSeqRef.current = requestIndex;
+
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      try {
+        // Общий план: сервер вернёт уже сохранённый в KV или один раз сгенерирует
+        // новый. Ошибка планировщика не блокирует задачу — работаем с локальным.
+        const taskPlan = (await ensureAgentPlan(
+          {
+            sessionId,
+            task: text,
+            project: policyMd ? { skeletonText, policyMd } : { skeletonText },
+            ...(assignment ? { assignmentId: assignment.id } : {}),
+          },
+          controller.signal,
+        )) ?? globalPlan;
+        const currentPlanStep = taskPlan?.currentStep ?? null;
+
+        // «Стоп» во время генерации плана: платный прогон агента уже не нужен.
+        if (controller.signal.aborted) {
+          appendToAgent(agentId, (item) => ({
+            ...item,
+            text: [item.text.trim(), "Остановлено."].filter(Boolean).join("\n\n"),
+            status: "done",
+          }));
+          return;
+        }
+
+        // Авточекпоинт до работы агента: даже create_file и терминал не теряются.
+        const pre = await ide.autoCheckpoint(`Перед агентом: ${text.slice(0, 60)}`);
+        if (pre.exitCode !== 0) setError(pre.output);
+
+        const engine = await ide.getEngine();
+
+        // Тот же конверт, что у наставника: префикс кэша из скелета и политики,
+        // активный файл — в динамической части.
+        const payload = buildContext({
+          skeleton: { modules: [], totalFiles: 0, totalFunctions: 0 },
+          skeletonText,
+          policyMd,
+          currentStep: step,
+          dynamicCode: active ? `${active.path}\n\n${active.content}` : undefined,
+        });
+
+        const result = await runAgent({
+          engine,
+          payload,
+          userMessage: text,
+          onChunk: (chunk) => appendToAgent(agentId, (item) => ({ ...item, text: item.text + chunk })),
+          onThinking: (chunk) =>
+            appendToAgent(agentId, (item) => ({
+              ...item,
+              thinking: (item.thinking ?? "") + chunk,
+            })),
+          onTool: (event: AgentToolEvent) => {
+            turnEventsRef.current.push({
+              name: event.kind === "tool" ? event.name : `patch:${event.name}`,
+              detail: event.detail,
+            });
+
+            appendToAgent(agentId, (item) => {
+              // Текст раунда, после которого модель позвала инструмент, —
+              // промежуточное рассуждение, а не итоговый ответ. Уведомление о
+              // патче приходит уже после финального текста, его не переносим.
+              const intermediate = event.kind === "tool" ? item.text.trim() : "";
+              const thinking = [item.thinking?.trim(), intermediate].filter(Boolean).join("\n\n");
+
+              return {
+                ...item,
+                text: event.kind === "tool" ? "" : item.text,
+                ...(thinking ? { thinking } : {}),
+                events: [
+                  ...(item.events ?? []),
+                  {
+                    id: `event-${(eventSeqRef.current += 1)}`,
+                    label: event.kind === "tool" ? `[${event.name}]` : `патч ${event.name}`,
+                    detail: event.detail,
+                    name: event.name,
+                  },
+                ],
+              };
+            });
+
+            // План обновляется сразу по событию, без вызова модели: патч — это
+            // конец исследования, предпросмотр/коммит — конец исправления.
+            if (event.kind === "patch") {
+              advanceWorkPlan(sessionId, PLAN_NODE_IDS.research, true);
+            } else if (event.name === "start_preview" || event.name === "git_commit") {
+              advanceWorkPlan(sessionId, PLAN_NODE_IDS.fix, true);
+            }
+          },
+          history: historyRef.current,
+          // Хеш плана — метаданные: план на сервере не пересказывается, кэш цел.
+          planHash: planDigest(workPlan),
+          ...(currentPlanStep && taskPlan
+            ? {
+                planStep: {
+                  seq: currentPlanStep.seq,
+                  total: taskPlan.steps.length,
+                  title: currentPlanStep.title,
+                  instruction: currentPlanStep.instruction,
+                },
+              }
+            : {}),
+          contour,
+          sessionId,
+          patchMode: "propose",
+          signal: controller.signal,
+          ...(assignment ? { assignment } : {}),
+        });
+
+        if (result.stopped) {
+          appendToAgent(agentId, (item) => ({
+            ...item,
+            text: [item.text.trim(), "Остановлено."].filter(Boolean).join("\n\n"),
+            status: "done",
+          }));
+          appendAgentTurn(sessionId, {
+            request: text,
+            response: result.text || "Остановлено пользователем",
+            events: [...turnEventsRef.current],
+            usage: result.usage ?? null,
+          });
+          return;
+        }
+
+        // Ход диалога — в короткую память: следующий запрос увидит предыдущие.
+        historyRef.current = [
+          ...historyRef.current,
+          { role: "user", content: text },
+          { role: "assistant", content: result.text },
+        ];
+        setMemoryCount(historyRef.current.length);
+        // Остаток квоты — из последнего ответа сервера (может отсутствовать без KV).
+        if (result.budget) setBudget(result.budget);
+
+        if (result.usage) {
+          const usage = normalizeUsage(result.usage);
+          const entry: UsageEntry = {
+            ...usage,
+            index: requestIndex,
+            hitRate: cacheHitRate(usage),
+            costUsd: estimateCostUsd(usage),
+          };
+          setTotals((previous) => addUsage(previous, usage));
+          setUsageLog((previous) => [...previous, entry].slice(-USAGE_LOG_LIMIT));
+        }
+
+        const views = toPatchViews(result.patches, DEFAULT_PATCH_FILE);
+        const proposed: PatchEntry[] = [];
+        result.patches.forEach((patch, index) => {
+          const view = views[index];
+          if (view) proposed.push({ view, patch, status: "pending" });
+        });
+
+        if (proposed.length > 0) {
+          setPatches((previous) => [...previous, ...proposed]);
+          void ide.refreshGit();
+        }
+
+        // План: исследование закрыто, дальше исправление. Если правок нет,
+        // исправление тоже закрыто — агент ответил текстом.
+        advanceWorkPlan(sessionId, PLAN_NODE_IDS.research, true);
+        if (proposed.length === 0) {
+          advanceWorkPlan(sessionId, PLAN_NODE_IDS.fix, true);
+        }
+
+        // Общий план из KV двигается тем же событием, но только по серверу:
+        // клиент не может «нарисовать» прогресс, которого нет в хранилище.
+        if (currentPlanStep) {
+          void advanceAgentPlan(
+            sessionId,
+            currentPlanStep.id,
+            result.text ? result.text.slice(0, 500) : null,
+          );
+        }
+
+        const finalText =
+          result.text ||
+          (proposed.length > 0
+            ? "Правки готовы — проверьте диффы ниже."
+            : "Задача выполнена.");
+
+        // result.text уже очищен от патч-блоков: итоговый ответ не смешивается
+        // со служебными SEARCH/REPLACE-фрагментами.
+        appendToAgent(agentId, (item) => ({ ...item, text: finalText, status: "done" }));
+
+        // Отчёт преподавателю: запрос, ответ и шаги этого хода.
+        appendAgentTurn(sessionId, {
+          request: text,
+          response: finalText,
+          events: [...turnEventsRef.current],
+          usage: result.usage ?? null,
+        });
+      } catch (cause) {
+        const aborted = controller.signal.aborted;
+        const detail = aborted
+          ? "Поток остановлен."
+          : cause instanceof Error
+            ? cause.message
+            : String(cause);
+
+        if (aborted) {
+          appendToAgent(agentId, (item) => ({
+            ...item,
+            text: [item.text.trim(), "Остановлено."].filter(Boolean).join("\n\n"),
+            status: "done",
+          }));
+        } else {
+          setError(detail);
+          appendToAgent(agentId, (item) => ({ ...item, text: detail, status: "error" }));
+        }
+
+        appendAgentTurn(sessionId, {
+          request: text,
+          response: aborted ? "Остановлено пользователем" : `Ошибка: ${detail}`,
+          events: [...turnEventsRef.current],
+        });
+      } finally {
+        abortRef.current = null;
+        setIsRunning(false);
+      }
+    },
+    [appendToAgent, assignment, contour, enabled, globalPlan, ide, isRunning, policyMd, sessionId, skeletonText, step],
+  );
+
+  const apply = useCallback(
+    async (view: PatchView) => {
+      const entry = patches.find((item) => item.view.id === view.id);
+      if (!entry || entry.status !== "pending") return;
+
+      // Чекпоинт фиксирует состояние ДО правки: именно к нему ведёт «откатить».
+      await ide.autoCheckpoint(`Перед правкой: ${entry.view.filePath}`);
+      const outcome = await applyPatchEntry(ide, entry.view.filePath, entry.patch);
+      setPatches((previous) =>
+        previous.map((item) =>
+          item.view.id === view.id
+            ? { ...item, status: outcome.ok ? "applied" : "failed", error: outcome.error }
+            : item,
+        ),
+      );
+
+      if (outcome.ok) {
+        ide.persist("правки агента");
+        void ide.refreshGit();
+        // Патч применён — исправление закрыто, дальше проверка.
+        advanceWorkPlan(sessionId, PLAN_NODE_IDS.fix, true);
+      }
+    },
+    [ide, patches, sessionId],
+  );
+
+  const applyAll = useCallback(async () => {
+    const pending = patches.filter((item) => item.status === "pending");
+    if (pending.length === 0) return;
+
+    await ide.autoCheckpoint("Перед правками агента");
+    for (const entry of pending) {
+      const outcome = await applyPatchEntry(ide, entry.view.filePath, entry.patch);
+      setPatches((previous) =>
+        previous.map((item) =>
+          item.view.id === entry.view.id
+            ? { ...item, status: outcome.ok ? "applied" : "failed", error: outcome.error }
+            : item,
+        ),
+      );
+    }
+
+    if (pending.length > 0) {
+      ide.persist("правки агента");
+      void ide.refreshGit();
+      advanceWorkPlan(sessionId, PLAN_NODE_IDS.fix, true);
+    }
+  }, [ide, patches, sessionId]);
+
+  const reject = useCallback((view: PatchView) => {
+    setPatches((previous) =>
+      previous.map((item) =>
+        item.view.id === view.id ? { ...item, status: "rejected" } : item,
+      ),
+    );
+  }, []);
+
+  const stop = useCallback(() => {
+    abortRef.current?.abort();
+  }, []);
+
+  const reset = useCallback(() => {
+    abortRef.current?.abort();
+    setItems([]);
+    setPatches([]);
+    setError(null);
+    historyRef.current = [];
+    setMemoryCount(0);
+    setLastPrompt(null);
+    // «Новая задача» — чистая память и чистый план: старое облако этой сессии
+    // больше не нужно, канвас не должен показывать прошлый маршрут.
+    clearWorkPlan(sessionId);
+    void resetAgentPlan(sessionId);
+    void clearRemoteHistory(sessionId);
+  }, [sessionId]);
+
+  const activePlanProgress = globalPlan?.progress ?? planProgress;
+  const planLabel = activePlanProgress
+    ? `План ${activePlanProgress.done}/${activePlanProgress.total}`
+    : "План";
+
+  return {
+    items,
+    patches,
+    draft,
+    setDraft,
+    isRunning,
+    error,
+    memoryCount,
+    budget,
+    totals,
+    usageLog,
+    lastPrompt,
+    planProgress,
+    planLabel,
+    summary: patchSummary(patches.map((item) => item.view)),
+    pendingCount: patches.filter((item) => item.status === "pending").length,
+    submit,
+    apply,
+    applyAll,
+    reject,
+    stop,
+    reset,
+  };
+}
+
+export type AgentChatApi = ReturnType<typeof useAgentChat>;
+
+
+
+

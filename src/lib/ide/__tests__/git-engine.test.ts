@@ -61,9 +61,10 @@ describe('GitEngine', () => {
 
     const changes = await git.status();
     expect(changes).toEqual([
-      { path: 'src/App.tsx', state: 'modified' },
-      { path: 'src/utils.ts', state: 'added' },
+      expect.objectContaining({ path: 'src/App.tsx', state: 'modified' }),
+      expect.objectContaining({ path: 'src/utils.ts', state: 'added' }),
     ]);
+    expect(changes.every((change) => typeof change.modifiedAt === 'number')).toBe(true);
 
     const second = await git.commit('правки');
     expect(second.files).toEqual(['src/App.tsx', 'src/utils.ts']);

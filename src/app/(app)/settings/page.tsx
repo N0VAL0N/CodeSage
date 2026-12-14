@@ -4,7 +4,7 @@ import { SettingsPanel } from "@/components/app/SettingsPanel";
 
 export const metadata: Metadata = {
   title: "Настройки",
-  description: "Контур агента, тема, раскладка воркспейса и локальные данные.",
+  description: "Режим воркспейса, контур агента, тема, раскладка и локальные данные.",
 };
 
 export default function SettingsPage() {
@@ -14,8 +14,8 @@ export default function SettingsPage() {
         <p className="text-sm text-muted-foreground">Устройство</p>
         <h1 className="mt-3 text-3xl font-semibold tracking-tight">Настройки</h1>
         <p className="mt-3 max-w-2xl text-muted-foreground">
-          Всё на этой странице хранится в браузере: контур агента, тема и раскладка воркспейса.
-          Аккаунт и классы живут на сервере — их эти настройки не трогают.
+          Всё на этой странице хранится в браузере: режим и раскладка воркспейса, контур агента
+          и тема. Аккаунт и классы живут на сервере — их эти настройки не трогают.
         </p>
       </header>
 

@@ -20,7 +20,15 @@ import {
   safeReadBudget,
 } from '@/lib/server/token-budget';
 import { billableTokens, budgetResetSeconds, isBudgetExhausted } from '@/lib/core/agent/budget';
-import { CONTOUR_IDS, filterTools, getProfile, isContourId, withAssignmentPolicy } from '@/lib/core/profiles';
+import {
+  CONTOUR_IDS,
+  TUTOR_ONLY_MESSAGE,
+  filterTools,
+  getProfile,
+  isAgentAvailable,
+  isContourId,
+  withAssignmentPolicy,
+} from '@/lib/core/profiles';
 import { enforceSystemMessages } from '@/lib/core/profiles/instruction';
 import { checkAssignmentRequest } from '@/lib/classes/assignment-logic';
 import { AssignmentError, loadAssignmentForAgent } from '@/lib/server/assignments';
@@ -190,6 +198,16 @@ export async function POST(req: Request) {
     }
 
     const baseProfile = getProfile(body.contour);
+    const assignmentId = typeof body.assignmentId === 'string' ? body.assignmentId : null;
+
+    // Учебный контур и режим задания класса — территория наставника: агентский
+    // роут отвечает отказом до проверки истории и платного вызова модели.
+    if (!isAgentAvailable({ contour: baseProfile.id, assignmentId })) {
+      return NextResponse.json(
+        { error: TUTOR_ONLY_MESSAGE, code: 'tutor_only' },
+        { status: 403 },
+      );
+    }
 
     // Длинный ход без нового user раньше упирался в 413 и обрывал диалог.
     // Теперь сервер сам берёт свежий безопасный хвост, а Auto Compact ниже
@@ -201,7 +219,6 @@ export async function POST(req: Request) {
 
     // Режим задания: сервер сам проверяет членство в классе и собирает политику.
     // Клиент присылает только id — разрешения на файлы берутся из БД.
-    const assignmentId = typeof body.assignmentId === 'string' ? body.assignmentId : null;
     let assignment: Awaited<ReturnType<typeof loadAssignmentForAgent>> | null = null;
 
     if (assignmentId) {
@@ -307,6 +324,7 @@ export async function POST(req: Request) {
                 final: isFinal,
                 signal: req.signal,
                 onText: (text) => send('message', { text }),
+                onReasoning: (text) => send('reasoning', { text }),
               },
             );
 
@@ -398,7 +416,9 @@ export async function POST(req: Request) {
       max_tokens: 2000,
     });
 
-    const message = response.choices[0].message;
+    const message = response.choices[0].message as OpenAI.Chat.ChatCompletionMessage & {
+      reasoning_content?: string | null;
+    };
 
     // Списываем фактический расход этого раунда: в квоту идут промахи кэша и
     // ответ модели, попадания в кэш не считаются (они в 50 раз дешевле).
@@ -463,6 +483,9 @@ export async function POST(req: Request) {
     return NextResponse.json({
       type: 'text',
       content,
+      ...(typeof message.reasoning_content === 'string' && message.reasoning_content.length > 0
+        ? { reasoning: message.reasoning_content }
+        : {}),
       ...(prepared.compacted ? { compacted: prepared.compacted } : {}),
       // DeepSeek добавляет поля кэша поверх схемы OpenAI
       usage: toAgentUsage(response.usage),

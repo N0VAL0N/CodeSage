@@ -30,3 +30,10 @@ export {
 } from './instruction';
 
 export { withAssignmentPolicy, type AssignmentPolicy } from './assignment';
+
+export {
+  TUTOR_ONLY_MESSAGE,
+  isAgentAvailable,
+  isTutorOnlyContext,
+  type TutorOnlyContext,
+} from './access';

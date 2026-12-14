@@ -18,7 +18,9 @@ import { FileTreePane } from "@/components/workspace/FileTreePane";
 import { PreviewPane } from "@/components/workspace/PreviewPane";
 import { TerminalPane } from "@/components/workspace/TerminalPane";
 import { WorkspaceLayout, type WorkspacePane } from "@/components/workspace/WorkspaceLayout";
+import { MinimalWorkspace } from "@/components/workspace/MinimalWorkspace";
 import { WorkspaceMenuBar } from "@/components/workspace/WorkspaceMenuBar";
+import { useAgentChat } from "@/hooks/use-agent-chat";
 import { useAssignmentMonitor } from "@/hooks/use-assignment-monitor";
 import { useIdeEngine, type BootstrapResult } from "@/hooks/use-ide-engine";
 import { useBrowserAgent } from "@/hooks/use-browser-agent";
@@ -58,9 +60,15 @@ import {
   type ProjectSession,
 } from "@/lib/client/session-storage";
 import { resetLayout } from "@/lib/client/workspace-layout";
+import {
+  getServerWorkspaceModeSnapshot,
+  getWorkspaceModeSnapshot,
+  saveWorkspaceMode,
+  subscribeWorkspaceMode,
+} from "@/lib/client/workspace-mode";
 import type { HiddenTestResult } from "@/lib/classes/test-results";
 import { planProgressOf } from "@/lib/core/agent/planner";
-import { CONTOURS, type ContourId } from "@/lib/core/profiles";
+import { CONTOURS, isTutorOnlyContext, type ContourId } from "@/lib/core/profiles";
 import type { PlanStep } from "@/lib/core/types";
 import { cn } from "@/lib/utils";
 
@@ -91,8 +99,9 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
   const plan = usePlan(session.sessionId);
   const ide = useIdeEngine();
   const browserAgent = useBrowserAgent();
+  const assignment = session.assignment;
   // Анти-чит работает только в режиме задания и не блокирует действия.
-  const assignmentMonitor = useAssignmentMonitor(Boolean(session.assignment));
+  const assignmentMonitor = useAssignmentMonitor(Boolean(assignment));
 
   // null — вкладка ещё не выбрана руками: показываем режим, который задаёт контур.
   const [chatTabOverride, setChatTabOverride] = useState<ChatTab | null>(null);
@@ -131,8 +140,38 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
     getContourSnapshot,
     getServerContourSnapshot,
   );
+  const workspaceMode = useSyncExternalStore(
+    subscribeWorkspaceMode,
+    getWorkspaceModeSnapshot,
+    getServerWorkspaceModeSnapshot,
+  );
+
+  // Учебный контур и режим задания класса — территория наставника: вкладки
+  // «Агент» там нет, а агентский чат выключен и на клиенте, и на сервере.
+  const tutorOnly = isTutorOnlyContext({ contour, assignment: Boolean(assignment) });
   // Пока вкладку не выбрали руками, dev-контуры открываются на агенте, учебные — на наставнике.
-  const chatTab = chatTabOverride ?? defaultChatTab(contour);
+  const chatTab = tutorOnly ? "mentor" : (chatTabOverride ?? defaultChatTab(contour));
+
+  // Агентский чат живёт на уровне страницы: переключение «Полный ↔ Минималистичный»
+  // не теряет диалог, диффы и активный стрим.
+  const agentChat = useAgentChat({
+    ide,
+    sessionId: session.sessionId,
+    skeletonText: session.skeletonText,
+    policyMd: session.policyMd,
+    contour,
+    step: plan.step,
+    assignment: assignment
+      ? {
+          id: assignment.id,
+          title: assignment.title,
+          description: assignment.description,
+          allowCreateFiles: assignment.allowCreateFiles,
+          allowedPaths: assignment.allowedPaths,
+        }
+      : undefined,
+    enabled: !tutorOnly,
+  });
 
   // План агента — тот же внешний стор, что читает канвас: кнопка показывает прогресс.
   const getWorkPlan = useCallback(
@@ -162,8 +201,9 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
     : "План";
 
   useEffect(() => {
+    if (tutorOnly) return;
     void loadAgentPlan(session.sessionId);
-  }, [session.sessionId]);
+  }, [session.sessionId, tutorOnly]);
 
   // Исходники лежат в памяти вкладки, а не в снапшоте сессии: подписываемся на
   // внешний стор, чтобы SSR и клиент рисовали одно и то же без setState в эффекте.
@@ -232,6 +272,14 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
     saveContour(next);
   }, []);
 
+  const handleChatTabChange = useCallback(
+    (next: ChatTab) => {
+      if (next === "agent" && tutorOnly) return;
+      setChatTabOverride(next);
+    },
+    [tutorOnly],
+  );
+
   const handleSelectFile = useCallback((path: string) => {
     setSelectedPath(path);
     setCenterTab("editor");
@@ -251,7 +299,6 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
     void saveFolder();
   }, [saveFolder]);
 
-  const assignment = session.assignment;
   const submissionLocked = submitLocked || assignment?.locked === true;
 
   // Сдача — снимок текущих файлов песочницы плюс отчёт: план агента, его
@@ -366,7 +413,10 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
   );
 
   // Команды палитры — данные: действия, контуры и файлы текущей песочницы.
-  const commands = useMemo(() => buildCommands({ files: ide.files, contours: CONTOURS }), [ide.files]);
+  const commands = useMemo(
+    () => buildCommands({ files: ide.files, contours: CONTOURS, allowAgent: !tutorOnly }),
+    [ide.files, tutorOnly],
+  );
 
   const handleCommand = useCallback(
     (command: Command) => {
@@ -415,11 +465,12 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
           setCenterTab("preview");
           break;
         case "tab-mentor":
-          setChatTabOverride("mentor");
+          handleChatTabChange("mentor");
           setPane("chat");
           break;
         case "tab-agent":
-          setChatTabOverride("agent");
+          if (tutorOnly) break;
+          handleChatTabChange("agent");
           setPane("chat");
           break;
         case "layout-reset":
@@ -429,7 +480,7 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
           break;
       }
     },
-    [checkpoint, handleBuild, handleOpenFolder, handleSaveFolder, handleSelectFile, reset],
+    [checkpoint, handleBuild, handleChatTabChange, handleOpenFolder, handleSaveFolder, handleSelectFile, reset, tutorOnly],
   );
 
   // Cmd/Ctrl+K — один обработчик на страницу: палитра работает из любой панели.
@@ -457,41 +508,9 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
           ? "Поднимаю движок (wasm)…"
           : "Предпросмотр не собран";
 
-  return (
-    <div className="flex h-[calc(100dvh-3rem)] min-h-0 flex-col overflow-hidden">
-      {/* Заголовок страницы для скринридеров: в меню он живёт как подпись, не как h1. */}
-      <h1 className="sr-only">{session.name}</h1>
-
-      <WorkspaceMenuBar
-        contour={contour}
-        onContourChange={handleContourChange}
-        leftVisible={leftVisible}
-        onToggleLeft={handleToggleLeft}
-        onTogglePlan={() => setPlanOpen(true)}
-        planLabel={planLabel}
-        sessionName={session.name}
-        sessionMeta={`${session.files} файлов · ~${session.estimatedTokens} токенов`}
-        status={buildStatus}
-        statusError={Boolean(ide.status.error)}
-        isBuilding={ide.isBuilding}
-        onBuild={handleBuild}
-        onShowPreview={handleShowPreview}
-        onOpenFolder={handleOpenFolder}
-        onSaveFolder={handleSaveFolder}
-        canSaveFolder={Boolean(ide.folderName)}
-        folderName={ide.folderName}
-        onCheckpoint={() => void checkpoint("Чекпоинт из меню")}
-        onOpenPalette={() => setPaletteOpen(true)}
-        onResetLayout={resetLayout}
-        onReset={handleReset}
-      />
-
-      <p className="mt-1 truncate font-mono text-[10px] text-muted-foreground">
-        сессия {session.sessionId.slice(0, 8)} · {session.files} файлов · префикс ~
-        {session.estimatedTokens} токенов · {(session.totalBytes / 1024).toFixed(0)} КБ прочитано
-        локально
-      </p>
-
+  // Общие для обоих режимов баннеры: задание, результаты тестов и истёкшая сессия.
+  const sessionBanners = (
+    <>
       {assignment ? (
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/60 bg-muted/40 px-3 py-2">
           <p className="min-w-0 text-xs leading-5">
@@ -547,6 +566,70 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
           файлов.
         </div>
       ) : null}
+    </>
+  );
+
+  return (
+    <div
+      className={cn(
+        "flex min-h-0 flex-col overflow-hidden",
+        workspaceMode === "minimal" ? "h-dvh" : "h-[calc(100dvh-3rem)]",
+      )}
+    >
+      {/* Заголовок страницы для скринридеров: в меню он живёт как подпись, не как h1. */}
+      {workspaceMode === "full" ? <h1 className="sr-only">{session.name}</h1> : null}
+
+      {workspaceMode === "minimal" ? (
+        <MinimalWorkspace
+          session={session}
+          ide={ide}
+          browserAgent={browserAgent}
+          mentorChat={chat}
+          agentChat={agentChat}
+          chatTab={chatTab}
+          onChatTabChange={handleChatTabChange}
+          tutorOnly={tutorOnly}
+          step={plan.step}
+          attempt={chat.attempt}
+          onOpenPalette={() => setPaletteOpen(true)}
+          onResetSession={handleReset}
+          onSwitchToFull={() => saveWorkspaceMode("full")}
+          banner={sessionBanners}
+        />
+      ) : (
+        <>
+
+      <WorkspaceMenuBar
+        contour={contour}
+        onContourChange={handleContourChange}
+        leftVisible={leftVisible}
+        onToggleLeft={handleToggleLeft}
+        onTogglePlan={() => setPlanOpen(true)}
+        planLabel={planLabel}
+        sessionName={session.name}
+        sessionMeta={`${session.files} файлов · ~${session.estimatedTokens} токенов`}
+        status={buildStatus}
+        statusError={Boolean(ide.status.error)}
+        isBuilding={ide.isBuilding}
+        onBuild={handleBuild}
+        onShowPreview={handleShowPreview}
+        onOpenFolder={handleOpenFolder}
+        onSaveFolder={handleSaveFolder}
+        canSaveFolder={Boolean(ide.folderName)}
+        folderName={ide.folderName}
+        onCheckpoint={() => void checkpoint("Чекпоинт из меню")}
+        onOpenPalette={() => setPaletteOpen(true)}
+        onResetLayout={resetLayout}
+        onReset={handleReset}
+      />
+
+      <p className="mt-1 truncate font-mono text-[10px] text-muted-foreground">
+        сессия {session.sessionId.slice(0, 8)} · {session.files} файлов · префикс ~
+        {session.estimatedTokens} токенов · {(session.totalBytes / 1024).toFixed(0)} КБ прочитано
+        локально
+      </p>
+
+      {sessionBanners}
 
       <WorkspaceLayout
         showLeft={leftVisible}
@@ -667,6 +750,7 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
                 isBuilding={ide.isBuilding}
                 onBuild={handleBuild}
                 agent={browserAgent}
+                scenarioEnabled={!tutorOnly}
               />
             )}
 
@@ -677,13 +761,20 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
           <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
             <ChatTabs
               active={chatTab}
-              onChange={(next) => setChatTabOverride(next)}
+              onChange={handleChatTabChange}
+              allowAgent={!tutorOnly}
               mentorBadge={chat.messages.length > 0 ? String(chat.messages.length) : null}
             />
 
             {chatTab === "mentor" ? (
               <>
-                {defaultChatTab(contour) === "agent" ? (
+                {tutorOnly ? (
+                  <p className="rounded-xl border border-border/60 bg-muted/40 px-3 py-2 text-[11px] leading-5 text-muted-foreground">
+                    Учебный режим: доступен только наставник. Патчи и SEARCH/REPLACE не
+                    применяются автоматически — готовый код наставник покажет текстом, его можно
+                    скопировать.
+                  </p>
+                ) : defaultChatTab(contour) === "agent" ? (
                   <p className="rounded-xl border border-border/60 bg-muted/40 px-3 py-2 text-[11px] leading-5 text-muted-foreground">
                     «Наставник» объясняет и задаёт вопросы, но не пишет код. Готовую фичу
                     делает вкладка «Агент» — она умеет менять файлы и выдавать диффы.
@@ -711,10 +802,7 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
               </>
             ) : (
               <AgentPanel
-                ide={ide}
-                sessionId={session.sessionId}
-                skeletonText={session.skeletonText}
-                policyMd={session.policyMd}
+                chat={agentChat}
                 contour={contour}
                 step={plan.step}
                 onOpenPlan={() => setPlanOpen(true)}
@@ -742,6 +830,8 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
           </div>
         }
       />
+        </>
+      )}
 
       {paletteOpen ? (
         <CommandPalette

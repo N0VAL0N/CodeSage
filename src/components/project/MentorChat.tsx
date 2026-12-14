@@ -31,6 +31,7 @@ function toChatItems(messages: ChatMessage[]): ChatItem[] {
     author: message.role === "user" ? "ты" : "CodeSage",
     text: message.text,
     status: message.status,
+    ...(message.thinking ? { thinking: message.thinking } : {}),
   }));
 }
 

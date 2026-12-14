@@ -76,4 +76,15 @@ describe("состав команд", () => {
       "contour:dev_solo",
     ]);
   });
+
+  it("в учебном режиме не предлагает переход к агенту", () => {
+    const commands = buildCommands({
+      files: ["src/App.tsx"],
+      contours: CONTOURS,
+      allowAgent: false,
+    });
+
+    expect(commands.some((item) => item.id === "tab-agent")).toBe(false);
+    expect(commands.some((item) => item.id === "tab-mentor")).toBe(true);
+  });
 });

@@ -40,13 +40,18 @@ describe('уровни подсказок', () => {
     expect(first).not.toBe(third);
     expect(third).toContain('Уровень подсказки: 3');
     expect(third).toContain('файл');
+    expect(third).toContain('ГОТОВЫЙ КОД ТЕКСТОМ');
+    expect(third).toContain('markdown-блоке');
     expect(third).not.toContain('РЕПЛЕЙС');
   });
 
-  it('разрешает патч только с четвёртого уровня', () => {
-    expect(buildStudentDynamicPrompt(CODE, 3)).not.toContain('>>>>>>> REPLACE');
-    expect(buildStudentDynamicPrompt(CODE, 4)).toContain('>>>>>>> REPLACE');
-    expect(buildStudentDynamicPrompt(CODE, 5)).toContain('>>>>>>> REPLACE');
+  it('с третьей попытки разрешает готовый код текстом, а не SEARCH/REPLACE', () => {
+    for (const attempts of [3, 4, 5]) {
+      const prompt = buildStudentDynamicPrompt(CODE, attempts);
+      expect(prompt).toContain('markdown-блоке');
+      expect(prompt).not.toContain('>>>>>>> REPLACE');
+      expect(prompt).not.toContain('<<<<<<< SEARCH');
+    }
   });
 });
 

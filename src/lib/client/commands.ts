@@ -48,8 +48,15 @@ export function contourCommands(contours: ReadonlyArray<{ id: string; title: str
 export function buildCommands(input: {
   files: readonly string[];
   contours: ReadonlyArray<{ id: string; title: string }>;
+  /** В учебном режиме команда «Перейти к агенту» не нужна. */
+  allowAgent?: boolean;
 }): Command[] {
-  return [...ACTION_COMMANDS, ...contourCommands(input.contours), ...fileCommands(input.files)];
+  const actions =
+    input.allowAgent === false
+      ? ACTION_COMMANDS.filter((command) => command.id !== "tab-agent")
+      : ACTION_COMMANDS;
+
+  return [...actions, ...contourCommands(input.contours), ...fileCommands(input.files)];
 }
 
 /**

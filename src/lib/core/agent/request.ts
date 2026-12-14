@@ -27,6 +27,7 @@ export interface AgentRequestOptions {
   assignmentId?: string;
   signal?: AbortSignal;
   onText?: (text: string) => void;
+  onReasoning?: (text: string) => void;
 }
 
 function toAgentUsage(
@@ -51,6 +52,7 @@ function parseJson<T>(data: string): T | null {
 async function readStream(
   response: Response,
   onText?: (text: string) => void,
+  onReasoning?: (text: string) => void,
 ): Promise<AgentStreamResponse> {
   if (!response.body) throw new Error('Сервер не отдал поток — проверь /api/agent/chat');
 
@@ -58,6 +60,7 @@ async function readStream(
   const decoder = new TextDecoder();
   let buffer = '';
   let text = '';
+  let reasoning = '';
   let toolCalls: NonNullable<AgentChatResponse['toolCalls']> = [];
   let usage: AgentChatResponse['usage'] | undefined;
   let budget: BudgetState | undefined;
@@ -65,6 +68,14 @@ async function readStream(
   let stopped = false;
 
   const handle = (event: string, data: string) => {
+    if (event === 'reasoning') {
+      const payload = parseJson<{ text?: string }>(data);
+      if (!payload?.text) return;
+      reasoning += payload.text;
+      onReasoning?.(payload.text);
+      return;
+    }
+
     if (event === 'message') {
       const payload = parseJson<{ text?: string }>(data);
       if (!payload?.text) return;
@@ -137,6 +148,7 @@ async function readStream(
   return {
     type: toolCalls.length > 0 ? 'tool_calls' : 'text',
     content: text,
+    ...(reasoning ? { reasoning } : {}),
     ...(toolCalls.length > 0 ? { toolCalls } : {}),
     ...(usage ? { usage } : {}),
     ...(budget ? { budget } : {}),
@@ -190,5 +202,5 @@ export async function requestAgent(
     return (await response.json()) as AgentChatResponse;
   }
 
-  return readStream(response, options.onText);
+  return readStream(response, options.onText, options.onReasoning);
 }
