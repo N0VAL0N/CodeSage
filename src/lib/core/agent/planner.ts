@@ -29,9 +29,28 @@ export interface PlanNode {
   onFailure?: string;
 }
 
+/**
+ * Fix-ветка узла: появляется при ошибке шага и возвращает на основную линию
+ * после успешного исправления. Живёт отдельно от `nodes`, поэтому `planDigest`
+ * и серверный контракт плана не меняются.
+ */
+export interface PlanBranchNode {
+  id: string;
+  /** Узел основной линии, который дал ошибку. */
+  parentId: string;
+  title: string;
+  instruction: string;
+  files: string[];
+  status: PlanNodeStatus;
+  /** Куда вернуться на основной линии после успешного fix. */
+  returnsTo: string | null;
+}
+
 export interface RealtimePlan {
   nodes: Record<string, PlanNode>;
   startNodeId: string;
+  /** Ветки исправления по id `fix:<nodeId>`; в сериализацию плана входят как есть. */
+  branches?: Record<string, PlanBranchNode>;
 }
 
 export const PLAN_NODE_IDS = {
@@ -205,23 +224,186 @@ export function markPlanNode(
   return { ...plan, nodes: { ...plan.nodes, [nodeId]: { ...node, status } } };
 }
 
+/** Идентификатор fix-ветки для узла: стабилен и переживает сериализацию. */
+export function fixBranchId(nodeId: string): string {
+  return `fix:${nodeId}`;
+}
+
+function buildFixBranch(plan: RealtimePlan, node: PlanNode): PlanBranchNode {
+  const target = node.onFailure ? plan.nodes[node.onFailure] : undefined;
+
+  return {
+    id: fixBranchId(node.id),
+    parentId: node.id,
+    title: target?.title ?? 'Fix',
+    instruction:
+      target?.instruction ??
+      `Исправь ошибку на шаге «${node.title}» и вернись к основной линии.`,
+    files: target?.files ?? node.files,
+    status: 'active',
+    returnsTo: node.onSuccess ?? null,
+  };
+}
+
 /**
- * Завершает текущий узел и активирует следующий по переходу. Отказ ведёт по
- * `onFailure` (у проверки — назад к исправлению), поэтому план не «застревает».
+ * Ошибка шага: основная карточка становится failed, под ней появляется
+ * активная fix-ветка. Целевой узел `onFailure` не переоткрываем — ветка живёт
+ * отдельно и после успеха возвращает на основную линию.
  */
-export function advancePlan(plan: RealtimePlan, nodeId: string, wasSuccessful: boolean): RealtimePlan {
+export function failPlanNode(plan: RealtimePlan, nodeId: string): RealtimePlan {
   const node = plan.nodes[nodeId];
   if (!node) return plan;
 
-  const nextId = getNextStep(plan, nodeId, wasSuccessful);
-  let next = markPlanNode(plan, nodeId, wasSuccessful ? 'done' : 'failed');
+  const branch = buildFixBranch(plan, node);
+  const failed = markPlanNode(plan, nodeId, 'failed');
 
+  return {
+    ...failed,
+    branches: { ...(failed.branches ?? {}), [branch.id]: branch },
+  };
+}
+
+/** Закрывает fix-ветку: успех возвращает родительский шаг в работу. */
+export function resolvePlanBranch(
+  plan: RealtimePlan,
+  branchId: string,
+  wasSuccessful: boolean,
+): RealtimePlan {
+  const parentId = branchId.startsWith('fix:') ? branchId.slice(4) : '';
+  const parent = parentId ? plan.nodes[parentId] : undefined;
+  const existing = plan.branches?.[branchId] ?? (parent ? buildFixBranch(plan, parent) : undefined);
+  if (!existing) return plan;
+
+  const branches = { ...(plan.branches ?? {}) };
+  branches[branchId] = { ...existing, status: wasSuccessful ? 'done' : 'failed' };
+
+  let next: RealtimePlan = { ...plan, branches };
+  if (wasSuccessful && parent && parent.status === 'failed') {
+    next = markPlanNode(next, parent.id, 'active');
+  }
+
+  return next;
+}
+
+/** Успех узла: закрывает шаг, убирает его fix-ветку и активирует следующий. */
+function completePlanNode(plan: RealtimePlan, nodeId: string): RealtimePlan {
+  const node = plan.nodes[nodeId];
+  if (!node) return plan;
+
+  let next = markPlanNode(plan, nodeId, 'done');
+  const branchId = fixBranchId(nodeId);
+  if (next.branches && branchId in next.branches) {
+    const branches = { ...next.branches };
+    delete branches[branchId];
+    next = { ...next, branches };
+  }
+
+  const nextId = node.onSuccess;
   if (nextId) {
     const nextNode = next.nodes[nextId];
-    if (nextNode && nextNode.status === 'pending') {
+    if (nextNode && nextNode.status !== 'done') {
       next = markPlanNode(next, nextId, 'active');
     }
   }
 
   return next;
+}
+
+/**
+ * Завершает текущий узел: успех ведёт по `onSuccess`, ошибка создаёт fix-ветку
+ * с возвратом на основную линию. План не «застревает» на упавшем шаге.
+ */
+export function advancePlan(plan: RealtimePlan, nodeId: string, wasSuccessful: boolean): RealtimePlan {
+  if (!plan.nodes[nodeId]) return plan;
+  return wasSuccessful ? completePlanNode(plan, nodeId) : failPlanNode(plan, nodeId);
+}
+
+export interface PlanTimelineCard {
+  id: string;
+  kind: 'main' | 'fix';
+  /** Узел основной линии, к которому относится карточка (у ветки — родитель). */
+  nodeId: string;
+  title: string;
+  instruction: string;
+  files: string[];
+  status: PlanNodeStatus;
+  /** Только для fix-ветки: id родительской карточки. */
+  parentId?: string;
+  returnsTo?: string | null;
+}
+
+export interface PlanTimeline {
+  main: PlanTimelineCard[];
+  branches: PlanTimelineCard[];
+}
+
+function orderedMainNodes(plan: RealtimePlan): PlanNode[] {
+  const seen = new Set<string>();
+  const ordered: PlanNode[] = [];
+  let current: string | undefined = plan.startNodeId;
+
+  while (current && plan.nodes[current] && !seen.has(current)) {
+    seen.add(current);
+    ordered.push(plan.nodes[current]);
+    current = plan.nodes[current].onSuccess;
+  }
+
+  for (const node of Object.values(plan.nodes)) {
+    if (seen.has(node.id)) continue;
+    seen.add(node.id);
+    ordered.push(node);
+  }
+
+  return ordered;
+}
+
+/**
+ * Раскладка плана для горизонтального таймлайна: основная линия в порядке
+ * `onSuccess`, под упавшими шагами — их fix-ветки. Если у старого плана ветки
+ * нет, она строится на лету, чтобы UI всегда показывал путь исправления.
+ */
+export function buildPlanTimeline(plan: RealtimePlan): PlanTimeline {
+  const nodes = orderedMainNodes(plan);
+  const main: PlanTimelineCard[] = nodes.map((node) => ({
+    id: node.id,
+    kind: 'main',
+    nodeId: node.id,
+    title: node.title,
+    instruction: node.instruction,
+    files: [...node.files],
+    status: node.status,
+  }));
+
+  const branches: PlanTimelineCard[] = Object.values(plan.branches ?? {})
+    .filter((branch) => Boolean(plan.nodes[branch.parentId]))
+    .map((branch) => ({
+      id: branch.id,
+      kind: 'fix' as const,
+      nodeId: branch.parentId,
+      title: branch.title,
+      instruction: branch.instruction,
+      files: [...branch.files],
+      status: branch.status,
+      parentId: branch.parentId,
+      returnsTo: branch.returnsTo,
+    }));
+
+  for (const node of nodes) {
+    if (node.status !== 'failed') continue;
+    if (branches.some((branch) => branch.parentId === node.id)) continue;
+    const synthesized = buildFixBranch(plan, node);
+    branches.push({
+      id: synthesized.id,
+      kind: 'fix',
+      nodeId: synthesized.parentId,
+      title: synthesized.title,
+      instruction: synthesized.instruction,
+      files: [...synthesized.files],
+      status: synthesized.status,
+      parentId: synthesized.parentId,
+      returnsTo: synthesized.returnsTo,
+    });
+  }
+
+  return { main, branches };
 }

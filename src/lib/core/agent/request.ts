@@ -25,6 +25,8 @@ export interface AgentRequestOptions {
   final?: boolean;
   planHash?: string;
   assignmentId?: string;
+  /** Автономный режим: сервер дописывает правила профиля и не спрашивает клиента. */
+  autonomous?: boolean;
   signal?: AbortSignal;
   onText?: (text: string) => void;
   onReasoning?: (text: string) => void;
@@ -181,6 +183,8 @@ export async function requestAgent(
         ...(options.planHash ? { planHash: options.planHash } : {}),
         // Режим задания: сервер сам проверит членство и соберёт политику из БД.
         ...(options.assignmentId ? { assignmentId: options.assignmentId } : {}),
+        // Автономный режим — только просьба: сервер всё равно проверит контур.
+        ...(options.autonomous ? { autonomous: true } : {}),
       }),
       signal: options.signal,
     });

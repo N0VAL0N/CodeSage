@@ -14,6 +14,12 @@ export interface AgentSettings {
   autoApproveCommands: boolean;
   /** Создавать файлы, собирать предпросмотр и делать git-коммиты без подтверждения. */
   autoApproveTools: boolean;
+  /**
+   * Автономный режим: агент сам идёт по всем шагам общего плана за один запуск,
+   * дробит шаги на под-шаги и просит несколько tool_calls за ответ. Работает
+   * только в контуре разработки; в `learn_with_teacher` и заданиях игнорируется.
+   */
+  autonomous: boolean;
 }
 
 export const AGENT_SETTINGS_STORAGE_KEY = "agent-settings";
@@ -22,6 +28,7 @@ export const DEFAULT_AGENT_SETTINGS: AgentSettings = {
   autoApproveEdits: true,
   autoApproveCommands: false,
   autoApproveTools: false,
+  autonomous: false,
 };
 
 type AgentSettingsPatch = Partial<AgentSettings>;
@@ -44,6 +51,7 @@ export function parseAgentSettings(raw: string | null | undefined): AgentSetting
       autoApproveEdits: input.autoApproveEdits as boolean | undefined,
       autoApproveCommands: input.autoApproveCommands as boolean | undefined,
       autoApproveTools: input.autoApproveTools as boolean | undefined,
+      autonomous: input.autonomous as boolean | undefined,
     });
   } catch {
     return DEFAULT_AGENT_SETTINGS;
@@ -58,6 +66,7 @@ export function normalizeAgentSettings(input: AgentSettingsPatch | null | undefi
       DEFAULT_AGENT_SETTINGS.autoApproveCommands,
     ),
     autoApproveTools: asBoolean(input?.autoApproveTools, DEFAULT_AGENT_SETTINGS.autoApproveTools),
+    autonomous: asBoolean(input?.autonomous, DEFAULT_AGENT_SETTINGS.autonomous),
   };
 }
 

@@ -7,6 +7,8 @@ import {
   getProfile,
   isContourId,
   isToolAllowed,
+  resolveAutonomous,
+  supportsAutonomy,
 } from '../registry';
 import { ALL_TOOL_NAMES, CONTOUR_IDS } from '../types';
 import {
@@ -121,12 +123,38 @@ describe('системный промпт контура', () => {
     expect(text).not.toContain('Ты не наставник');
   });
 
+  it('автономный режим доступен только разработке и дописывает её правила в промпт', () => {
+    const dev = getProfile('dev_solo');
+    const teacher = getProfile('learn_with_teacher');
+
+    expect(supportsAutonomy(dev)).toBe(true);
+    expect(supportsAutonomy(teacher)).toBe(false);
+    expect(resolveAutonomous(dev, true)).toBe(true);
+    expect(resolveAutonomous(dev, true, true)).toBe(false);
+    expect(resolveAutonomous(teacher, true)).toBe(false);
+    expect(resolveAutonomous(dev, 'true')).toBe(false);
+
+    const normal = buildSystemInstruction(dev);
+    const autonomous = buildSystemInstruction(dev, { autonomous: true });
+    expect(normal).not.toContain('Ты в автономном режиме');
+    expect(autonomous).toContain(
+      'Ты в автономном режиме. Выполняй шаги плана последовательно. Не спрашивай подтверждения. Каждый шаг дроби на под-шаги. Генерируй несколько tool_calls за один ответ, если это возможно.',
+    );
+    expect(buildSystemInstruction(teacher, { autonomous: true })).not.toContain('Ты в автономном режиме');
+  });
+
   it('префикс кэша остаётся первым и байт-в-байт', () => {
     const messages = buildSystemMessages(CACHE_PREFIX, getProfile('dev_solo'));
+    const autonomous = buildSystemMessages(CACHE_PREFIX, getProfile('dev_solo'), {
+      autonomous: true,
+    });
 
     expect(messages).toHaveLength(2);
     expect(messages[0]).toEqual({ role: 'system', content: CACHE_PREFIX });
     expect(messages[1].role).toBe('system');
+    // Автономный режим меняет только второй system-месседж, префикс кэша цел.
+    expect(autonomous[0]).toEqual({ role: 'system', content: CACHE_PREFIX });
+    expect(autonomous[1].content).toContain('Ты в автономном режиме');
   });
 
   it('внутри контура промпт не меняется, при смене контура — меняется', () => {

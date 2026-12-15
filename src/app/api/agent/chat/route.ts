@@ -27,6 +27,7 @@ import {
   getProfile,
   isAgentAvailable,
   isContourId,
+  resolveAutonomous,
   withAssignmentPolicy,
 } from '@/lib/core/profiles';
 import { enforceSystemMessages } from '@/lib/core/profiles/instruction';
@@ -184,6 +185,8 @@ export async function POST(req: Request) {
       final?: unknown;
       planHash?: unknown;
       assignmentId?: unknown;
+      /** Автономный режим: проход по шагам плана без остановок между ними. */
+      autonomous?: unknown;
       /** Клиент просит SSE-поток: текст приходит по мере генерации. */
       stream?: unknown;
     };
@@ -273,6 +276,9 @@ export async function POST(req: Request) {
     }
 
     const profile = assignment ? withAssignmentPolicy(baseProfile, assignment.policy) : baseProfile;
+    // Автономный режим — свойство контура, а не клиента: в учебном контуре и
+    // режиме задания он не включается, даже если флаг пришёл в запросе.
+    const autonomous = resolveAutonomous(profile, body.autonomous, Boolean(assignment));
 
     // Без валидного sessionId работаем как раньше — вся память на клиенте.
     const sessionId = isValidSessionId(body.sessionId) ? body.sessionId : null;
@@ -292,7 +298,7 @@ export async function POST(req: Request) {
     // Сервер — единственный источник правды по контуру: system-сообщения из
     // присланной истории (и из KV) заменяются инструкцией профиля, а список
     // инструментов фильтруется. Клиент не может расширить его через devtools.
-    const messages = enforceSystemMessages(prepared.messages, profile);
+    const messages = enforceSystemMessages(prepared.messages, profile, { autonomous });
     const tools = filterTools(ideTools, profile);
 
     // Отчёт после исчерпания раундов: инструменты запрещены, чтобы последний

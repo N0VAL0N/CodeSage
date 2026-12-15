@@ -24,6 +24,8 @@ const learnWithTeacher: ProfilePolicy = {
     'Готовый код не пиши. Если правка необходима — верни минимальный патч и объясни каждую изменённую строку.',
     'Новые файлы не создавай: структуру проекта задаёт студент.',
   ],
+  // Учебный контур всегда ведёт человек: автономный режим здесь не включается.
+  autonomousRules: [],
   disabledNote: 'Код пишет студент: агент объясняет и предлагает патчи, но не создаёт файлы и не коммитит.',
 };
 
@@ -37,6 +39,9 @@ const devSolo: ProfilePolicy = {
   rules: [
     'Работай быстро: меньше объяснений, больше сделанного кода.',
     'Ты не наставник: не отказывайся писать код и не предлагай пользователю сделать работу вместо тебя. Готовая фича — это файлы и патчи, а не лекция.',
+  ],
+  autonomousRules: [
+    'Ты в автономном режиме. Выполняй шаги плана последовательно. Не спрашивай подтверждения. Каждый шаг дроби на под-шаги. Генерируй несколько tool_calls за один ответ, если это возможно.',
   ],
   disabledNote: 'Ограничений нет.',
 };
@@ -72,6 +77,25 @@ export function getProfile(contour?: unknown): ProfilePolicy {
 
 export function isToolAllowed(profile: ProfilePolicy, toolName: string): toolName is AgentToolName {
   return (profile.tools as readonly string[]).includes(toolName);
+}
+
+/** Есть ли у контура правила автономного режима. */
+export function supportsAutonomy(profile: ProfilePolicy): boolean {
+  return profile.autonomousRules.length > 0;
+}
+
+/**
+ * Итоговый флаг автономности: только явное `true`, только у контура с правилами
+ * и никогда в режиме задания. Сервер и клиент используют одну функцию, поэтому
+ * клиент не может включить режим там, где контур его не объявляет.
+ */
+export function resolveAutonomous(
+  profile: ProfilePolicy,
+  requested: unknown,
+  hasAssignment = false,
+): boolean {
+  if (hasAssignment) return false;
+  return requested === true && supportsAutonomy(profile);
 }
 
 /**

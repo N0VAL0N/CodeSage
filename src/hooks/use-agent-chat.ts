@@ -45,7 +45,12 @@ import type { SubmissionEventEntry } from "@/lib/classes/test-results";
 import type { BudgetState } from "@/lib/core/agent/budget";
 import type { AgentMessage } from "@/lib/core/agent/history";
 import { PLAN_NODE_IDS, planDigest, planProgressOf } from "@/lib/core/agent/planner";
-import { runAgent, type AgentToolCall, type AgentToolEvent } from "@/lib/core/agent/runner";
+import {
+  runAgent,
+  type AgentToolCall,
+  type AgentToolEvent,
+  type CompletedPlanStep,
+} from "@/lib/core/agent/runner";
 import { buildContext } from "@/lib/core/context/builder";
 import { patchKey } from "@/lib/core/diff/stream";
 import { patchSummary, toPatchViews, type PatchView } from "@/lib/core/diff/view";
@@ -226,6 +231,21 @@ export function useAgentChat({
     for (const resolve of pending) resolve(false);
   }, []);
 
+  /**
+   * Автономный прогон закрывает в KV все шаги, которые успел пройти. Идём
+   * последовательно: KV-обновление читает и пишет документ целиком.
+   */
+  const advanceCompletedSteps = useCallback(
+    async (steps: CompletedPlanStep[] | undefined): Promise<boolean> => {
+      if (!steps || steps.length === 0) return false;
+      for (const step of steps) {
+        await advanceAgentPlan(sessionId, step.id, step.result);
+      }
+      return true;
+    },
+    [sessionId],
+  );
+
   const submit = useCallback(
     async (raw: string) => {
       const text = raw.trim();
@@ -312,6 +332,17 @@ export function useAgentChat({
           controller.signal,
         )) ?? globalPlan;
         const currentPlanStep = taskPlan?.currentStep ?? null;
+        const remainingPlanSteps = taskPlan
+          ? taskPlan.steps
+              .filter((item) => item.status !== "done")
+              .map((item) => ({
+                id: item.id,
+                seq: item.seq,
+                total: taskPlan.steps.length,
+                title: item.title,
+                instruction: item.instruction,
+              }))
+          : [];
 
         // «Стоп» во время генерации плана: платный прогон агента уже не нужен.
         if (controller.signal.aborted) {
@@ -422,6 +453,7 @@ export function useAgentChat({
           ...(currentPlanStep && taskPlan
             ? {
                 planStep: {
+                  id: currentPlanStep.id,
                   seq: currentPlanStep.seq,
                   total: taskPlan.steps.length,
                   title: currentPlanStep.title,
@@ -429,6 +461,8 @@ export function useAgentChat({
                 },
               }
             : {}),
+          ...(remainingPlanSteps.length > 0 ? { planSteps: remainingPlanSteps } : {}),
+          autonomous: settings.autonomous,
           approveTool: (call) => {
             if (!requiresToolApproval(call.name, settings)) return true;
             return requestApproval(call);
@@ -441,6 +475,7 @@ export function useAgentChat({
         });
 
         if (result.stopped) {
+          await advanceCompletedSteps(result.completedPlanSteps);
           appendToAgent(agentId, (item) => ({
             ...item,
             text: [item.text.trim(), "Остановлено."].filter(Boolean).join("\n\n"),
@@ -521,7 +556,9 @@ export function useAgentChat({
 
         // Общий план из KV двигается тем же событием, но только по серверу:
         // клиент не может «нарисовать» прогресс, которого нет в хранилище.
-        if (currentPlanStep) {
+        // Автономный прогон сам сообщает, какие шаги успел пройти.
+        const advanced = await advanceCompletedSteps(result.completedPlanSteps);
+        if (!advanced && currentPlanStep) {
           void advanceAgentPlan(
             sessionId,
             currentPlanStep.id,
@@ -577,6 +614,7 @@ export function useAgentChat({
       }
     },
     [
+      advanceCompletedSteps,
       appendToAgent,
       assignment,
       clearApprovals,

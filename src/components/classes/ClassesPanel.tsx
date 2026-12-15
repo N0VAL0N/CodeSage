@@ -184,6 +184,12 @@ export function ClassesPanel() {
                 {item.role === "teacher" ? (
                   <>
                     <Link
+                      href={`/classes/${item.id}/dashboard`}
+                      className="text-foreground underline underline-offset-4"
+                    >
+                      Мои классы
+                    </Link>
+                    <Link
                       href={`/classes/${item.id}/assignments/new`}
                       className="text-muted-foreground underline underline-offset-4 hover:text-foreground"
                     >

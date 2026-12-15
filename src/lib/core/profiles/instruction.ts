@@ -23,7 +23,15 @@ const PATCH_TEMPLATE = [
   '```',
 ].join('\n');
 
-export function buildSystemInstruction(profile: ProfilePolicy): string {
+export interface SystemInstructionOptions {
+  /** Автономный режим: дописать правила профиля для прохода по плану без остановок. */
+  autonomous?: boolean;
+}
+
+export function buildSystemInstruction(
+  profile: ProfilePolicy,
+  options: SystemInstructionOptions = {},
+): string {
   const allowed = new Set<string>(profile.tools);
 
   const rules: string[] = [
@@ -53,6 +61,9 @@ export function buildSystemInstruction(profile: ProfilePolicy): string {
 
   rules.push('Не выдумывай файлы, которых нет в скелете проекта. Прочитанное не повторяй: актуальна только последняя версия файла.');
   rules.push(...profile.rules);
+  if (options.autonomous && profile.autonomousRules.length > 0) {
+    rules.push(...profile.autonomousRules);
+  }
 
   const lines = [
     HEADER,
@@ -100,10 +111,14 @@ export function buildMentorInstruction(profile: ProfilePolicy): string {
  * Пара system-сообщений на каждый запрос: префикс (скелет проекта) остаётся
  * байт-в-байт, инструкция контура идёт второй и тоже стабильна внутри контура.
  */
-export function buildSystemMessages(cachePrefix: string, profile: ProfilePolicy): AgentMessage[] {
+export function buildSystemMessages(
+  cachePrefix: string,
+  profile: ProfilePolicy,
+  options: SystemInstructionOptions = {},
+): AgentMessage[] {
   return [
     { role: 'system', content: cachePrefix },
-    { role: 'system', content: buildSystemInstruction(profile) },
+    { role: 'system', content: buildSystemInstruction(profile, options) },
   ];
 }
 
@@ -115,8 +130,12 @@ export function buildSystemMessages(cachePrefix: string, profile: ProfilePolicy)
 export function enforceSystemMessages(
   messages: readonly AgentMessage[],
   profile: ProfilePolicy,
+  options: SystemInstructionOptions = {},
 ): AgentMessage[] {
-  const instruction: AgentMessage = { role: 'system', content: buildSystemInstruction(profile) };
+  const instruction: AgentMessage = {
+    role: 'system',
+    content: buildSystemInstruction(profile, options),
+  };
   const firstSystem = messages.findIndex((message) => message.role === 'system');
   const dialogue = messages.filter((message) => message.role !== 'system');
 

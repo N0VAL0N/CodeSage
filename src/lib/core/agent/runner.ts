@@ -16,6 +16,7 @@ import {
 import {
   getProfile,
   isToolAllowed,
+  resolveAutonomous,
   withAssignmentPolicy,
   type AssignmentPolicy,
   type ContourId,
@@ -79,10 +80,18 @@ interface LivePatchApplication {
 
 /** Текущий шаг общего плана, который подмешивается к формулировке задачи. */
 export interface AgentPlanStepContext {
+  /** Идентификатор шага в KV: по нему клиент закрывает шаг после автономного прогона. */
+  id?: string;
   seq: number;
   total: number;
   title: string;
   instruction: string;
+}
+
+/** Шаг общего плана, пройденный за один запуск агента. */
+export interface CompletedPlanStep {
+  id: string;
+  result: string | null;
 }
 
 /** Токены прогона в терминах интерфейса: сумма по всем раундам. */
@@ -112,6 +121,8 @@ export interface AgentRunResult {
   budget?: BudgetState;
   /** Токены всех раундов прогона: шкала «токены и кэш» в чате агента. */
   usage?: AgentUsage;
+  /** Автономный прогон: какие шаги общего плана пройдены и что получилось. */
+  completedPlanSteps?: CompletedPlanStep[];
 }
 
 export interface AgentRunnerOptions {
@@ -135,6 +146,13 @@ export interface AgentRunnerOptions {
   patchMode?: 'apply' | 'propose';
   /** Текущий шаг общего плана: задача формулируется как часть маршрута. */
   planStep?: AgentPlanStepContext;
+  /**
+   * Все оставшиеся шаги общего плана. В автономном режиме раннер проходит их
+   * последовательно в одном запуске, без остановки на подтверждение между шагами.
+   */
+  planSteps?: AgentPlanStepContext[];
+  /** Автономный режим: включается только у контура, где он объявлен. */
+  autonomous?: boolean;
   /**
    * Промежуточные рассуждения/шаги: reasoning модели и текст раундов с
    * инструментами. Интерфейс показывает их свёрнутым блоком, не смешивая с
@@ -429,6 +447,8 @@ export async function runAgent({
   approveTool,
   planHash,
   planStep,
+  planSteps,
+  autonomous: requestedAutonomous,
   assignment,
   signal,
 }: AgentRunnerOptions): Promise<AgentRunResult> {
@@ -437,33 +457,60 @@ export async function runAgent({
   const scope: ToolScope | undefined = assignment
     ? { allowCreateFiles: assignment.allowCreateFiles, allowedPaths: assignment.allowedPaths }
     : undefined;
+  // Автономность — свойство контура: в наставнике и задании флаг игнорируется.
+  const autonomous = resolveAutonomous(profile, requestedAutonomous, Boolean(assignment));
+  const orderedSteps: AgentPlanStepContext[] = autonomous
+    ? planSteps && planSteps.length > 0
+      ? planSteps
+      : planStep
+        ? [planStep]
+        : []
+    : [];
+  let stepIndex = 0;
+  const completedPlanSteps: CompletedPlanStep[] = [];
+  const collectedApplied: AppliedPatch[] = [];
+  const collectedPatches: CodePatch[] = [];
+  const texts: string[] = [];
   // Живое применение: только когда контур разрешает правки и включён режим apply.
   const liveApply = patchMode === 'apply' && profile.fileAccess !== 'suggest';
-  const liveApplied: LivePatchApplication[] = [];
-  const liveResult = () => ({
-    applied: liveApplied.map((item) => item.outcome),
-    patches: liveApplied.map((item) => item.patch),
-  });
 
   let messages: AgentMessage[] = [
-    ...buildSystemMessages(payload.cachePrefix, profile),
+    ...buildSystemMessages(payload.cachePrefix, profile, { autonomous }),
     ...history,
   ];
 
   if (userMessage) {
     // Шаг общего плана — часть формулировки, а не системного префикса:
     // кэш-префикс остаётся байт-в-байт, даже когда план двигается.
-    const stepNote = planStep
-      ? [
-          userMessage,
-          '',
-          `Общий план работы, шаг ${planStep.seq} из ${planStep.total}: «${planStep.title}».`,
-          planStep.instruction,
-          'Выполни этот шаг. Если запрос пользователя ему противоречит — следуй запросу.',
-        ].join('\n')
-      : userMessage;
+    if (autonomous && orderedSteps.length > 0) {
+      const first = orderedSteps[0];
+      const stepNote = [
+        userMessage,
+        '',
+        'Общий план работы — выполни все шаги последовательно, не останавливайся между ними:',
+        ...orderedSteps.map(
+          (step) => `${step.seq}. ${step.title}: ${step.instruction}`,
+        ),
+        '',
+        `Начни с шага ${first.seq} из ${first.total}: «${first.title}».`,
+        first.instruction,
+        'Выполни шаг полностью, сразу переходи к следующему. Не спрашивай подтверждения между шагами.',
+      ].join('\n');
 
-    messages.push({ role: 'user', content: stepNote });
+      messages.push({ role: 'user', content: stepNote });
+    } else {
+      const stepNote = planStep
+        ? [
+            userMessage,
+            '',
+            `Общий план работы, шаг ${planStep.seq} из ${planStep.total}: «${planStep.title}».`,
+            planStep.instruction,
+            'Выполни этот шаг. Если запрос пользователя ему противоречит — следуй запросу.',
+          ].join('\n')
+        : userMessage;
+
+      messages.push({ role: 'user', content: stepNote });
+    }
   }
 
   // Остаток квоты после каждого раунда: интерфейсу нужен последний известный.
@@ -490,14 +537,91 @@ export async function runAgent({
       : next;
   };
 
+  const combineLive = (roundLive: readonly LivePatchApplication[]) => ({
+    applied: [...collectedApplied, ...roundLive.map((item) => item.outcome)],
+    patches: [...collectedPatches, ...roundLive.map((item) => item.patch)],
+  });
+
+  const finalResult = (): AgentRunResult => ({
+    text: texts.filter((text) => text.length > 0).join('\n\n'),
+    applied: [...collectedApplied],
+    patches: [...collectedPatches],
+    budget,
+    usage,
+    ...(completedPlanSteps.length > 0 ? { completedPlanSteps } : {}),
+  });
+
+  const stoppedResult = (
+    text: string,
+    roundLive: readonly LivePatchApplication[],
+  ): AgentRunResult => ({
+    text,
+    ...combineLive(roundLive),
+    budget,
+    usage,
+    stopped: true,
+    ...(completedPlanSteps.length > 0 ? { completedPlanSteps } : {}),
+  });
+
+  /**
+   * Завершает текстовый ответ шага. В автономном режиме, если остались шаги
+   * плана, дописывает следующий шаг в историю и возвращает null — внешний цикл
+   * сразу идёт в следующий раунд без участия пользователя.
+   */
+  const completeText = async (
+    content: string,
+    streamed: boolean,
+    roundLive: LivePatchApplication[],
+  ): Promise<AgentRunResult | null> => {
+    const outcome = await finishWithText(
+      content,
+      profile,
+      patchMode,
+      engine,
+      onChunk,
+      { budget, usage },
+      onTool,
+      scope,
+      { emitText: !streamed, live: roundLive, onPatch },
+    );
+
+    texts.push(outcome.text);
+    collectedApplied.push(...outcome.applied);
+    collectedPatches.push(...outcome.patches);
+
+    if (autonomous && stepIndex < orderedSteps.length) {
+      const step = orderedSteps[stepIndex];
+      if (step.id) completedPlanSteps.push({ id: step.id, result: outcome.text || null });
+      stepIndex += 1;
+
+      if (stepIndex < orderedSteps.length) {
+        const next = orderedSteps[stepIndex];
+        messages.push({ role: 'assistant', content: content || outcome.text });
+        messages.push({
+          role: 'user',
+          content: [
+            `Продолжай автономно. Общий план работы, шаг ${next.seq} из ${next.total}: «${next.title}».`,
+            next.instruction,
+            'Выполни шаг полностью и переходи к следующему. Не спрашивай подтверждения.',
+          ].join('\n'),
+        });
+        return null;
+      }
+    }
+
+    return finalResult();
+  };
+
   // Шагов больше не считаем: работа идёт, пока модель сама не ответит текстом
-  // или пользователь не нажмёт «Стоп». Стоимость стережёт дневная квота токенов.
+  // или пользователь не нажмёт «Стоп». Автономный режим дополнительно проходит
+  // все шаги общего плана подряд. Стоимость стережёт дневная квота токенов.
   for (;;) {
     messages = prepareHistory(messages);
 
     // Потоковый разбор: как только очередной SEARCH/REPLACE-блок закрылся,
     // применяем его в VFS и сразу отдаём интерфейсу событие для редактора.
     const tracker = new PatchStreamTracker();
+    const roundLive: LivePatchApplication[] = [];
     let liveQueue = Promise.resolve();
     const handleText = (chunk: string) => {
       onChunk(chunk);
@@ -517,7 +641,7 @@ export async function runAgent({
           }
 
           const outcome = await applyOnePatch(engine, patch, onChunk, onTool, scope);
-          liveApplied.push({ patch, outcome });
+          roundLive.push({ patch, outcome });
           onPatch?.({
             patch,
             filePath: outcome.filePath,
@@ -534,6 +658,7 @@ export async function runAgent({
       contour: profile.id,
       planHash,
       assignmentId: assignment?.id,
+      autonomous,
       signal,
       // Живой текст: пользователь видит ответ до конца раунда.
       onText: handleText,
@@ -547,13 +672,7 @@ export async function runAgent({
 
     // «Стоп» — не ошибка и не повод слать ещё один платный запрос.
     if (data.stopped) {
-      return {
-        text: data.content ?? '',
-        ...liveResult(),
-        budget,
-        usage,
-        stopped: true,
-      };
+      return stoppedResult(data.content ?? '', roundLive);
     }
 
     // Сервер мог сжать старую часть истории своим LLM — подхватываем его факт.
@@ -563,17 +682,9 @@ export async function runAgent({
     }
 
     if (data.type === 'text') {
-      return finishWithText(
-        data.content ?? '',
-        profile,
-        patchMode,
-        engine,
-        onChunk,
-        { budget, usage },
-        onTool,
-        scope,
-        { emitText: !data.streamed, live: liveApplied, onPatch },
-      );
+      const finished = await completeText(data.content ?? '', Boolean(data.streamed), roundLive);
+      if (finished) return finished;
+      continue;
     }
 
     const toolCalls = data.toolCalls ?? [];
@@ -588,6 +699,7 @@ export async function runAgent({
           final: true,
           planHash,
           assignmentId: assignment?.id,
+          autonomous,
           signal,
           onText: onChunk,
           onReasoning: onThinking,
@@ -598,26 +710,12 @@ export async function runAgent({
       collectUsage(report.usage);
 
       if (report.stopped) {
-        return {
-          text: report.content ?? '',
-          ...liveResult(),
-          budget,
-          usage,
-          stopped: true,
-        };
+        return stoppedResult(report.content ?? '', roundLive);
       }
 
-      return finishWithText(
-        report.content ?? '',
-        profile,
-        patchMode,
-        engine,
-        onChunk,
-        { budget, usage },
-        onTool,
-        scope,
-        { emitText: !report.streamed, live: liveApplied, onPatch },
-      );
+      const finished = await completeText(report.content ?? '', Boolean(report.streamed), roundLive);
+      if (finished) return finished;
+      continue;
     }
 
     // Модель должна увидеть свой же вызов, иначе второй запрос будет невалидным.
@@ -641,13 +739,7 @@ export async function runAgent({
           : true;
 
       if (signal?.aborted) {
-        return {
-          text: '',
-          ...liveResult(),
-          budget,
-          usage,
-          stopped: true,
-        };
+        return stoppedResult('', roundLive);
       }
 
       if (!approved) {

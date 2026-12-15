@@ -85,6 +85,12 @@
   --sidebar-accent-foreground: oklch(0.205 0 0);
   --sidebar-border: oklch(0.922 0 0);
   --sidebar-ring: oklch(0.708 0 0);
+  /* Ретро-канвас плана: тёплая бумага, тонкие линии, карточки и fix-ветки. */
+  --timeline-bg: oklch(0.965 0.02 84);
+  --timeline-card: oklch(0.988 0.012 84);
+  --timeline-border: oklch(0.82 0.04 75);
+  --timeline-line: oklch(0.7 0.055 70);
+  --timeline-branch-bg: oklch(0.95 0.04 58);
 }
 
 .dark {
@@ -121,6 +127,11 @@
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.556 0 0);
+  --timeline-bg: oklch(0.205 0.022 68);
+  --timeline-card: oklch(0.25 0.022 68);
+  --timeline-border: oklch(0.42 0.04 68);
+  --timeline-line: oklch(0.58 0.045 68);
+  --timeline-branch-bg: oklch(0.26 0.04 48);
 }
 
 @layer base {

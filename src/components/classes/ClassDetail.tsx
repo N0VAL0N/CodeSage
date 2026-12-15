@@ -117,6 +117,12 @@ export function ClassDetail({ classId }: { classId: string }) {
       {isTeacher ? (
         <section className="flex flex-wrap gap-3 rounded-xl border border-border/60 p-4">
           <Link
+            href={`/classes/${classId}/dashboard`}
+            className={cn(buttonVariants({ size: "sm" }))}
+          >
+            Мои классы
+          </Link>
+          <Link
             href={`/classes/${classId}/reports`}
             className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
           >

@@ -21,12 +21,15 @@ export {
   getProfile,
   isContourId,
   isToolAllowed,
+  resolveAutonomous,
+  supportsAutonomy,
 } from './registry';
 
 export {
   buildSystemInstruction,
   buildSystemMessages,
   enforceSystemMessages,
+  type SystemInstructionOptions,
 } from './instruction';
 
 export { withAssignmentPolicy, type AssignmentPolicy } from './assignment';

@@ -15,6 +15,7 @@ describe("настройки агента", () => {
       autoApproveEdits: true,
       autoApproveCommands: false,
       autoApproveTools: false,
+      autonomous: false,
     });
   });
 
@@ -24,25 +25,38 @@ describe("настройки агента", () => {
     expect(parseAgentSettings("[]")).toEqual(DEFAULT_AGENT_SETTINGS);
     expect(
       parseAgentSettings(
-        JSON.stringify({ autoApproveEdits: "yes", autoApproveCommands: true, autoApproveTools: 1 }),
+        JSON.stringify({
+          autoApproveEdits: "yes",
+          autoApproveCommands: true,
+          autoApproveTools: 1,
+          autonomous: "да",
+        }),
       ),
     ).toEqual({
       autoApproveEdits: true,
       autoApproveCommands: true,
       autoApproveTools: false,
+      autonomous: false,
     });
+    expect(parseAgentSettings(JSON.stringify({ autonomous: true })).autonomous).toBe(true);
   });
 
   it("нормализует частичный патч поверх значений по умолчанию", () => {
-    expect(normalizeAgentSettings({ autoApproveCommands: true })).toEqual({
+    expect(normalizeAgentSettings({ autoApproveCommands: true, autonomous: true })).toEqual({
       autoApproveEdits: true,
       autoApproveCommands: true,
       autoApproveTools: false,
+      autonomous: true,
     });
   });
 
   it("безопасные инструменты не требуют подтверждения", () => {
-    const settings = { autoApproveEdits: false, autoApproveCommands: false, autoApproveTools: false };
+    const settings = {
+      autoApproveEdits: false,
+      autoApproveCommands: false,
+      autoApproveTools: false,
+      autonomous: false,
+    };
 
     for (const tool of ["read_file", "search_code", "find_symbol", "git_status", "git_log", "browser_snapshot"]) {
       expect(requiresToolApproval(tool, settings)).toBe(false);
@@ -50,8 +64,18 @@ describe("настройки агента", () => {
   });
 
   it("команды и изменяющие инструменты зависят от своих переключателей", () => {
-    const locked = { autoApproveEdits: false, autoApproveCommands: false, autoApproveTools: false };
-    const unlocked = { autoApproveEdits: false, autoApproveCommands: true, autoApproveTools: true };
+    const locked = {
+      autoApproveEdits: false,
+      autoApproveCommands: false,
+      autoApproveTools: false,
+      autonomous: false,
+    };
+    const unlocked = {
+      autoApproveEdits: false,
+      autoApproveCommands: true,
+      autoApproveTools: true,
+      autonomous: false,
+    };
 
     expect(requiresToolApproval("run_terminal_command", locked)).toBe(true);
     expect(requiresToolApproval("run_terminal_command", unlocked)).toBe(false);

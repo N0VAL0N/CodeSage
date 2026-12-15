@@ -33,6 +33,7 @@ interface ChatRequestBody {
   }>;
   contour?: string;
   final?: boolean;
+  autonomous?: boolean;
 }
 
 function mockChat(responses: unknown[]): ChatRequestBody[] {
@@ -588,5 +589,132 @@ describe('без лимита шагов', () => {
     expect(requests[1].final).toBe(true);
     const last = requests[1].history[requests[1].history.length - 1];
     expect(last.content).toContain('Ответь текстом');
+  });
+});
+
+describe('автономный режим', () => {
+  const steps = [
+    {
+      id: 'step-1',
+      seq: 1,
+      total: 2,
+      title: 'Прочитать App',
+      instruction: 'Открой src/App.tsx',
+    },
+    {
+      id: 'step-2',
+      seq: 2,
+      total: 2,
+      title: 'Поправить App',
+      instruction: 'Замени 0 на 1',
+    },
+  ];
+
+  it('проходит все шаги плана за один запуск без запроса «продолжить»', async () => {
+    const { engine } = createEngine({ 'src/App.tsx': 'код' });
+    const requests = mockChat([
+      { type: 'text', content: 'Шаг 1 готов.' },
+      { type: 'text', content: 'Шаг 2 готов.' },
+    ]);
+
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'почини приложение',
+      onChunk: () => {},
+      autonomous: true,
+      planSteps: steps,
+    });
+
+    expect(requests).toHaveLength(2);
+    expect(requests[0].autonomous).toBe(true);
+    expect(requests[1].autonomous).toBe(true);
+    expect(requests[0].history[1].content).toContain('Ты в автономном режиме');
+    expect(requests[0].history[0]).toEqual({ role: 'system', content: PAYLOAD.cachePrefix });
+
+    const firstUser = requests[0].history.find((message) => message.role === 'user');
+    expect(firstUser?.content).toContain('Прочитать App');
+    expect(firstUser?.content).toContain('Поправить App');
+
+    const secondUser = requests[1].history.filter((message) => message.role === 'user').at(-1);
+    expect(secondUser?.content).toContain('Продолжай автономно');
+    expect(secondUser?.content).toContain('шаг 2 из 2');
+    expect(secondUser?.content).toContain('Поправить App');
+
+    expect(result.text).toBe('Шаг 1 готов.\n\nШаг 2 готов.');
+    expect(result.completedPlanSteps).toEqual([
+      { id: 'step-1', result: 'Шаг 1 готов.' },
+      { id: 'step-2', result: 'Шаг 2 готов.' },
+    ]);
+  });
+
+  it('в одном раунде выполняет несколько tool_calls и не тратит лишний запрос', async () => {
+    const { engine, store } = createEngine({ 'src/App.tsx': 'код', 'src/main.ts': 'entry' });
+    const requests = mockChat([
+      {
+        type: 'tool_calls',
+        toolCalls: [
+          { id: 'r1', name: 'read_file', args: { path: 'src/App.tsx' } },
+          { id: 'r2', name: 'read_file', args: { path: 'src/main.ts' } },
+        ],
+      },
+      { type: 'text', content: 'Оба файла прочитаны.' },
+    ]);
+
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'изучи файлы',
+      onChunk: () => {},
+      autonomous: true,
+    });
+
+    expect(requests).toHaveLength(2);
+    expect(requests[0].autonomous).toBe(true);
+    const toolResults = requests[1].history.filter((message) => message.role === 'tool');
+    expect(toolResults).toHaveLength(2);
+    expect(toolResults.map((message) => message.content)).toEqual([store['src/App.tsx'], store['src/main.ts']]);
+    expect(result.text).toBe('Оба файла прочитаны.');
+  });
+
+  it('в автономном режиме нет лимита раундов инструментов', async () => {
+    const { engine } = createEngine({ 'src/App.tsx': 'код' });
+    const toolRounds = Array.from({ length: 35 }, (_, index) => ({
+      type: 'tool_calls',
+      toolCalls: [{ id: `r${index}`, name: 'read_file', args: { path: 'src/App.tsx' } }],
+    }));
+    const requests = mockChat([...toolRounds, { type: 'text', content: 'Готово.' }]);
+
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'долгая работа',
+      onChunk: () => {},
+      autonomous: true,
+    });
+
+    expect(requests).toHaveLength(36);
+    expect(result.text).toBe('Готово.');
+  });
+
+  it('учебный контур игнорирует автономный режим даже с флагом клиента', async () => {
+    const { engine } = createEngine({ 'src/App.tsx': 'код' });
+    const requests = mockChat([{ type: 'text', content: 'Объясняю.' }]);
+
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'что тут?',
+      onChunk: () => {},
+      contour: 'learn_with_teacher',
+      autonomous: true,
+      planSteps: steps,
+    });
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0].autonomous).toBeUndefined();
+    expect(requests[0].history[1].content).not.toContain('Ты в автономном режиме');
+    expect(result.completedPlanSteps).toBeUndefined();
+    expect(result.text).toBe('Объясняю.');
   });
 });

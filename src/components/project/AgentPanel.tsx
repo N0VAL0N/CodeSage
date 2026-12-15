@@ -7,7 +7,13 @@ import { DiffCard } from "@/components/project/DiffCard";
 import { ToolApprovalList } from "@/components/project/ToolApprovalList";
 import { UsageMeter } from "@/components/project/UsageMeter";
 import type { AgentChatApi } from "@/hooks/use-agent-chat";
-import { getProfile, type AssignmentPolicy, type ContourId } from "@/lib/core/profiles";
+import { saveAgentSettings } from "@/lib/client/agent-settings";
+import {
+  getProfile,
+  supportsAutonomy,
+  type AssignmentPolicy,
+  type ContourId,
+} from "@/lib/core/profiles";
 import type { PlanStep } from "@/lib/core/types";
 
 const QUICK_TASKS = [
@@ -39,6 +45,7 @@ export function AgentPanel({
   assignment,
 }: AgentPanelProps) {
   const profile = getProfile(contour);
+  const canAutonomous = !assignment && supportsAutonomy(profile);
 
   return (
     <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-border/60">
@@ -50,11 +57,27 @@ export function AgentPanel({
             {chat.settings.autoApproveEdits
               ? "правки применяются сразу"
               : "правки подтверждает человек"}
+            {canAutonomous && chat.settings.autonomous ? " · автономный режим" : ""}
             {assignment ? ` · задание: ${assignment.title}` : ""}
             {chat.memoryCount > 0 ? ` · память: ${chat.memoryCount} сообщ.` : ""}
           </p>
         </div>
         <div className="flex items-center gap-3">
+          {canAutonomous ? (
+            <button
+              type="button"
+              aria-pressed={chat.settings.autonomous}
+              onClick={() => saveAgentSettings({ autonomous: !chat.settings.autonomous })}
+              title="Автономный режим: все шаги плана за один запуск"
+              className={
+                chat.settings.autonomous
+                  ? "rounded-lg bg-foreground px-2 py-1 text-[11px] font-medium text-background transition-colors"
+                  : "rounded-lg border border-border/60 px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              }
+            >
+              Автономный режим
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={onOpenPlan}

@@ -1,8 +1,10 @@
 import {
   advancePlan,
   buildWorkPlan,
+  failPlanNode,
   markPlanNode,
   planDigest,
+  resolvePlanBranch,
   type PlanNodeStatus,
   type RealtimePlan,
 } from "@/lib/core/agent/planner";
@@ -153,7 +155,10 @@ export function advanceWorkPlan(
   return save(sessionId, advancePlan(plan, nodeId, wasSuccessful));
 }
 
-/** Ручная отметка узла: пользователь сам говорит, что шаг выполнен. */
+/**
+ * Ручная отметка узла: пользователь сам говорит, что шаг выполнен или упал.
+ * Ошибка создаёт fix-ветку, чтобы таймлайн показал путь исправления.
+ */
 export function setWorkPlanNode(
   sessionId: string,
   nodeId: string,
@@ -161,7 +166,19 @@ export function setWorkPlanNode(
 ): RealtimePlan | null {
   const plan = getWorkPlanSnapshot(sessionId);
   if (!plan) return null;
+  if (status === "failed") return save(sessionId, failPlanNode(plan, nodeId));
   return save(sessionId, markPlanNode(plan, nodeId, status));
+}
+
+/** Закрывает fix-ветку: успех возвращает родительский шаг на основную линию. */
+export function resolveWorkPlanBranch(
+  sessionId: string,
+  branchId: string,
+  wasSuccessful: boolean,
+): RealtimePlan | null {
+  const plan = getWorkPlanSnapshot(sessionId);
+  if (!plan) return null;
+  return save(sessionId, resolvePlanBranch(plan, branchId, wasSuccessful));
 }
 
 export function clearWorkPlan(sessionId: string): void {
