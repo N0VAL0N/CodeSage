@@ -55,6 +55,37 @@ describe('create_file', () => {
     expect(result).toContain('уже есть');
     expect(store['src/App.tsx']).toBe('важный код');
   });
+
+  it('перезаписывает существующий файл только с overwrite: true', async () => {
+    const { engine, store } = createEngine({ 'src/App.tsx': 'важный код' });
+
+    const result = await executeIdeTool(
+      'create_file',
+      { path: 'src/App.tsx', content: 'новый код', overwrite: true },
+      engine,
+    );
+
+    expect(result).toContain('перезаписан');
+    expect(store['src/App.tsx']).toBe('новый код');
+  });
+
+  it('в режиме задания не перезаписывает файл вне списка задания', async () => {
+    const { engine, store } = createEngine({
+      'src/App.tsx': 'код задания',
+      'src/Other.tsx': 'чужой код',
+    });
+    const scope = { allowCreateFiles: true, allowedPaths: ['src/App.tsx'] };
+
+    const result = await executeIdeTool(
+      'create_file',
+      { path: 'src/Other.tsx', content: 'пустышка', overwrite: true },
+      engine,
+      scope,
+    );
+
+    expect(result).toContain('не входит в задание');
+    expect(store['src/Other.tsx']).toBe('чужой код');
+  });
 });
 
 describe('read_file', () => {

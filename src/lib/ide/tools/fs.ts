@@ -15,12 +15,16 @@ export const fsTools = [
     type: "function" as const,
     function: {
       name: "create_file",
-      description: "Создаёт НОВЫЙ файл. Существующий файл этим инструментом не перезаписывается — для правок верни SEARCH/REPLACE-патч. ВАЖНО: все файлы, кроме package.json и конфигов, ОБЯЗАТЕЛЬНО клади в папку 'src/' (например, 'src/App.tsx', 'src/main.tsx'). Не пиши их в корень.",
+      description: "Создаёт файл. Существующий файл без overwrite: true не перезаписывается — для точечной правки верни минимальный SEARCH/REPLACE-патч (1–10 строк), а для замены файла целиком передай overwrite: true. ВАЖНО: все файлы, кроме package.json и конфигов, ОБЯЗАТЕЛЬНО клади в папку 'src/' (например, 'src/App.tsx', 'src/main.tsx'). Не пиши их в корень.",
       parameters: {
         type: "object",
         properties: { 
           path: { type: "string", description: "Путь к файлу (например, src/App.tsx)" }, 
-          content: { type: "string", description: "Полный код файла" } 
+          content: { type: "string", description: "Полный код файла" },
+          overwrite: {
+            type: "boolean",
+            description: "true — перезаписать существующий файл целиком; по умолчанию false",
+          },
         },
         required: ["path", "content"],
       },

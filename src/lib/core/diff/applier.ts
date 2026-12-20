@@ -1,6 +1,39 @@
 import type { CodePatch } from '../types';
 
+/** Максимум строк в SEARCH-блоке: больше — модель жжёт токены и патч отклоняется. */
+export const SEARCH_MAX_LINES = 20;
+
+/** Сколько строк просим в промпте: минимальный фрагмент вместо простыни. */
+export const SEARCH_RECOMMENDED_LINES = 10;
+
+/** Код ошибки для слишком большого SEARCH: его видят интерфейс и тесты. */
+export const SEARCH_TOO_LARGE_CODE = 'search_too_large';
+
+export function countSearchLines(search: string): number {
+  if (search.length === 0) return 0;
+  return search.split(/\r?\n/).length;
+}
+
+/**
+ * Валидация размера SEARCH-блока. Возвращает текст ошибки с кодом
+ * `search_too_large` или null, если блок допустим.
+ */
+export function validateSearchSize(search: string, filePath?: string): string | null {
+  const lines = countSearchLines(search);
+  if (lines <= SEARCH_MAX_LINES) return null;
+
+  const target = filePath ? ` в ${filePath}` : '';
+  return (
+    `${SEARCH_TOO_LARGE_CODE}: SEARCH-блок${target} занимает ${lines} строк ` +
+    `(максимум ${SEARCH_MAX_LINES}). Сократи его до 1–${SEARCH_RECOMMENDED_LINES} строк ` +
+    'или замени файл целиком через create_file с overwrite: true.'
+  );
+}
+
 export function applyPatch(source: string, patch: CodePatch): string {
+  const sizeError = validateSearchSize(patch.search, patch.filePath);
+  if (sizeError) throw new Error(sizeError);
+
   const target = patch.filePath ? ` в ${patch.filePath}` : '';
 
   const searchIndex = source.indexOf(patch.search);

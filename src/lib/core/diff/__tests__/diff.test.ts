@@ -1,6 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import { parseAIResponse } from '../parser';
-import { applyPatch } from '../applier';
+import {
+  applyPatch,
+  countSearchLines,
+  validateSearchSize,
+} from '../applier';
 
 describe('Diff System', () => {
   it('парсит и применяет патч', () => {
@@ -99,5 +103,39 @@ describe('applyPatch', () => {
     const patch = { search: 'nope', replace: 'yes', explanation: '', filePath: 'src/App.tsx' };
 
     expect(() => applyPatch('const a = 1;', patch)).toThrow(/src\/App\.tsx/);
+  });
+});
+
+describe('валидация размера SEARCH', () => {
+  const lines = (count: number) => Array.from({ length: count }, (_, index) => `line ${index + 1}`);
+
+  it('пропускает минимальный блок и ровно 20 строк', () => {
+    const twenty = lines(20);
+    const patch = { search: twenty.join('\n'), replace: 'short', explanation: '' };
+
+    expect(countSearchLines(patch.search)).toBe(20);
+    expect(validateSearchSize(patch.search)).toBeNull();
+    expect(applyPatch(twenty.join('\n'), patch)).toBe('short');
+  });
+
+  it('отклоняет 21 строку с кодом search_too_large и называет файл', () => {
+    const oversized = lines(21).join('\n');
+    const patch = {
+      search: oversized,
+      replace: 'short',
+      explanation: '',
+      filePath: 'src/App.tsx',
+    };
+
+    expect(validateSearchSize(oversized, patch.filePath)).toContain('search_too_large');
+    expect(() => applyPatch(oversized, patch)).toThrow(/search_too_large/);
+    expect(() => applyPatch(oversized, patch)).toThrow(/src\/App\.tsx/);
+    expect(() => applyPatch(oversized, patch)).toThrow(/21 строк/);
+  });
+
+  it('не считает пустой SEARCH и учитывает CRLF', () => {
+    expect(validateSearchSize('')).toBeNull();
+    expect(countSearchLines(lines(21).join('\r\n'))).toBe(21);
+    expect(validateSearchSize(lines(21).join('\r\n'))).toContain('search_too_large');
   });
 });

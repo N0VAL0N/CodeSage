@@ -45,15 +45,27 @@ export async function executeIdeTool(
         const denied = guardPath(path, scope, 'create');
         if (denied) return denied;
 
-        // Модель любит «создавать» файл, который уже есть в проекте: это молчаливая
-        // перезапись чужого кода. Существующий файл меняется только патчем.
+        const overwrite = args.overwrite === true;
         const existing = await engine.readFile(path);
+
+        // Модель любит «создавать» файл, который уже есть в проекте: это молчаливая
+        // перезапись чужого кода. Явный overwrite: true разрешает замену целиком,
+        // но в режиме задания существующий файл всё равно должен входить в задание.
         if (existing !== null) {
-          return `Ошибка: файл ${path} уже есть в песочнице — не перезаписывай его целиком. Верни SEARCH/REPLACE-патч с точным фрагментом из файла.`;
+          if (!overwrite) {
+            return `Ошибка: файл ${path} уже есть в песочнице — не перезаписывай его целиком. Верни SEARCH/REPLACE-патч (1–10 строк) или create_file с overwrite: true, если файл нужно заменить целиком.`;
+          }
+
+          const writeDenied = guardPath(path, scope, 'write');
+          if (writeDenied) return writeDenied;
         }
 
         const res = await engine.writeFile(path, asText(args.content));
-        return res.exitCode === 0 ? `Успех: файл ${path} создан.` : `Ошибка: ${res.output}`;
+        if (res.exitCode !== 0) return `Ошибка: ${res.output}`;
+
+        return existing !== null
+          ? `Успех: файл ${path} перезаписан (overwrite: true).`
+          : `Успех: файл ${path} создан.`;
       }
 
       case "run_terminal_command": {
