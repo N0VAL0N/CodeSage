@@ -75,7 +75,7 @@ npm run dev                  # http://localhost:3000
 | Команда | Что делает |
 |---|---|
 | `npm run dev` / `npm run build` / `npm run start` | обычный цикл Next.js (wasm синхронизируется в `predev`/`prebuild`) |
-| `npm test` / `npm run test:watch` | Vitest: сейчас **70 файлов / 512 тестов** |
+| `npm test` / `npm run test:watch` | Vitest: сейчас **70 файлов / 519 тестов** |
 | `npm run lint` | ESLint |
 | `npm run licenses:check` | аудит лицензий зависимостей (коммерческая совместимость) |
 | `npm run test:cache` | проверка кэш-префиксов промптов |
@@ -147,7 +147,7 @@ src/content              учебный маршрут 2.0 (юниты × шаг
 
 ### 15.12.2026 — дашборд класса, таймлайн плана с fix-ветками и автономный агент
 
-Гейт: `tsc` + `lint` + `test` (70 файлов / 512 тестов) + `build`.
+Гейт: `tsc` + `lint` + `test` (70 файлов / 519 тестов) + `build`.
 
 - **Дашборд преподавателя `/classes/[id]/dashboard`.** В `/classes` у каждого класса
   преподавателя появилась ссылка «Мои классы». Дашборд берёт всё из БД через
