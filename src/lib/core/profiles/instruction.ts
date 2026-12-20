@@ -1,4 +1,9 @@
 import type { AgentMessage } from '../agent/history';
+import {
+  SEARCH_MAX_LINES,
+  SEARCH_RECOMMENDED_LINES,
+  SEARCH_TOO_LARGE_CODE,
+} from '../diff/applier';
 import type { ProfilePolicy } from './types';
 
 /**
@@ -12,11 +17,11 @@ import type { ProfilePolicy } from './types';
 const HEADER = 'Ты — инженер, который меняет код проекта в Web-IDE.';
 
 const PATCH_TEMPLATE = [
-  'Файл уже есть — верни патч и укажи файл строкой прямо перед блоком:',
+  'Файл уже есть — верни минимальный патч и укажи файл строкой прямо перед блоком:',
   'src/App.tsx',
   '```tsx',
   '<<<<<<< SEARCH',
-  'точный старый код из файла',
+  `1–${SEARCH_RECOMMENDED_LINES} строк точного старого кода (максимум ${SEARCH_MAX_LINES})`,
   '=======',
   'новый код',
   '>>>>>>> REPLACE',
@@ -39,11 +44,15 @@ export function buildSystemInstruction(
   ];
 
   if (allowed.has('create_file')) {
-    rules.push('Файла ещё нет — используй create_file (всё, кроме конфигов, кладём в src/).');
+    rules.push(
+      'Файла ещё нет — используй create_file (всё, кроме конфигов, кладём в src/). Существующий файл целиком — только create_file с overwrite: true.',
+    );
   }
 
   rules.push(PATCH_TEMPLATE);
-  rules.push('В одном ответе можно вернуть несколько патчей — для разных файлов и для одного файла, но SEARCH должен совпадать с файлом байт-в-байт, включая отступы.');
+  rules.push(
+    `В одном ответе можно вернуть несколько патчей — для разных файлов и для одного файла. SEARCH — минимальный: 1–${SEARCH_RECOMMENDED_LINES} строк, максимум ${SEARCH_MAX_LINES} (больше — ошибка ${SEARCH_TOO_LARGE_CODE}), совпадение с файлом байт-в-байт, включая отступы.`,
+  );
 
   if (allowed.has('start_preview')) {
     rules.push('После правок вызывай start_preview и убедись, что сборка проходит.');

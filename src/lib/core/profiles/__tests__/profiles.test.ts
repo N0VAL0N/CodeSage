@@ -123,6 +123,18 @@ describe('системный промпт контура', () => {
     expect(text).not.toContain('Ты не наставник');
   });
 
+  it('просит минимальный SEARCH и разрешает overwrite только там, где есть create_file', () => {
+    const dev = buildSystemInstruction(getProfile('dev_solo'));
+    const teacher = buildSystemInstruction(getProfile('learn_with_teacher'));
+
+    expect(dev).toContain('1–10 строк');
+    expect(dev).toContain('максимум 20');
+    expect(dev).toContain('search_too_large');
+    expect(dev).toContain('create_file с overwrite: true');
+    expect(teacher).toContain('1–10 строк');
+    expect(teacher).not.toContain('create_file с overwrite: true');
+  });
+
   it('автономный режим доступен только разработке и дописывает её правила в промпт', () => {
     const dev = getProfile('dev_solo');
     const teacher = getProfile('learn_with_teacher');
