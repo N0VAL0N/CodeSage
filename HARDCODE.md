@@ -58,6 +58,7 @@
 | `src/components/workspace/EditorPane.tsx` | `PERSIST_DELAY_MS = 800` | дебаунс снимка |
 | `src/components/workspace/PreviewPane.tsx` | mobile 390×844 (из `protocol.ts`), fullscreen `70dvh` | предпросмотр |
 | `src/components/project/ProjectSessionView.tsx` | дебаунс обновления скелета 1 500 мс | панель скелета, не cachePrefix |
+| `src/components/classes/ClassesPanel.tsx` | `COPY_FEEDBACK_MS = 1500` | подпись «Скопирован» у кода приглашения |
 | `src/lib/classes/assignment-logic.ts` | 20 файлов, 40 000 символов/файл, 200 000 всего, 10 тестов, 4 000 символов/тест | задания класса |
 | `src/lib/classes/test-results.ts` | 40 запросов, 120 событий, 4 000 текста, 800 сообщение | отчёт сдачи |
 | `src/lib/server/hidden-tests.ts` | 1 000 мс тест, 1 500 мс модуль, 6 000 мс сдача, 200 экспортов | `node:vm` |
@@ -71,6 +72,7 @@
 | Где | Значение | Заметка |
 |---|---|---|
 | `src/app/(marketing)/pricing/page.tsx` | Pro 499 ₽/мес, Generator 890 ₽/мес, Free 0 ₽ | лендинг и FAQ |
+| `src/lib/landing-v2/content.ts` | Pro 499 ₽/мес, Generator 890 ₽/мес, Free 0 ₽, Team по запросу | дополнительный лендинг `/landing` |
 | `src/lib/billing/pricing.ts` | наценка/курс юаня и окна peak/off-peak | юнит-экономика |
 | `src/lib/billing/plan.ts` | `student_pro` → Pro; `generator` / `student_generator` / `pro_plus` → Generator | лицензии |
 | `src/lib/server/task-quota.ts` | Free 3 задачи/день (исторический fallback; Generator безлимитен) | `DEFAULT_FREE_DAILY_TASKS` |
