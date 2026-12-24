@@ -72,7 +72,7 @@ npm run dev                  # http://localhost:3000
 | Переменная | Зачем | Без неё |
 |---|---|---|
 | `DEEPSEEK_API_KEY` | LLM-роуты (`/api/agent/chat`, `/api/mentor/chat`, `/api/plan/*`, `/api/lessons/generate`) | роут отвечает понятной ошибкой |
-| `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` (или `KV_REST_API_URL` + `KV_REST_API_TOKEN`) | история чата, факты памяти, квота | память живёт на инстанс, в лог идёт предупреждение |
+| `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` (или `KV_REST_API_URL` + `KV_REST_API_TOKEN`) | история чата, факты памяти, общий rate limit и дневная квота (`INCRBY`) | память, лимиты и квота живут на инстанс, в лог идёт предупреждение |
 | `FREE_DAILY_TOKENS`, `PRO_DAILY_TOKENS`, `GENERATOR_DAILY_TOKENS` | дневная квота токенов агента и наставника (Free 100k, Pro/Generator 300k) | значения по умолчанию |
 | `AGENT_CHAT_RATE_LIMIT`, `MENTOR_CHAT_RATE_LIMIT`, `AGENT_HISTORY_RATE_LIMIT`, `BROWSER_AGENT_RATE_LIMIT` | лимиты запросов в минуту (20 / 30 / 60 / 12) | значения по умолчанию |
 | `LESSONS_RATE_LIMIT` | генерация черновиков заданий в минуту (по умолчанию 10) | значение по умолчанию |
@@ -85,7 +85,7 @@ npm run dev                  # http://localhost:3000
 | Команда | Что делает |
 |---|---|
 | `npm run dev` / `npm run build` / `npm run start` | обычный цикл Next.js (wasm синхронизируется в `predev`/`prebuild`) |
-| `npm test` / `npm run test:watch` | Vitest: сейчас **74 файла / 546 тестов** |
+| `npm test` / `npm run test:watch` | Vitest: сейчас **75 файлов / 554 теста** |
 | `npm run lint` | ESLint |
 | `npm run licenses:check` | аудит лицензий зависимостей (коммерческая совместимость) |
 | `npm run test:cache` | проверка кэш-префиксов промптов |
@@ -158,7 +158,7 @@ src/content              учебный маршрут 2.0 (юниты × шаг
 
 ### 22.12.2026 — редактор как продукт, граф кода, предпросмотр HTML/CSS/Python и снятие лимита SEARCH
 
-Гейт: `tsc` + `lint` + `test` (74 файла / 546 тестов) + `build`.
+Гейт: `tsc` + `lint` + `test` (75 файлов / 554 теста) + `build`.
 
 - **Редактор — Monaco из локальной раздачи.** `EditorPane` переведён на локальный `/monaco/vs`
   (без CDN): вкладки с восстановлением (`editor-tabs`, до 12 файлов), настройки
@@ -450,9 +450,9 @@ src/content              учебный маршрут 2.0 (юниты × шаг
 
 ## Ограничения (честно)
 
-- `KvStore` без `INCR`: списание квоты — get+set, параллельные запросы могут недосчитать.
-  Для квоты приемлемо, для денежного биллинга нужен `INCR`.
-- Без Redis лимиты, память и квота живут на инстанс — прод без Upstash не выпускаем.
+- Дневная квота, лимит задач и общий rate limit списываются атомарным `INCRBY` (`KvStore.incr`).
+  Денежный биллинг всё равно требует отдельной идемпотентности платежа: счётчик квоты её не заменяет.
+- Без Redis память, лимиты и квота живут на инстанс — прод без Upstash не выпускаем.
 - File System Access API есть только в Chromium: Safari/Firefox получают снимок в `localStorage`,
   папку на диске — нет.
 - Neon — зарубежный хостинг; для 152-ФЗ нужен Postgres в РФ (схема Drizzle переезжает как есть).
