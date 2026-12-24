@@ -35,7 +35,7 @@ export async function POST(req: Request) {
     });
   }
 
-  // Дневная квота общая с агентом: наставник и агент тратят один бюджет.
+  // Недельная квота общая с агентом: наставник и агент тратят один бюджет.
   // Ключ — аккаунт, если пользователь вошёл, иначе IP (см. `src/lib/server/auth.ts`).
   const budgetNow = Date.now();
   const actor = await budgetActor(req);

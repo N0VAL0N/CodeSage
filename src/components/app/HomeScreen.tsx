@@ -15,6 +15,7 @@ import {
   hydrateLearningProgress,
   subscribeLearning,
 } from "@/lib/client/progress";
+import { DEFAULT_BUDGET_LIMITS, compactTokens } from "@/lib/core/agent/budget";
 import { levelFromXp, routeProgress, xpIntoLevel, XP_PER_LEVEL } from "@/lib/core/plan/progress";
 import { cn } from "@/lib/utils";
 
@@ -23,8 +24,6 @@ import { cn } from "@/lib/utils";
  * классах состоит пользователь. Прогресс и квота живут на своих страницах,
  * здесь — только вход в продукт.
  */
-
-const DAILY_TOKENS = "100k";
 
 function initials(name: string): string {
   const clean = name.trim();
@@ -36,7 +35,8 @@ function initials(name: string): string {
 
 function planBadgeClass(plan: string): string {
   if (plan === "Pro") return "border-primary/30 bg-primary/10 text-primary";
-  if (plan === "Generator") return "border-violet-500/30 bg-violet-500/10 text-violet-600 dark:text-violet-400";
+  if (plan === "Team") return "border-violet-500/30 bg-violet-500/10 text-violet-600 dark:text-violet-400";
+  if (plan === "Standard") return "border-sky-500/30 bg-sky-500/10 text-sky-600 dark:text-sky-400";
   return "border-border/60 bg-muted text-muted-foreground";
 }
 
@@ -70,7 +70,9 @@ export function HomeScreen() {
 
   const greeting = me?.user?.name?.trim() || me?.user?.email;
   const displayName = greeting || "Гость";
-  const planName = me?.user ? billingPlanLabel(budgetPlanFromDb(me.user.plan)) : "Гость";
+  const plan = me?.user ? budgetPlanFromDb(me.user.plan) : "free";
+  const planName = me?.user ? billingPlanLabel(plan) : "Гость";
+  const weeklyTokens = compactTokens(DEFAULT_BUDGET_LIMITS[plan]);
   const level = levelFromXp(progress.xp);
   const intoLevel = xpIntoLevel(progress.xp);
   const route = routeProgress(progress);
@@ -84,9 +86,8 @@ export function HomeScreen() {
           <p className="text-sm text-muted-foreground">Проверяем вход…</p>
         ) : me.user ? (
           <p className="text-sm text-muted-foreground">
-            Вы вошли как <span className="text-foreground">{greeting}</span>. Тариф:{" "}
-            {me.user.plan === "pro" ? "Pro" : me.user.plan === "generator" ? "Generator" : "Free"} ·{" "}
-            {DAILY_TOKENS} токенов в сутки.
+            Вы вошли как <span className="text-foreground">{greeting}</span>. Тариф: {planName} ·{" "}
+            {weeklyTokens} токенов в неделю.
           </p>
         ) : (
           <p className="text-sm text-muted-foreground">
@@ -99,8 +100,8 @@ export function HomeScreen() {
       {me && !me.user ? (
         <div className="rounded-xl border border-border/60 p-4">
           <p className="text-sm text-muted-foreground">
-            Аккаунт нужен для классов, активации ключа вуза и прогресса в БД. Квота {DAILY_TOKENS}{" "}
-            токенов в сутки есть и без него — она считается на устройство.
+            Аккаунт нужен для классов, активации ключа вуза и прогресса в БД. Квота {weeklyTokens}{" "}
+            токенов в неделю есть и без него — она считается на устройство.
           </p>
           <div className="mt-3 flex gap-3">
             <Link href="/register" className={cn(buttonVariants({ size: "sm" }))}>
@@ -174,7 +175,7 @@ export function HomeScreen() {
                 <span
                   className={cn(
                     "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium",
-                    planBadgeClass(planName),
+                    planBadgeClass(plan),
                   )}
                 >
                   <Sparkles className="size-3" aria-hidden="true" />
@@ -185,7 +186,7 @@ export function HomeScreen() {
                 {me?.user
                   ? me.user.name?.trim()
                     ? me.user.email
-                    : `Тариф: ${planName} · ${DAILY_TOKENS} токенов в сутки`
+                    : `Тариф: ${planName} · ${weeklyTokens} токенов в неделю`
                   : "Гостевой режим: прогресс хранится на устройстве"}
               </p>
             </div>

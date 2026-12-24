@@ -15,7 +15,7 @@ export default function ProfilePage() {
         <h1 className="mt-3 text-3xl font-semibold tracking-tight">Профиль</h1>
         <p className="mt-3 max-w-2xl text-muted-foreground">
           Кто вошёл, какой тариф действует и сколько XP набрано. Ключ вуза привязывается к
-          аккаунту и включает Pro.
+          аккаунту и поднимает тариф.
         </p>
       </header>
 

@@ -1,50 +1,17 @@
 import Link from "next/link";
 import { buttonVariants } from "@/components/ui/button";
+import { PLAN_CATALOG, formatPlanPrice } from "@/lib/billing/catalog";
 import { cn } from "@/lib/utils";
 
-const plans = [
-  {
-    name: "Free",
-    price: "0 ₽",
-    period: null,
-    note: "Диагноз и первый опыт",
-    features: [
-      "Аудит собственного вайб-проекта",
-      "3 задачи с наставником",
-      "Отчёт по найденным дефектам",
-    ],
-    cta: { href: "/app", label: "Разобрать проект" },
-    highlighted: false,
-  },
-  {
-    name: "Pro",
-    price: "от 490 ₽",
-    period: "/ мес",
-    note: "Для тех, кто учится сам",
-    features: [
-      "20 сессий наставника в месяц",
-      "3 уровня строгости",
-      "XP, уровни и стрики",
-      "Сертификат со скрытыми тестами",
-    ],
-    cta: { href: "/app", label: "Начать учиться" },
-    highlighted: true,
-  },
-  {
-    name: "Team",
-    price: "по запросу",
-    period: null,
-    note: "Для ИБ и CTO",
-    features: [
-      "Маскер L1 на всю команду",
-      "Политика проекта в .md",
-      "Аудит-трейл и подпись переопределений",
-      "Пилот на 5 разработчиков",
-    ],
-    cta: { href: "/business", label: "Запросить пилот" },
-    highlighted: false,
-  },
-];
+const plans = PLAN_CATALOG.map((entry) => ({
+  name: entry.name,
+  price: formatPlanPrice(entry.priceRub),
+  period: entry.priceRub > 0 ? "/ мес" : null,
+  note: entry.positioning,
+  features: entry.features,
+  cta: { href: entry.href, label: entry.cta },
+  highlighted: entry.popular === true,
+}));
 
 export function PricingTeaser() {
   return (
@@ -57,7 +24,7 @@ export function PricingTeaser() {
           Сессия наставника обходится нам примерно в $0,006 — поэтому подписка стоит как два кофе,
           а не как курс.
         </p>
-        <div className="mt-12 grid gap-4 lg:grid-cols-3">
+        <div className="mt-12 grid gap-4 md:grid-cols-2 lg:grid-cols-4">
           {plans.map((plan) => (
             <div
               key={plan.name}
@@ -101,11 +68,12 @@ export function PricingTeaser() {
           ))}
         </div>
         <p className="mt-8 text-sm text-muted-foreground">
-          Оплата в рублях через СБП. Цены уточняются: MVP в разработке.
+          Оплата в рублях через СБП. Квоты недельные, сброс — в понедельник 00:00 UTC; при
+          исчерпании доступна докупка пакета.
         </p>
         <div className="mt-6 flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
           <p className="text-sm text-muted-foreground">
-            Тарифов будет больше: образование, self-hosted, корпоративный контур.
+            Нужен self-hosted, образование или корпоративный контур? Обсудим отдельно.
           </p>
           <Link
             href="/pricing"

@@ -10,15 +10,15 @@ import {
   safeReadBudget,
 } from '../token-budget';
 
-/** 2026-12-11T20:00:00Z: до сброса 4 часа. */
+/** 2026-12-11T20:00:00Z — пятница, до сброса недели 2 дня 4 часа. */
 const NOW = Date.UTC(2026, 11, 11, 20, 0, 0);
-const LIMITS = { free: 1_000, pro: 5_000, generator: 5_000 };
+const LIMITS = { free: 1_000, standard: 5_000, pro: 8_000, team: 10_000 };
 
 afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-describe('дневной бюджет в KV', () => {
+describe('недельный бюджет в KV', () => {
   it('новый клиент видит полный лимит', async () => {
     const store = createMemoryKv();
 
@@ -37,44 +37,50 @@ describe('дневной бюджет в KV', () => {
     expect(state.remaining).toBe(450);
   });
 
-  it('новые сутки считаются с нуля: ключ включает дату', async () => {
+  it('новая неделя считается с нуля, а соседний день — нет', async () => {
     const store = createMemoryKv();
 
     await chargeBudget('3.3.3.3', 900, { store, now: NOW, limits: LIMITS });
-    const nextDay = await readBudget('3.3.3.3', {
+    const sameWeek = await readBudget('3.3.3.3', {
       store,
       now: NOW + 5 * 60 * 60 * 1000,
       limits: LIMITS,
     });
+    // +3 суток: понедельник 14 декабря 2026, 20:00 UTC — уже новая ISO-неделя.
+    const nextWeek = await readBudget('3.3.3.3', {
+      store,
+      now: NOW + 3 * 24 * 60 * 60 * 1000,
+      limits: LIMITS,
+    });
 
-    expect(nextDay.used).toBe(0);
-    expect(nextDay.remaining).toBe(1_000);
+    expect(sameWeek.used).toBe(900);
+    expect(nextWeek.used).toBe(0);
+    expect(nextWeek.remaining).toBe(1_000);
   });
 
-  it('клиенты и планы не мешают друг другу', async () => {
+  it('клиенты не мешают друг другу, а апгрейд тарифа сохраняет расход недели', async () => {
     const store = createMemoryKv();
 
     await chargeBudget('4.4.4.4', 1_000, { store, now: NOW, limits: LIMITS });
 
     const other = await readBudget('5.5.5.5', { store, now: NOW, limits: LIMITS });
-    const pro = await readBudget('4.4.4.4', { store, now: NOW, limits: LIMITS, plan: 'pro' });
+    const standard = await readBudget('4.4.4.4', { store, now: NOW, limits: LIMITS, plan: 'standard' });
 
     expect(other.remaining).toBe(1_000);
-    expect(pro).toMatchObject({ plan: 'pro', limit: 5_000, used: 0 });
+    expect(standard).toMatchObject({ plan: 'standard', limit: 5_000, used: 1_000, remaining: 4_000 });
   });
 
-  it('ключ и TTL описывают сутки и план', () => {
-    expect(budgetKey('6.6.6.6', 'free', NOW)).toBe('codesage:budget:free:2026-12-11:6.6.6.6');
-    // До сброса 4 часа плюс запас 12 часов — счётчик не истечёт раньше времени.
-    expect(budgetTtlSec(NOW)).toBe(16 * 60 * 60);
+  it('ключ и TTL описывают неделю без тарифа', () => {
+    expect(budgetKey('6.6.6.6', NOW)).toBe('codesage:budget:week:6.6.6.6:2026-W50');
+    expect(budgetTtlSec(NOW)).toBe(8 * 24 * 60 * 60);
   });
 
   it('лимиты берутся из env, мусор в переменной — значения по умолчанию', () => {
-    vi.stubEnv('FREE_DAILY_TOKENS', '42');
+    vi.stubEnv('FREE_WEEKLY_TOKENS', '42');
     expect(planLimits().free).toBe(42);
 
-    vi.stubEnv('PRO_DAILY_TOKENS', 'не число');
-    expect(planLimits().pro).toBeGreaterThan(0);
+    vi.stubEnv('STANDARD_WEEKLY_TOKENS', 'не число');
+    expect(planLimits().standard).toBeGreaterThan(0);
   });
 });
 
@@ -111,7 +117,9 @@ describe('устойчивость квоты', () => {
 
     const message = budgetExhaustedMessage(state, NOW);
 
-    expect(message).toContain('лимит токенов исчерпан');
+    expect(message).toContain('Недельный лимит токенов исчерпан');
+    expect(message).toContain('Докупите пакет');
+    expect(message).toContain('299 ₽');
     expect(message).toContain('4 ч');
     expect(message).toContain('кэш');
   });

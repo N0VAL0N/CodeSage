@@ -1,10 +1,12 @@
+import { TOKEN_TOP_UP } from '../billing/catalog';
 import {
+  BUDGET_TTL_SEC,
   DEFAULT_BUDGET_LIMITS,
   budgetState,
-  dayStamp,
+  compactTokens,
   formatBudget,
   formatBudgetReset,
-  nextResetAt,
+  isoWeekStamp,
   type BudgetLimits,
   type BudgetPlan,
   type BudgetState,
@@ -12,35 +14,32 @@ import {
 import { getKv, type KvStore } from './kv';
 
 /**
- * Дневной бюджет токенов на клиента (KV) для агента и наставника.
+ * Недельный бюджет токенов на клиента (KV) для агента и наставника.
  *
  * Генератор задач (`/api/lessons/generate`) этот счётчик не тратит: личная
- * практика ограничена тарифом `generator`, а не токенами.
+ * практика включается тарифом (Pro/Team), а не токенами.
  *
- * Счётчик живёт в Redis, потому что «сколько потрачено за сутки» нельзя держать
+ * Счётчик живёт в Redis, потому что «сколько потрачено за неделю» нельзя держать
  * в памяти инстанса: запросы раскидываются по разным лямбдам. Без Redis (dev,
  * тесты) работает тот же код на Map: цифры будут «на инстанс», но интерфейс и
  * отказы ведут себя одинаково.
  *
- * Лимиты читаются из env (`FREE_DAILY_TOKENS`, `PRO_DAILY_TOKENS`), чтобы
- * менять экономику без выкладки. Сейчас норма одна на все тарифы — 100k в сутки.
- * Ключ: `user:<id>` для вошедших, `ip:<адрес>` для гостей. Тариф берётся из
- * `users.plan`, то есть «сколько кому дано» решает БД, а не клиент.
+ * Лимиты читаются из env (`FREE_WEEKLY_TOKENS`, `STANDARD_WEEKLY_TOKENS`,
+ * `PRO_WEEKLY_TOKENS`, `TEAM_WEEKLY_TOKENS`), чтобы менять экономику без
+ * выкладки. Ключ: `user:<id>` для вошедших, `ip:<адрес>` для гостей. Тариф
+ * берётся из `users.plan`, то есть «сколько кому дано» решает БД, а не клиент.
  */
 
 /** План по умолчанию: пока нет входа, все — гости. */
 export const DEFAULT_PLAN: BudgetPlan = 'free';
 
-/** Запас по TTL: счётчик прошлых суток должен дожить до деплоя «сброса». */
-const KV_SLACK_SEC = 60 * 60 * 12;
-
-/** Лимиты суток: env переопределяет значения по умолчанию. */
+/** Лимиты недели: env переопределяет значения по умолчанию. */
 export function planLimits(): BudgetLimits {
   return {
-    free: readLimit('FREE_DAILY_TOKENS', DEFAULT_BUDGET_LIMITS.free),
-    pro: readLimit('PRO_DAILY_TOKENS', DEFAULT_BUDGET_LIMITS.pro),
-    // Generator — отдельная возможность, а не отдельная экономика токенов.
-    generator: readLimit('GENERATOR_DAILY_TOKENS', DEFAULT_BUDGET_LIMITS.generator),
+    free: readLimit('FREE_WEEKLY_TOKENS', DEFAULT_BUDGET_LIMITS.free),
+    standard: readLimit('STANDARD_WEEKLY_TOKENS', DEFAULT_BUDGET_LIMITS.standard),
+    pro: readLimit('PRO_WEEKLY_TOKENS', DEFAULT_BUDGET_LIMITS.pro),
+    team: readLimit('TEAM_WEEKLY_TOKENS', DEFAULT_BUDGET_LIMITS.team),
   };
 }
 
@@ -49,14 +48,19 @@ function readLimit(name: string, fallback: number): number {
   return Number.isFinite(raw) && raw > 0 ? Math.round(raw) : fallback;
 }
 
-/** Ключ счётчика: план + сутки + клиент. Новая дата — новый ключ, старый истечёт сам. */
-export function budgetKey(clientKey: string, plan: BudgetPlan, now: number): string {
-  return `codesage:budget:${plan}:${dayStamp(now)}:${clientKey}`;
+/**
+ * Ключ счётчика: `week:<клиент>:<ISO-неделя>`. Новая неделя — новый ключ,
+ * старый истечёт сам; тариф в ключ не входит, поэтому апгрейд не обнуляет
+ * уже потраченные за неделю токены.
+ */
+export function budgetKey(clientKey: string, now: number): string {
+  return `codesage:budget:week:${clientKey}:${isoWeekStamp(now)}`;
 }
 
-/** Сколько живёт счётчик: до сброса плюс запас. */
-export function budgetTtlSec(now: number): number {
-  return Math.ceil((nextResetAt(now) - now) / 1000) + KV_SLACK_SEC;
+/** Сколько живёт счётчик: 8 дней, чтобы прошлая неделя пережила деплой сброса. */
+export function budgetTtlSec(now?: number): number {
+  void now;
+  return BUDGET_TTL_SEC;
 }
 
 export interface BudgetOptions {
@@ -88,7 +92,7 @@ export async function readBudget(
   options: BudgetOptions = {},
 ): Promise<BudgetState> {
   const { plan, now, store, limit } = resolve(options);
-  const used = await readUsed(store, budgetKey(clientKey, plan, now));
+  const used = await readUsed(store, budgetKey(clientKey, now));
 
   return budgetState(plan, limit, used, now);
 }
@@ -106,7 +110,7 @@ export async function chargeBudget(
   options: BudgetOptions = {},
 ): Promise<BudgetState> {
   const { plan, now, store, limit } = resolve(options);
-  const key = budgetKey(clientKey, plan, now);
+  const key = budgetKey(clientKey, now);
   const delta = Math.max(0, Math.round(Number(tokens) || 0));
 
   if (delta === 0) {
@@ -122,8 +126,10 @@ export async function chargeBudget(
 /** Текст отказа — один и тот же у агента и у наставника. */
 export function budgetExhaustedMessage(state: BudgetState, now: number): string {
   return (
-    `Дневной лимит токенов исчерпан: осталось ${formatBudget(state)}. ` +
-    `Квота обнулится через ${formatBudgetReset(state, now)} — до этого работают файлы, сборка и предпросмотр. ` +
+    `Недельный лимит токенов исчерпан: осталось ${formatBudget(state)}. ` +
+    `Докупите пакет +${compactTokens(TOKEN_TOP_UP.tokens)} токенов за ${TOKEN_TOP_UP.priceRub} ₽ ` +
+    'или перейдите на тариф выше. ' +
+    `Квота обнулится через ${formatBudgetReset(state, now)} — файлы, сборка и предпросмотр работают. ` +
     'В лимит идут только новые токены: попадания в кэш не считаются.'
   );
 }

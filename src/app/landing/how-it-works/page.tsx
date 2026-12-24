@@ -108,7 +108,7 @@ export default function LandingV2HowItWorks() {
         </div>
         <p className="mt-4 text-xs text-lp-muted">
           Цены — off-peak тарификация модели, в часы пик стоимость удваивается. В рублях сессия
-          обходится примерно в 0,5–1 ₽: поэтому Pro стоит 499 ₽, а не «как у всех».
+          обходится примерно в 0,5–1 ₽: поэтому Standard стоит 690 ₽, а не «как у всех».
         </p>
       </Section>
 

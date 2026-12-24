@@ -29,7 +29,7 @@ import { safeReadTaskQuota } from '@/lib/server/task-quota';
  */
 export async function GET(req: Request) {
   const user = await getSessionUser(req);
-  // Остаток нужен только Generator: Free/Pro личную генерацию не получают.
+  // Остаток нужен Pro/Team: Free/Standard личную генерацию не получают.
   const taskQuota =
     user && canGenerateTasks(user.plan)
       ? await safeReadTaskQuota(user.id, { plan: user.plan })

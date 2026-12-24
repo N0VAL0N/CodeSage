@@ -31,10 +31,11 @@ import { safeCheckRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rat
 /**
  * Генератор учебных задач: личная практика (`/tasks`) и помощник преподавателя.
  *
- * Личная практика доступна только тарифу Generator (`canGenerateTasks`); Free и
- * Pro получают 403 до вызова модели. Режим преподавателя проверяет `classId` по
- * `class_members` и тарифом не ограничен. Токенную квоту агента и наставника
- * этот роут не расходует: генераций мало, а размер задачи ограничен промптом.
+ * Личная практика включена в тарифы Pro и Team (`canGenerateTasks`); Free и
+ * Standard получают 403 до вызова модели. Режим преподавателя проверяет
+ * `classId` по `class_members` и тарифом не ограничен. Токенную квоту агента и
+ * наставника этот роут не расходует: генераций мало, а размер задачи ограничен
+ * промптом.
  */
 
 const RATE_LIMIT = Number(process.env.LESSONS_RATE_LIMIT ?? 10);
@@ -197,7 +198,7 @@ export async function POST(req: Request) {
   if (!body) return NextResponse.json({ error: 'Тело запроса должно быть JSON' }, { status: 400 });
 
   // Режим преподавателя включается только явным `classId`; без него это личная
-  // практика на `/tasks`, где доступ проверяется по тарифу Generator.
+  // практика на `/tasks`, где доступ проверяется по тарифу Pro/Team.
   const classId = typeof body.classId === 'string' ? body.classId.trim() : '';
   const classMode = classId.length > 0;
 
@@ -240,13 +241,13 @@ export async function POST(req: Request) {
     }
   }
 
-  // Личная генерация — только тариф Generator. Преподаватель в своём классе
+  // Личная генерация включена в Pro и Team. Преподаватель в своём классе
   // пользуется генератором независимо от тарифа: это инструмент админки.
   if (!classMode && !canGenerateTasks(user.plan)) {
     return NextResponse.json(
       {
-        error: 'Генерация задач доступна на тарифе Generator.',
-        code: 'generator_required',
+        error: 'Генерация задач доступна на тарифах Pro и Team.',
+        code: 'task_generation_required',
       },
       { status: 403 },
     );

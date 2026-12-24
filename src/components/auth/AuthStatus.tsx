@@ -4,7 +4,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
+import { budgetPlanFromDb, planLabel } from "@/lib/billing/plan";
 import { fetchMe, invalidateMe, setCachedMe, type MeResponse } from "@/lib/client/auth";
+import { DEFAULT_BUDGET_LIMITS, compactTokens } from "@/lib/core/agent/budget";
 
 /**
  * Кто вошёл — в подвале сайдбара.
@@ -58,7 +60,9 @@ export function AuthStatus() {
     return (
       <div className="text-xs text-muted-foreground">
         <p className="text-foreground">Гостевой режим</p>
-        <p className="mt-1">100k токенов в сутки на устройство</p>
+        <p className="mt-1">
+          {compactTokens(DEFAULT_BUDGET_LIMITS.free)} токенов в неделю на устройство
+        </p>
         <div className="mt-3 flex gap-3">
           <Link href="/login" className="text-foreground underline underline-offset-4">
             Войти
@@ -71,14 +75,15 @@ export function AuthStatus() {
     );
   }
 
+  const plan = budgetPlanFromDb(me.user.plan);
+
   return (
     <div className="text-xs text-muted-foreground">
       <p className="truncate text-foreground" title={me.user.email}>
         {me.user.email}
       </p>
       <p className="mt-1">
-        {me.user.plan === "pro" ? "Pro" : me.user.plan === "generator" ? "Generator" : "Free"} · 100k
-        токенов в сутки
+        {planLabel(plan)} · {compactTokens(DEFAULT_BUDGET_LIMITS[plan])} токенов в неделю
       </p>
       <button
         type="button"

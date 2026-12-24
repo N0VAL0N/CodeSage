@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
 
 import { Button, buttonVariants } from "@/components/ui/button";
+import { budgetPlanFromDb, canGenerateTasks, planLabel } from "@/lib/billing/plan";
 import {
   fetchMe,
   invalidateMe,
@@ -92,8 +93,8 @@ export function ProfilePanel() {
   const level = levelFromXp(progress.xp);
   const route = routeProgress(progress);
   const rawPlan = me?.user?.plan;
-  const plan = rawPlan === "pro" ? "Pro" : rawPlan === "generator" ? "Generator" : "Free";
-  const hasGenerator = rawPlan === "generator";
+  const plan = rawPlan ? planLabel(budgetPlanFromDb(rawPlan)) : "Free";
+  const hasTaskGeneration = rawPlan ? canGenerateTasks(budgetPlanFromDb(rawPlan)) : false;
 
   async function handleActivate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -323,17 +324,17 @@ export function ProfilePanel() {
             <p className="text-sm font-medium">Генерация задач</p>
             <p className="mt-1 text-sm leading-6 text-muted-foreground">
               {!me.user
-                ? "Генератор задач доступен после входа на тарифе Generator."
-                : hasGenerator
-                  ? "Тариф Generator: личная генерация задач без дневного счётчика."
-                  : "Личная генерация задач доступна только на тарифе Generator. Преподаватели генерируют задания в админке класса."}
+                ? "Генератор задач доступен после входа на тарифах Pro или Team."
+                : hasTaskGeneration
+                  ? "Личная генерация задач включена: она не расходует недельную квоту токенов."
+                  : "Личная генерация задач включена в тарифы Pro и Team. Преподаватели генерируют задания в админке класса."}
             </p>
           </div>
           <span className="rounded-full border border-border/60 px-3 py-1 text-xs">
-            {hasGenerator ? "Generator" : "Не подключён"}
+            {hasTaskGeneration ? "Включена" : "Не подключена"}
           </span>
         </div>
-        {!hasGenerator ? (
+        {!hasTaskGeneration ? (
           <Link
             href="/pricing"
             className="mt-3 inline-block text-xs text-foreground underline underline-offset-4"
@@ -373,7 +374,7 @@ export function ProfilePanel() {
       <section className={CARD}>
         <p className="text-sm font-medium">Ключ вуза или школы</p>
         <p className="mt-1 text-sm leading-6 text-muted-foreground">
-          Активация привязывает ключ к аккаунту и включает Pro. Ключ одноразовый — не передавайте
+          Активация привязывает ключ к аккаунту и поднимает тариф. Ключ одноразовый — не передавайте
           его другим.
         </p>
 

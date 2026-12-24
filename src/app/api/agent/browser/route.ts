@@ -53,7 +53,7 @@ function asText(value: unknown, limit: number): string {
 }
 
 /**
- * Списывает расход одного вызова из дневной квоты. Сценарий стоит двух вызовов
+ * Списывает расход одного вызова из недельной квоты. Сценарий стоит двух вызовов
  * (план и отчёт) — оба обязаны попасть в тот же счётчик, что и чат: иначе
  * браузерный агент стал бы обходом лимита.
  */
@@ -92,7 +92,7 @@ export async function POST(req: Request) {
     );
   }
 
-  // Дневная квота общая со всеми LLM-роутами: сценарии — тоже платные вызовы.
+  // Недельная квота общая со всеми LLM-роутами: сценарии — тоже платные вызовы.
   const budgetNow = Date.now();
   const actor = await budgetActor(req);
   const budget = await safeReadBudget(actor.key, { plan: actor.plan, now: budgetNow });

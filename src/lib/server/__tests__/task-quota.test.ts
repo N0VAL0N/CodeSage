@@ -47,21 +47,27 @@ describe('дневной лимит генераций задач', () => {
     expect(fourth.state.remaining).toBe(0);
   });
 
-  it('Generator не тратит счётчик и остаётся безлимитным', async () => {
+  it('Pro и Team не тратят счётчик и остаются безлимитными', async () => {
     const store = createMemoryKv();
 
-    const first = await consumeTaskQuota('user-3', { store, now: NOW, plan: 'generator' });
-    const second = await consumeTaskQuota('user-3', { store, now: NOW, plan: 'generator' });
+    const first = await consumeTaskQuota('user-3', { store, now: NOW, plan: 'pro' });
+    const second = await consumeTaskQuota('user-3', { store, now: NOW, plan: 'team' });
 
     expect(first.allowed).toBe(true);
     expect(second.allowed).toBe(true);
-    expect(second.state).toMatchObject({
-      plan: 'generator',
+    expect(first.state).toMatchObject({
+      plan: 'pro',
       limit: null,
       remaining: null,
       unlimited: true,
     });
-    await expect(store.get(taskQuotaKey('user-3', 'generator', NOW))).resolves.toBeNull();
+    expect(second.state).toMatchObject({
+      plan: 'team',
+      limit: null,
+      remaining: null,
+      unlimited: true,
+    });
+    await expect(store.get(taskQuotaKey('user-3', 'pro', NOW))).resolves.toBeNull();
   });
 
   it('новые сутки начинаются с нуля, пользователи не мешают друг другу', async () => {

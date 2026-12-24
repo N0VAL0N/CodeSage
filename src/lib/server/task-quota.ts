@@ -1,15 +1,16 @@
+import { canGenerateTasks } from '../billing/plan';
 import { dayStamp, nextResetAt, type BudgetPlan } from '../core/agent/budget';
 import { getKv, type KvStore } from './kv';
 
 /**
  * Дневной лимит генераций задач для личной практики.
  *
- * Генератор задач ограничен количеством, а не токенами. Личная практика теперь
- * доступна только тарифу Generator: он безлимитен, а Free/Pro получают отказ
- * до вызова модели (`canGenerateTasks`). Счётчик Free оставлен для совместимости
- * с уже сохранёнными состояниями и тестами, но новый UI его не показывает.
- * Счётчик живёт в KV по тем же правилам, что и бюджет токенов: UTC-сутки, ключ
- * на пользователя, TTL до сброса с запасом.
+ * Генератор задач ограничен количеством, а не токенами. Личная практика
+ * включена в тарифы Pro и Team (`canGenerateTasks`): они безлимитны, а
+ * Free/Standard получают отказ до вызова модели. Счётчик Free оставлен для
+ * совместимости с уже сохранёнными состояниями и тестами, но новый UI его не
+ * показывает. Счётчик живёт в KV по тем же правилам, что и бюджет токенов:
+ * UTC-сутки, ключ на пользователя, TTL до сброса с запасом.
  *
  * Резервирование идёт через `KvStore.incr` (`INCRBY` в Redis): параллельные
  * запросы не могут оба прочитать «осталось 0» и одновременно пройти лимит.
@@ -22,10 +23,10 @@ const KV_SLACK_SEC = 60 * 60 * 12;
 
 export interface TaskQuotaState {
   plan: BudgetPlan;
-  /** `null` — безлимит (Generator). */
+  /** `null` — безлимит (Pro/Team). */
   limit: number | null;
   used: number;
-  /** `null` — безлимит (Generator). */
+  /** `null` — безлимит (Pro/Team). */
   remaining: number | null;
   resetAt: number;
   unlimited: boolean;
@@ -57,7 +58,7 @@ function resolve(options: TaskQuotaOptions) {
   const plan = options.plan ?? 'free';
   const now = options.now ?? Date.now();
   const store = options.store ?? getKv();
-  const limit = plan === 'generator' ? null : (options.freeLimit ?? freeDailyTasksLimit());
+  const limit = canGenerateTasks(plan) ? null : (options.freeLimit ?? freeDailyTasksLimit());
 
   return { plan, now, store, limit };
 }
@@ -104,7 +105,7 @@ export interface TaskQuotaReservation {
 /**
  * Резервирует одну генерацию. Резерв идёт **до** вызова модели: иначе
  * параллельные запросы успевают прочитать «осталось 3» и все пройти проверку.
- * Generator не тратит счётчик и получает `allowed: true`.
+ * Pro/Team не тратят счётчик и получают `allowed: true`.
  */
 export async function consumeTaskQuota(
   userId: string,
@@ -164,7 +165,7 @@ export function taskQuotaExhaustedMessage(state: TaskQuotaState, now: number): s
 
   return (
     `Дневной лимит исчерпан: ${state.limit ?? 0} задачи в сутки. ` +
-    `Лимит обнулится через ${left}. Тариф Generator снимает ограничение.`
+    `Лимит обнулится через ${left}. Генерация задач включена в тарифы Pro и Team.`
   );
 }
 

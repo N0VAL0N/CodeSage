@@ -15,11 +15,11 @@ export default function LandingV2Pricing() {
     <>
       <Hero
         eyebrow="Цены"
-        title="499 ₽ в месяц за сессии, а не за «доступ к AI»"
-        lead="Цена держится, потому что сессия обходится нам примерно в 0,5–1 ₽. Free остаётся бесплатным без карты и без срока."
+        title="Недельные квоты токенов: Standard 690 ₽, Pro 1990 ₽, Team 6990 ₽"
+        lead="Standard даёт 2M новых токенов в неделю, Pro — 8M, Team — 30M на команду из 5 человек. Free остаётся бесплатным без карты и без срока."
         primary={["Начать бесплатно", "/register"]}
         img="/images/pricing-crystals.png"
-        alt="Три кристалла тарифов"
+        alt="Четыре тарифа CodeSage"
       />
 
       <Section>

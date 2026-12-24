@@ -13,14 +13,14 @@ import {
 /**
  * Остаток генераций задач на сегодня.
  *
- * Личная генерация есть только на тарифе Generator; Free/Pro получают 403 до
+ * Личная генерация включена в тарифы Pro и Team; Free/Standard получают 403 до
  * вызова модели. Если KV недоступен, отдаём `degraded: true` и полный лимит:
  * генерация в этом случае тоже работает без счётчика, поэтому интерфейс не
  * должен врать про «0 осталось».
  */
 
 function fallback(plan: BudgetPlan): TaskQuotaState {
-  const limit = plan === 'generator' ? null : freeDailyTasksLimit();
+  const limit = canGenerateTasks(plan) ? null : freeDailyTasksLimit();
 
   return {
     plan,
@@ -39,8 +39,8 @@ export async function GET(req: Request) {
   if (!canGenerateTasks(user.plan)) {
     return NextResponse.json(
       {
-        error: 'Генерация задач доступна на тарифе Generator.',
-        code: 'generator_required',
+        error: 'Генерация задач доступна на тарифах Pro и Team.',
+        code: 'task_generation_required',
       },
       { status: 403 },
     );

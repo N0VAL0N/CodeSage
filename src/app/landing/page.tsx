@@ -6,6 +6,7 @@ import Hero from "@/components/landing-v2/Hero";
 import Icon from "@/components/landing-v2/Icon";
 import Reveal from "@/components/landing-v2/Reveal";
 import Section from "@/components/landing-v2/Section";
+import { PLAN_CATALOG, formatPlanPrice } from "@/lib/billing/catalog";
 import { homeFeatures, homeProblem, homeStats, secFeatures } from "@/lib/landing-v2/content";
 
 export const metadata = {
@@ -87,70 +88,34 @@ export default function LandingV2Home() {
         eyebrow="Дешевле, чем один вечер с ментором"
         title="Сессия наставника обходится нам примерно в $0,006 — поэтому подписка стоит как два кофе, а не как курс."
       >
-        <div className="grid gap-6 md:grid-cols-3">
-          {[
-            [
-              "Free",
-              "0 ₽",
-              "Диагноз и первый опыт",
-              [
-                "Аудит собственного вайб-проекта",
-                "3 задачи с наставником",
-                "Отчёт по найденным дефектам",
-              ],
-              "Разобрать проект",
-            ],
-            [
-              "Pro",
-              "от 499 ₽",
-              "Для тех, кто учится сам",
-              [
-                "20 сессий в месяц",
-                "3 уровня строгости",
-                "XP, уровни и стрики",
-                "Сертификат со скрытыми тестами",
-              ],
-              "Начать учиться",
-            ],
-            [
-              "Team",
-              "по запросу",
-              "Для ИБ и СТО",
-              [
-                "Маскер L1 на всю команду",
-                "Политика проекта в .md",
-                "Аудит-трейл и подпись переопределений",
-                "Пилот на 5 разработчиков",
-              ],
-              "Запросить пилот",
-            ],
-          ].map(([name, price, sub, feats, btn], i) => (
-            <Reveal key={name as string} delay={i * 0.08}>
+        <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-4">
+          {PLAN_CATALOG.map((plan, i) => (
+            <Reveal key={plan.id} delay={i * 0.08}>
               <div className="card h-full">
-                <p className="text-sm text-lp-muted">{name as string}</p>
-                <p className="mt-2 text-3xl font-bold">{price as string}</p>
-                <p className="mt-1 text-sm text-lp-muted">{sub as string}</p>
+                <p className="text-sm text-lp-muted">{plan.name}</p>
+                <p className="mt-2 text-3xl font-bold">{formatPlanPrice(plan.priceRub)}</p>
+                <p className="mt-1 text-sm text-lp-muted">{plan.positioning}</p>
                 <ul className="mt-5 space-y-2 text-sm">
-                  {(feats as string[]).map((f) => (
-                    <li key={f} className="flex gap-3 text-lp-muted">
+                  {plan.features.map((feature) => (
+                    <li key={feature} className="flex gap-3 text-lp-muted">
                       <span className="text-lp-brand-glow">
                         <Icon name="check" className="h-4 w-4" />
                       </span>
-                      {f}
+                      {feature}
                     </li>
                   ))}
                 </ul>
                 <Link href="/landing/pricing" className="btn-ghost mt-6 w-full">
-                  {btn as string}
+                  {plan.cta}
                 </Link>
               </div>
             </Reveal>
           ))}
         </div>
         <p className="mt-6 text-xs text-lp-muted">
-          Оплата в рублях через СБП. Тарифов больше: образование, self-hosted, корпоративный контур.{" "}
-          <Link href="/landing/pricing" className="text-lp-brand-glow underline">
-            Другие тарифы
+          Оплата в рублях через СБП. Нужен self-hosted, образование или корпоративный контур?{" "}
+          <Link href="/landing/business" className="text-lp-brand-glow underline">
+            Обсудить условия
           </Link>
         </p>
       </Section>

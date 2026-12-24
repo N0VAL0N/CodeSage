@@ -3,16 +3,18 @@ import { describe, expect, it } from 'vitest';
 import { budgetPlanFromDb, budgetPlanFromLicense, canGenerateTasks } from '../plan';
 
 describe('budgetPlanFromLicense', () => {
-  it('вузовские планы дают pro', () => {
-    expect(budgetPlanFromLicense('student_pro')).toBe('pro');
-    expect(budgetPlanFromLicense(' student_edu ')).toBe('pro');
-    expect(budgetPlanFromLicense('PRO')).toBe('pro');
+  it('вузовские планы дают Standard', () => {
+    expect(budgetPlanFromLicense('student_pro')).toBe('standard');
+    expect(budgetPlanFromLicense(' student_edu ')).toBe('standard');
+    expect(budgetPlanFromLicense('standard')).toBe('standard');
   });
 
-  it('ключ Generator даёт тариф генератора', () => {
-    expect(budgetPlanFromLicense('generator')).toBe('generator');
-    expect(budgetPlanFromLicense(' student_generator ')).toBe('generator');
-    expect(budgetPlanFromLicense('PRO_PLUS')).toBe('generator');
+  it('pro даёт новый Pro, а старые generator-алиасы — Team', () => {
+    expect(budgetPlanFromLicense('PRO')).toBe('pro');
+    expect(budgetPlanFromLicense('generator')).toBe('team');
+    expect(budgetPlanFromLicense(' student_generator ')).toBe('team');
+    expect(budgetPlanFromLicense('PRO_PLUS')).toBe('team');
+    expect(budgetPlanFromLicense('team')).toBe('team');
   });
 
   it('неизвестный план не повышает тариф', () => {
@@ -22,9 +24,11 @@ describe('budgetPlanFromLicense', () => {
 });
 
 describe('budgetPlanFromDb', () => {
-  it('распознаёт pro и generator только явными значениями', () => {
+  it('распознаёт новые тарифы и старый generator только явными значениями', () => {
+    expect(budgetPlanFromDb('standard')).toBe('standard');
     expect(budgetPlanFromDb('pro')).toBe('pro');
-    expect(budgetPlanFromDb('generator')).toBe('generator');
+    expect(budgetPlanFromDb('team')).toBe('team');
+    expect(budgetPlanFromDb('generator')).toBe('team');
     expect(budgetPlanFromDb('Pro')).toBe('free');
     expect(budgetPlanFromDb('Generator')).toBe('free');
     expect(budgetPlanFromDb(null)).toBe('free');
@@ -33,9 +37,10 @@ describe('budgetPlanFromDb', () => {
 });
 
 describe('canGenerateTasks', () => {
-  it('личная генерация только у Generator', () => {
-    expect(canGenerateTasks('generator')).toBe(true);
-    expect(canGenerateTasks('pro')).toBe(false);
+  it('личная генерация включена в Pro и Team', () => {
+    expect(canGenerateTasks('pro')).toBe(true);
+    expect(canGenerateTasks('team')).toBe(true);
+    expect(canGenerateTasks('standard')).toBe(false);
     expect(canGenerateTasks('free')).toBe(false);
   });
 });

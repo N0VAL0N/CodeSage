@@ -14,6 +14,7 @@ import {
   type TaskDifficulty,
   type TaskLanguage,
 } from "@/lib/classes/task-generation";
+import { budgetPlanFromDb, canGenerateTasks } from "@/lib/billing/plan";
 import { fetchMe } from "@/lib/client/auth";
 import { saveGeneratedTask } from "@/lib/client/generated-tasks";
 import { cn } from "@/lib/utils";
@@ -66,7 +67,7 @@ export function TaskGenerator() {
         setAccess("guest");
         return;
       }
-      setAccess(data.user.plan === "generator" ? "allowed" : "denied");
+      setAccess(canGenerateTasks(budgetPlanFromDb(data.user.plan)) ? "allowed" : "denied");
     });
 
     return () => {
@@ -157,11 +158,11 @@ export function TaskGenerator() {
   if (access !== "allowed") {
     return (
       <div className="max-w-xs rounded-xl border border-border/60 p-3 text-xs leading-5 text-muted-foreground">
-        <p className="font-medium text-foreground">Генерация задач — тариф Generator</p>
+        <p className="font-medium text-foreground">Генерация задач — тарифы Pro и Team</p>
         <p className="mt-1">
           {access === "guest"
-            ? "Войдите и подключите Generator, чтобы создавать личные задачи."
-            : "На Free и Pro доступен каталог задач. Генерация открывается на Generator."}
+            ? "Войдите и подключите Pro или Team, чтобы создавать личные задачи."
+            : "На Free и Standard доступен каталог задач. Генерация открывается на Pro и Team."}
         </p>
         <Link href={access === "guest" ? "/login" : "/pricing"} className="mt-2 inline-block text-foreground underline underline-offset-4">
           {access === "guest" ? "Войти" : "Посмотреть тарифы"} →
@@ -193,7 +194,7 @@ export function TaskGenerator() {
                 <h2 className="text-lg font-semibold tracking-tight">Сгенерировать задачу</h2>
                 <p className="mt-1 max-w-lg text-xs leading-5 text-muted-foreground">
                   Задача откроется в песочнице с наставником: файлы, проверки и подсказки — как в
-                  каталоге. Тариф Generator не ограничивает количество генераций.
+                  каталоге. На тарифах Pro и Team генерация не ограничена счётчиком.
                 </p>
               </div>
               <button
@@ -209,7 +210,7 @@ export function TaskGenerator() {
               <div className="mt-4 rounded-xl border border-border/60 bg-muted/40 p-3 text-sm">
                 <p className="font-medium">Генератор доступен после входа</p>
                 <p className="mt-1 text-xs leading-5 text-muted-foreground">
-                  Личная генерация входит в тариф Generator и привязывается к аккаунту.
+                  Личная генерация входит в тарифы Pro и Team и привязывается к аккаунту.
                 </p>
                 <div className="mt-3 flex gap-3 text-xs">
                   <Link href="/login" className="text-foreground underline underline-offset-4">
@@ -294,14 +295,14 @@ export function TaskGenerator() {
               {quota ? (
                 <p className="rounded-xl border border-border/60 bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
                   {quota.unlimited
-                    ? "Generator: генерация задач без ограничений."
+                    ? "Pro/Team: генерация задач без ограничений."
                     : `Осталось сегодня: ${quota.remaining} из ${quota.limit}.`}
                 </p>
               ) : null}
 
               {exhausted ? (
                 <p className="rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
-                  Дневной лимит исчерпан. Он обнулится в UTC-полночь.
+                  Дневной лимит генераций исчерпан. Он обнулится в UTC-полночь.
                 </p>
               ) : null}
 

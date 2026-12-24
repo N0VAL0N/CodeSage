@@ -118,7 +118,7 @@ export function useMentorChat(sessionId: string | null) {
         }
 
         if (event === "budget") {
-          // Остаток дневной квоты после этого ответа; заголовком его не отдать —
+          // Остаток недельной квоты после этого ответа; заголовком его не отдать —
           // стрим уже открыт.
           try {
             setBudget(JSON.parse(data) as BudgetState);

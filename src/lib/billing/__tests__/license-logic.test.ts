@@ -101,7 +101,7 @@ describe('активация ключа', () => {
       plan: 'student_pro',
       validUntil,
       seatsLeft: 6,
-      quotaPlan: 'pro',
+      quotaPlan: 'standard',
     });
     // Три записи: ключ, счётчик мест лицензии, тариф аккаунта.
     expect(holder.state.updates).toBe(3);
