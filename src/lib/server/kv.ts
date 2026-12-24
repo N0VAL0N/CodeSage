@@ -16,6 +16,12 @@ export interface KvStore {
   readonly backend: KvBackend;
   get(key: string): Promise<string | null>;
   set(key: string, value: string, ttlSec?: number): Promise<void>;
+  /**
+   * Атомарно меняет целочисленный счётчик и возвращает новое значение.
+   * В Redis это `INCRBY`, поэтому параллельные запросы не теряют списания.
+   * Для нового ключа выставляется TTL; существующий ключ TTL продлевает.
+   */
+  incr(key: string, delta: number, ttlSec: number): Promise<number>;
   del(key: string): Promise<void>;
   /** LPUSH + LTRIM + EXPIRE одним round-trip: список всегда ограничен сверху. */
   push(key: string, values: string[], options: { max: number; ttlSec: number }): Promise<void>;
@@ -80,6 +86,18 @@ export function createUpstashKv({
     async set(key, value, ttlSec) {
       const command = ttlSec ? ['SET', key, value, 'EX', String(ttlSec)] : ['SET', key, value];
       await request('/', command);
+    },
+
+    async incr(key, delta, ttlSec) {
+      const [value] = await request('/pipeline', [
+        ['INCRBY', key, String(Math.trunc(delta))],
+        ['EXPIRE', key, String(ttlSec)],
+      ]);
+      const next = Number(value);
+      if (!Number.isFinite(next)) {
+        throw new Error('Upstash: INCRBY вернул не число');
+      }
+      return next;
     },
 
     async del(key) {
@@ -161,6 +179,21 @@ export function createMemoryKv(now: () => number = Date.now): KvStore {
         value,
         expiresAt: ttlSec ? now() + ttlSec * 1000 : null,
       });
+    },
+
+    async incr(key, delta, ttlSec) {
+      const entry = alive(key);
+      const raw = entry && entry.kind === 'string' ? Number(entry.value) : 0;
+      const base = Number.isFinite(raw) ? raw : 0;
+      const next = base + Math.trunc(delta);
+
+      put(key, {
+        kind: 'string',
+        value: String(next),
+        expiresAt: ttlSec ? now() + ttlSec * 1000 : null,
+      });
+
+      return next;
     },
 
     async del(key) {

@@ -118,6 +118,9 @@ describe('дневной лимит генераций задач', () => {
         throw new Error('Redis недоступен');
       },
       set: async () => {},
+      incr: async () => {
+        throw new Error('Redis недоступен');
+      },
       del: async () => {},
       push: async () => {},
       range: async () => [],

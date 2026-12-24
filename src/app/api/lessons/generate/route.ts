@@ -26,7 +26,7 @@ import { canGenerateTasks } from '@/lib/billing/plan';
 import { databaseUnavailable, readJson, tooManyRequests } from '@/lib/server/api-errors';
 import { getSessionUser } from '@/lib/server/auth';
 import { getClassRole } from '@/lib/server/classes';
-import { checkRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
+import { safeCheckRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
 
 /**
  * Генератор учебных задач: личная практика (`/tasks`) и помощник преподавателя.
@@ -180,7 +180,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Источник запроса не совпадает с хостом' }, { status: 403 });
   }
 
-  const limit = checkRateLimit(`lessons:generate:${getClientKey(req)}`, {
+  const limit = await safeCheckRateLimit(`lessons:generate:${getClientKey(req)}`, {
     limit: RATE_LIMIT,
     windowMs: RATE_WINDOW_MS,
   });

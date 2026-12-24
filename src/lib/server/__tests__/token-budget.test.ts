@@ -86,6 +86,9 @@ describe('устойчивость квоты', () => {
         throw new Error('Redis недоступен');
       },
       set: async () => {},
+      incr: async () => {
+        throw new Error('Redis недоступен');
+      },
       del: async () => {},
       push: async () => {},
       range: async () => [],

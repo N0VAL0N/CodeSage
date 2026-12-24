@@ -7,7 +7,7 @@ import { SESSION_TTL_SEC, serializeSessionCookie } from '@/lib/core/auth/session
 import { normalizeEmail } from '@/lib/core/auth/validation';
 import { databaseUnavailable, readJson, tooManyRequests } from '@/lib/server/api-errors';
 import { verifyPassword } from '@/lib/server/password';
-import { checkRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
+import { safeCheckRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
 import { SECURE_COOKIES, createSession, pruneSessions } from '@/lib/server/session';
 
 /**
@@ -30,7 +30,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Источник запроса не совпадает с хостом' }, { status: 403 });
   }
 
-  const limit = checkRateLimit(`auth:login:${getClientKey(req)}`, {
+  const limit = await safeCheckRateLimit(`auth:login:${getClientKey(req)}`, {
     limit: RATE_LIMIT,
     windowMs: RATE_WINDOW_MS,
   });

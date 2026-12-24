@@ -10,7 +10,7 @@ import { getSessionUser, GUEST_PLAN } from '@/lib/server/auth';
 import { AssignmentError, loadAssignmentForAgent } from '@/lib/server/assignments';
 import { isValidSessionId } from '@/lib/server/chat-store';
 import { getAgentPlanRepository } from '@/lib/server/plan-store';
-import { checkRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
+import { safeCheckRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
 import { getOrRestoreSession } from '@/lib/server/session-store';
 import {
   budgetExhaustedMessage,
@@ -35,8 +35,8 @@ const RATE_LIMIT = Number(process.env.AGENT_PLAN_RATE_LIMIT ?? 10);
 const RATE_WINDOW_MS = 60_000;
 const MAX_TASK_CHARS = 2_000;
 
-function rateLimit(req: Request): NextResponse | null {
-  const limit = checkRateLimit(`agent-plan:${getClientKey(req)}`, {
+async function rateLimit(req: Request): Promise<NextResponse | null> {
+  const limit = await safeCheckRateLimit(`agent-plan:${getClientKey(req)}`, {
     limit: RATE_LIMIT,
     windowMs: RATE_WINDOW_MS,
   });
@@ -102,7 +102,7 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: 'Источник запроса не совпадает с хостом' }, { status: 403 });
   }
 
-  const limited = rateLimit(req);
+  const limited = await rateLimit(req);
   if (limited) return limited;
 
   const sessionId = new URL(req.url).searchParams.get('sessionId');
@@ -125,7 +125,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Источник запроса не совпадает с хостом' }, { status: 403 });
   }
 
-  const limited = rateLimit(req);
+  const limited = await rateLimit(req);
   if (limited) return limited;
 
   let body: AgentPlanRequest;

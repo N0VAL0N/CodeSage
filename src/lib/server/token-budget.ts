@@ -96,10 +96,9 @@ export async function readBudget(
 /**
  * Списывает фактический расход запроса и возвращает новое состояние.
  *
- * В `KvStore` нет `INCR`, поэтому get+set: два одновременных запроса могут
- * занизить счётчик каждый на свой размер. Для квоты это приемлемо (пользователь
- * может недобрать пару тысяч токенов), для денежного биллинга — нет: там нужен
- * `INCR`/`HINCRBY` в провайдере KV.
+ * В Redis это атомарный `INCRBY` через `KvStore.incr`: параллельные запросы не
+ * затирают списания друг друга. Для денежного биллинга по-прежнему нужен
+ * отдельный учёт с идемпотентностью на уровне платежа — это счётчик квоты.
  */
 export async function chargeBudget(
   clientKey: string,
@@ -108,10 +107,14 @@ export async function chargeBudget(
 ): Promise<BudgetState> {
   const { plan, now, store, limit } = resolve(options);
   const key = budgetKey(clientKey, plan, now);
-  const used = await readUsed(store, key);
-  const next = Math.max(0, Math.round(used + (Number(tokens) || 0)));
+  const delta = Math.max(0, Math.round(Number(tokens) || 0));
 
-  await store.set(key, String(next), budgetTtlSec(now));
+  if (delta === 0) {
+    const used = await readUsed(store, key);
+    return budgetState(plan, limit, used, now);
+  }
+
+  const next = await store.incr(key, delta, budgetTtlSec(now));
 
   return budgetState(plan, limit, next, now);
 }

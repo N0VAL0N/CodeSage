@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 
 import { LicenseError, activateLicenseKey, type LicenseErrorCode } from "@/lib/billing/license-logic";
 import { getSessionUser } from "@/lib/server/auth";
-import { checkRateLimit, getClientKey, isSameOrigin } from "@/lib/server/rate-limit";
+import { safeCheckRateLimit, getClientKey, isSameOrigin } from "@/lib/server/rate-limit";
 
 /** Попыток активации в минуту с одного IP: операция редкая, но пишет в БД. */
 const RATE_LIMIT = Number(process.env.BILLING_ACTIVATE_RATE_LIMIT ?? 10);
@@ -26,7 +26,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Источник запроса не совпадает с хостом" }, { status: 403 });
   }
 
-  const limit = checkRateLimit(getClientKey(req), { limit: RATE_LIMIT, windowMs: RATE_WINDOW_MS });
+  const limit = await safeCheckRateLimit(getClientKey(req), { limit: RATE_LIMIT, windowMs: RATE_WINDOW_MS });
   if (!limit.ok) {
     return NextResponse.json(
       { error: `Слишком много попыток: не чаще ${RATE_LIMIT} в минуту` },

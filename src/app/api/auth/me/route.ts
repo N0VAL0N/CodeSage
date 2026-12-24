@@ -13,7 +13,7 @@ import {
 } from '@/lib/server/api-errors';
 import { getSessionUser } from '@/lib/server/auth';
 import { hashPassword, verifyPassword } from '@/lib/server/password';
-import { checkRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
+import { safeCheckRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
 import { safeReadTaskQuota } from '@/lib/server/task-quota';
 
 /**
@@ -55,7 +55,7 @@ export async function PATCH(req: Request) {
     return NextResponse.json({ error: 'Источник запроса не совпадает с хостом' }, { status: 403 });
   }
 
-  const limit = checkRateLimit(`auth:profile:${getClientKey(req)}`, {
+  const limit = await safeCheckRateLimit(`auth:profile:${getClientKey(req)}`, {
     limit: PROFILE_RATE_LIMIT,
     windowMs: 60_000,
   });

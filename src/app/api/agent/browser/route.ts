@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import OpenAI from 'openai';
-import { checkRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
+import { safeCheckRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
 import { budgetActor, type BudgetActor } from '@/lib/server/auth';
 import {
   budgetExhaustedMessage,
@@ -84,7 +84,7 @@ export async function POST(req: Request) {
   }
 
   const clientKey = getClientKey(req);
-  const limit = checkRateLimit(clientKey, { limit: RATE_LIMIT, windowMs: RATE_WINDOW_MS });
+  const limit = await safeCheckRateLimit(clientKey, { limit: RATE_LIMIT, windowMs: RATE_WINDOW_MS });
   if (!limit.ok) {
     return NextResponse.json(
       { error: `Слишком много сценариев: не чаще ${RATE_LIMIT} в минуту` },

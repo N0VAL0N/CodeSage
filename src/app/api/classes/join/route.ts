@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server';
 import { databaseUnavailable, readJson, tooManyRequests } from '@/lib/server/api-errors';
 import { getSessionUser } from '@/lib/server/auth';
 import { ClassError, joinClass } from '@/lib/server/classes';
-import { checkRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
+import { safeCheckRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
 
 /**
  * Вход в класс по коду приглашения.
@@ -29,7 +29,7 @@ export async function POST(req: Request) {
   const user = await getSessionUser(req);
   if (!user) return NextResponse.json({ error: 'Нужен вход в аккаунт' }, { status: 401 });
 
-  const limit = checkRateLimit(`classes:join:${getClientKey(req)}`, {
+  const limit = await safeCheckRateLimit(`classes:join:${getClientKey(req)}`, {
     limit: RATE_LIMIT,
     windowMs: 60_000,
   });

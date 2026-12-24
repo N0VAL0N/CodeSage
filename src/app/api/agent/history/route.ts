@@ -6,7 +6,7 @@ import {
   loadFacts,
   loadTurnHistory,
 } from '@/lib/server/chat-store';
-import { checkRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
+import { safeCheckRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
 
 /**
  * Облачная память агента для клиента: восстановить диалог после перезагрузки
@@ -20,12 +20,12 @@ import { checkRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-li
 const RATE_LIMIT = Number(process.env.AGENT_HISTORY_RATE_LIMIT ?? 60);
 const RATE_WINDOW_MS = 60_000;
 
-function guard(req: Request): NextResponse | null {
+async function guard(req: Request): Promise<NextResponse | null> {
   if (!isSameOrigin(req)) {
     return NextResponse.json({ error: 'Источник запроса не совпадает с хостом' }, { status: 403 });
   }
 
-  const limit = checkRateLimit(getClientKey(req), { limit: RATE_LIMIT, windowMs: RATE_WINDOW_MS });
+  const limit = await safeCheckRateLimit(getClientKey(req), { limit: RATE_LIMIT, windowMs: RATE_WINDOW_MS });
   if (!limit.ok) {
     return NextResponse.json(
       { error: `Слишком много запросов: не чаще ${RATE_LIMIT} в минуту` },
@@ -43,7 +43,7 @@ function sessionIdFrom(req: Request): string | null {
 }
 
 export async function GET(req: Request) {
-  const blocked = guard(req);
+  const blocked = await guard(req);
   if (blocked) return blocked;
 
   const sessionId = sessionIdFrom(req);
@@ -69,7 +69,7 @@ export async function GET(req: Request) {
 }
 
 export async function DELETE(req: Request) {
-  const blocked = guard(req);
+  const blocked = await guard(req);
   if (blocked) return blocked;
 
   const sessionId = sessionIdFrom(req);

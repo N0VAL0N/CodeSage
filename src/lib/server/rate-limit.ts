@@ -1,10 +1,13 @@
 /**
  * Ограничитель запросов и проверка источника для публичных API-роутов.
  *
- * Состояние живёт в памяти инстанса — на Vercel это «на один инстанс».
- * Этого достаточно, чтобы отсечь скриптовые всплески и циклы в клиенте,
- * но не заменяет полноценный лимитер на Redis, если проект вырастет.
+ * `checkRateLimit` — быстрый скользящий лимит в памяти инстанса (тесты и
+ * аварийный фолбэк). `safeCheckRateLimit` — общий лимит через KV (`INCRBY` в
+ * Redis): он переживает холодный старт и считает запросы на всех инстансах.
+ * Без Redis оба варианта работают в памяти, как раньше.
  */
+
+import { getKv, type KvStore } from './kv';
 
 export interface RateLimitOptions {
   limit: number;
@@ -58,6 +61,58 @@ export function checkRateLimit(
 export function resetRateLimits(key?: string): void {
   if (key) hits.delete(key);
   else hits.clear();
+}
+
+export interface SharedRateLimitOptions extends RateLimitOptions {
+  /** Подменяемое хранилище — для тестов; по умолчанию общий KV. */
+  store?: KvStore;
+}
+
+/** Префикс ключей окна в Redis, чтобы не пересекаться с историей и квотой. */
+const SHARED_KEY_PREFIX = 'codesage:ratelimit';
+
+/**
+ * Лимит по фиксированному окну через атомарный `INCRBY`.
+ *
+ * Ключ включает номер окна, поэтому TTL и сброс не требуют отдельных часов:
+ * новое окно — новый ключ. На границе окна возможен короткий всплеск в два
+ * лимита; для защиты платных роутов это приемлемо.
+ */
+export async function checkSharedRateLimit(
+  key: string,
+  options: SharedRateLimitOptions,
+): Promise<RateLimitResult> {
+  const { limit, windowMs, now = Date.now(), store = getKv() } = options;
+  const bucket = Math.floor(now / windowMs);
+  const windowKey = `${SHARED_KEY_PREFIX}:${key}:${bucket}`;
+  const count = await store.incr(windowKey, 1, Math.ceil(windowMs / 1000));
+
+  if (count <= limit) {
+    return { ok: true, remaining: Math.max(0, limit - count), retryAfterSec: 0 };
+  }
+
+  const resetAt = (bucket + 1) * windowMs;
+  return {
+    ok: false,
+    remaining: 0,
+    retryAfterSec: Math.max(1, Math.ceil((resetAt - now) / 1000)),
+  };
+}
+
+/**
+ * Общий лимит с мягкой деградацией: если Redis недоступен, не роняем роут, а
+ * откатываемся на лимит инстанса. Ошибку видно в логах.
+ */
+export async function safeCheckRateLimit(
+  key: string,
+  options: SharedRateLimitOptions,
+): Promise<RateLimitResult> {
+  try {
+    return await checkSharedRateLimit(key, options);
+  } catch (error: unknown) {
+    console.warn('[RateLimit] KV недоступен, лимит считается на инстанс:', error);
+    return checkRateLimit(key, options);
+  }
 }
 
 /** IP клиента: за прокси Vercel первым идёт x-forwarded-for. */

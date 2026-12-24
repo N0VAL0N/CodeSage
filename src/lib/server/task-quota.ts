@@ -11,9 +11,8 @@ import { getKv, type KvStore } from './kv';
  * Счётчик живёт в KV по тем же правилам, что и бюджет токенов: UTC-сутки, ключ
  * на пользователя, TTL до сброса с запасом.
  *
- * `KvStore` не умеет `INCR`, поэтому резервирование — get+set. Для лимита в
- * несколько задач это приемлемо; денежный биллинг на таком счётчике строить
- * нельзя.
+ * Резервирование идёт через `KvStore.incr` (`INCRBY` в Redis): параллельные
+ * запросы не могут оба прочитать «осталось 0» и одновременно пройти лимит.
  */
 
 export const DEFAULT_FREE_DAILY_TASKS = 3;
@@ -115,14 +114,18 @@ export async function consumeTaskQuota(
   if (limit === null) return { allowed: true, state: stateOf(plan, null, 0, now) };
 
   const key = taskQuotaKey(userId, plan, now);
-  const used = await readUsed(store, key);
+  const ttlSec = taskQuotaTtlSec(now);
+  const next = await store.incr(key, 1, ttlSec);
 
-  if (used >= limit) {
-    return { allowed: false, state: stateOf(plan, limit, used, now) };
+  if (next > limit) {
+    // Лишний инкремент откатываем, чтобы отказы не раздували счётчик.
+    try {
+      await store.incr(key, -1, ttlSec);
+    } catch {
+      // Счётчик всё равно истечёт по TTL; отказ пользователю уже выдан.
+    }
+    return { allowed: false, state: stateOf(plan, limit, limit, now) };
   }
-
-  const next = used + 1;
-  await store.set(key, String(next), taskQuotaTtlSec(now));
 
   return { allowed: true, state: stateOf(plan, limit, next, now) };
 }
@@ -142,15 +145,12 @@ export async function refundTaskQuota(
   if (limit === null) return stateOf(plan, null, 0, now);
 
   const key = taskQuotaKey(userId, plan, now);
-  const used = await readUsed(store, key);
-  if (used === 0) return stateOf(plan, limit, 0, now);
+  const next = await store.incr(key, -1, taskQuotaTtlSec(now));
 
-  const next = Math.max(used - 1, 0);
-  if (next === 0) {
+  if (next <= 0) {
     // Нулевой счётчик не храним: иначе старый ключ живёт до TTL без пользы.
     await store.del(key);
-  } else {
-    await store.set(key, String(next), taskQuotaTtlSec(now));
+    return stateOf(plan, limit, 0, now);
   }
 
   return stateOf(plan, limit, next, now);

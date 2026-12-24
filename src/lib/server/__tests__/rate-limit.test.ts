@@ -1,10 +1,13 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
   checkRateLimit,
+  checkSharedRateLimit,
   getClientKey,
   isSameOrigin,
   resetRateLimits,
+  safeCheckRateLimit,
 } from '../rate-limit';
+import { createMemoryKv } from '../kv';
 
 beforeEach(() => {
   resetRateLimits();
@@ -37,6 +40,65 @@ describe('checkRateLimit', () => {
 
     expect(checkRateLimit('3.3.3.3', options).ok).toBe(true);
     expect(checkRateLimit('4.4.4.4', options).ok).toBe(true);
+  });
+});
+
+describe('checkSharedRateLimit', () => {
+  it('считает окно через INCR и блокирует сверх лимита', async () => {
+    const store = createMemoryKv();
+    const options = { limit: 2, windowMs: 60_000, now: 120_000, store };
+
+    expect((await checkSharedRateLimit('shared', options)).ok).toBe(true);
+    expect((await checkSharedRateLimit('shared', options)).remaining).toBe(0);
+    const blocked = await checkSharedRateLimit('shared', options);
+
+    expect(blocked.ok).toBe(false);
+    expect(blocked.retryAfterSec).toBe(60);
+  });
+
+  it('новое окно открывается на следующей минуте', async () => {
+    const store = createMemoryKv();
+    const first = await checkSharedRateLimit('next', {
+      limit: 1,
+      windowMs: 60_000,
+      now: 120_000,
+      store,
+    });
+    const blocked = await checkSharedRateLimit('next', {
+      limit: 1,
+      windowMs: 60_000,
+      now: 150_000,
+      store,
+    });
+    const next = await checkSharedRateLimit('next', {
+      limit: 1,
+      windowMs: 60_000,
+      now: 180_000,
+      store,
+    });
+
+    expect(first.ok).toBe(true);
+    expect(blocked.ok).toBe(false);
+    expect(next.ok).toBe(true);
+  });
+
+  it('safe-вариант не роняет роут при падении KV и откатывается на память', async () => {
+    const broken = createMemoryKv();
+    broken.incr = async () => {
+      throw new Error('Redis недоступен');
+    };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const result = await safeCheckRateLimit('fallback', {
+      limit: 1,
+      windowMs: 60_000,
+      now: 1,
+      store: broken,
+    });
+
+    expect(result.ok).toBe(true);
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
   });
 });
 

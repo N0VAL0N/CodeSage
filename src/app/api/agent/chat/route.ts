@@ -12,7 +12,7 @@ import {
   trimHistoryTail,
   type AgentMessage,
 } from '@/lib/core/agent/history';
-import { checkRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
+import { safeCheckRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
 import { getSessionUser, GUEST_PLAN } from '@/lib/server/auth';
 import {
   budgetExhaustedMessage,
@@ -158,7 +158,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Источник запроса не совпадает с хостом' }, { status: 403 });
   }
 
-  const limit = checkRateLimit(getClientKey(req), { limit: RATE_LIMIT, windowMs: RATE_WINDOW_MS });
+  const limit = await safeCheckRateLimit(getClientKey(req), { limit: RATE_LIMIT, windowMs: RATE_WINDOW_MS });
   if (!limit.ok) {
     return NextResponse.json(
       { error: `Слишком много запросов: не чаще ${RATE_LIMIT} в минуту` },

@@ -9,7 +9,7 @@ import {
 } from '@/lib/core/auth/session-token';
 import { databaseUnavailable, isUniqueViolation, readJson, tooManyRequests } from '@/lib/server/api-errors';
 import { hashPassword } from '@/lib/server/password';
-import { checkRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
+import { safeCheckRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
 import { SECURE_COOKIES, createSession, pruneSessions } from '@/lib/server/session';
 
 /**
@@ -25,7 +25,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Источник запроса не совпадает с хостом' }, { status: 403 });
   }
 
-  const limit = checkRateLimit(`auth:register:${getClientKey(req)}`, {
+  const limit = await safeCheckRateLimit(`auth:register:${getClientKey(req)}`, {
     limit: RATE_LIMIT,
     windowMs: RATE_WINDOW_MS,
   });

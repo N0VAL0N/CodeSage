@@ -41,6 +41,18 @@ describe('createMemoryKv', () => {
     await kv.push('empty', [], { max: 5, ttlSec: 60 });
     expect(await kv.range('empty')).toEqual([]);
   });
+
+  it('атомарно увеличивает счётчик и уважает TTL', async () => {
+    let now = 1_000;
+    const kv = createMemoryKv(() => now);
+
+    expect(await kv.incr('counter', 2, 10)).toBe(2);
+    expect(await kv.incr('counter', 3, 10)).toBe(5);
+    expect(await kv.get('counter')).toBe('5');
+
+    now += 10_001;
+    expect(await kv.incr('counter', 1, 10)).toBe(1);
+  });
 });
 
 describe('createUpstashKv', () => {
@@ -96,6 +108,18 @@ describe('createUpstashKv', () => {
 
     await kv.set('key', 'value', 100);
     expect(calls[0].body).toEqual(['SET', 'key', 'value', 'EX', '100']);
+  });
+
+  it('делает INCRBY и EXPIRE одним pipeline и возвращает новое значение', async () => {
+    const { fetchImpl, calls } = fakeFetch([[{ result: 4 }, { result: 1 }]]);
+    const kv = createUpstashKv({ url: 'https://kv.example.com', token: 'secret', fetchImpl });
+
+    expect(await kv.incr('counter', 2, 60)).toBe(4);
+    expect(calls[0].url).toBe('https://kv.example.com/pipeline');
+    expect(calls[0].body).toEqual([
+      ['INCRBY', 'counter', '2'],
+      ['EXPIRE', 'counter', '60'],
+    ]);
   });
 
   it('бросает ошибку, если Redis ответил ошибкой', async () => {

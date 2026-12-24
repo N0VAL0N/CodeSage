@@ -7,7 +7,7 @@ import {
   createAssignment,
   listMyAssignments,
 } from '@/lib/server/assignments';
-import { checkRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
+import { safeCheckRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
 
 /**
  * Задания класса.
@@ -52,7 +52,7 @@ export async function POST(req: Request) {
   const user = await getSessionUser(req);
   if (!user) return NextResponse.json({ error: 'Нужен вход в аккаунт' }, { status: 401 });
 
-  const limit = checkRateLimit(`assignments:create:${getClientKey(req)}`, {
+  const limit = await safeCheckRateLimit(`assignments:create:${getClientKey(req)}`, {
     limit: RATE_LIMIT,
     windowMs: 60_000,
   });

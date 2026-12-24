@@ -8,7 +8,7 @@ import {
 import { billableTokens, budgetResetSeconds, isBudgetExhausted } from '@/lib/core/agent/budget';
 import { budgetActor } from '@/lib/server/auth';
 import { getPlanRepository } from '@/lib/server/plan-store';
-import { checkRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
+import { safeCheckRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
 import { getOrRestoreSession } from '@/lib/server/session-store';
 import type { MentorChatRequest } from '@/types/api';
 
@@ -27,7 +27,7 @@ export async function POST(req: Request) {
   }
 
   const clientKey = getClientKey(req);
-  const limit = checkRateLimit(clientKey, { limit: RATE_LIMIT, windowMs: RATE_WINDOW_MS });
+  const limit = await safeCheckRateLimit(clientKey, { limit: RATE_LIMIT, windowMs: RATE_WINDOW_MS });
   if (!limit.ok) {
     return new Response(`Слишком много запросов: не чаще ${RATE_LIMIT} в минуту`, {
       status: 429,

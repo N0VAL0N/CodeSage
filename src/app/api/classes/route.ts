@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server';
 import { databaseUnavailable, readJson, tooManyRequests } from '@/lib/server/api-errors';
 import { getSessionUser } from '@/lib/server/auth';
 import { ClassError, createClass, listMyClasses } from '@/lib/server/classes';
-import { checkRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
+import { safeCheckRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
 
 /**
  * Классы пользователя.
@@ -45,7 +45,7 @@ export async function POST(req: Request) {
   const user = await getSessionUser(req);
   if (!user) return unauthorized();
 
-  const limit = checkRateLimit(`classes:create:${getClientKey(req)}`, {
+  const limit = await safeCheckRateLimit(`classes:create:${getClientKey(req)}`, {
     limit: RATE_LIMIT,
     windowMs: 60_000,
   });

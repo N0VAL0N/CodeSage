@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { databaseUnavailable, readJson, tooManyRequests } from "@/lib/server/api-errors";
 import { getSessionUser } from "@/lib/server/auth";
 import { mergeAndSave, readProgress, recordStep } from "@/lib/server/progress";
-import { checkRateLimit, getClientKey, isSameOrigin } from "@/lib/server/rate-limit";
+import { safeCheckRateLimit, getClientKey, isSameOrigin } from "@/lib/server/rate-limit";
 
 /**
  * Прогресс ученика в БД.
@@ -42,7 +42,7 @@ export async function POST(req: Request) {
   const user = await getSessionUser(req);
   if (!user) return unauthorized();
 
-  const limit = checkRateLimit(`progress:${getClientKey(req)}`, {
+  const limit = await safeCheckRateLimit(`progress:${getClientKey(req)}`, {
     limit: RATE_LIMIT,
     windowMs: 60_000,
   });
