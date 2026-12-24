@@ -46,6 +46,16 @@ export function PreviewPane({
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [scenario, setScenario] = useState("");
   const [expanded, setExpanded] = useState(false);
+  const { attach } = agent;
+
+  // При закрытии вкладки или пересборке предпросмотра мост должен исчезнуть:
+  // иначе browser_snapshot шлёт сообщения в уже размонтированный iframe.
+  useEffect(() => {
+    if (!preview) return;
+    return () => {
+      attach(null, null);
+    };
+  }, [attach, preview]);
 
   useEffect(() => {
     if (!expanded) return;
@@ -129,7 +139,7 @@ export function PreviewPane({
         srcDoc={preview}
         title="Предпросмотр проекта"
         sandbox="allow-scripts"
-        onLoad={() => agent.attach(frameRef.current?.contentWindow ?? null, frameRef.current)}
+        onLoad={() => attach(frameRef.current?.contentWindow ?? null, frameRef.current)}
         className={cn(
           "w-full flex-1 rounded-2xl border border-border/60 bg-background",
           expanded ? "min-h-[70dvh]" : "min-h-[22rem]",

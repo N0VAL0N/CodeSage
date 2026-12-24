@@ -14,6 +14,21 @@ function asText(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }
 
+/**
+ * Модель иногда кладёт SEARCH/REPLACE-блок в `create_file` вместо ответа с
+ * патчем. Если записать такой текст в файл, исходник превращается в мусор, а
+ * модель тратит ещё раунд на чтение и исправление. Проверяем все три маркера:
+ * одиночный `=======` в обычном коде (например, комментарий-разделитель) не
+ * должен блокировать создание файла.
+ */
+export function looksLikePatch(content: string): boolean {
+  return (
+    /<{7}\s*SEARCH\b/.test(content) &&
+    /(^|\n)\s*={7}\s*(\r?\n|$)/.test(content) &&
+    /(^|\n)\s*>{7}\s*REPLACE\b/.test(content)
+  );
+}
+
 /** Возвращает текст отказа или null, если путь можно трогать. */
 function guardPath(path: string, scope: ToolScope | undefined, mode: 'read' | 'write' | 'create'): string | null {
   if (!scope) return null;
@@ -48,6 +63,14 @@ export async function executeIdeTool(
 
         const overwrite = args.overwrite === true;
         const existing = await engine.readFile(path);
+        const content = asText(args.content);
+
+        // Патч, отправленный как содержимое файла, — частая ошибка модели.
+        // Отказываем до записи: иначе существующий файл будет испорчен, а
+        // модель потратит лишние раунды на чтение и починку.
+        if (looksLikePatch(content)) {
+          return 'Ошибка: это патч, а не файл; используй patch-инструмент (SEARCH/REPLACE-блок), а не create_file.';
+        }
 
         // Модель любит «создавать» файл, который уже есть в проекте: это молчаливая
         // перезапись чужого кода. Явный overwrite: true разрешает замену целиком,
@@ -61,7 +84,7 @@ export async function executeIdeTool(
           if (writeDenied) return writeDenied;
         }
 
-        const res = await engine.writeFile(path, asText(args.content));
+        const res = await engine.writeFile(path, content);
         if (res.exitCode !== 0) return `Ошибка: ${res.output}`;
 
         return existing !== null

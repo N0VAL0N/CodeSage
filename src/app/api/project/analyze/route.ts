@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { processProject } from '@/lib/core/pipeline';
+import { isValidSessionId } from '@/lib/server/chat-store';
 import { createSession } from '@/lib/server/session-store';
 import type { AnalyzeProjectRequest, AnalyzeProjectResponse } from '@/types/api';
 import { randomUUID } from 'node:crypto';
@@ -40,8 +41,9 @@ export async function POST(req: Request) {
       return NextResponse.json(response, { status: 422 });
     }
 
-    // Создаем сессию
-    const sessionId = randomUUID();
+    // Обновление существующей сессии сохраняет тот же sessionId, а серверный
+    // план/агент получают актуальный cachePrefix из свежих файлов песочницы.
+    const sessionId = isValidSessionId(body.sessionId) ? body.sessionId : randomUUID();
     createSession(sessionId, result.payload, result.skeleton, result.skeletonText);
 
     const response: AnalyzeProjectResponse = {

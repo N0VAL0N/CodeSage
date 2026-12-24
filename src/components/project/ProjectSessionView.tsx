@@ -39,6 +39,7 @@ import { defaultChatTab, type ChatTab } from "@/lib/client/chat-tab";
 import { buildCommands, type Command } from "@/lib/client/commands";
 import { closeEditorTab, openEditorTab } from "@/lib/client/editor-tabs";
 import { hydrateLearningProgress, recordCompletedStep } from "@/lib/client/progress";
+import { refreshProjectSkeleton } from "@/lib/client/skeleton-refresh";
 import {
   getAgentPlanSnapshot,
   getServerAgentPlanSnapshot,
@@ -70,7 +71,6 @@ import {
 } from "@/lib/client/workspace-mode";
 import type { HiddenTestResult } from "@/lib/classes/test-results";
 import { planProgressOf } from "@/lib/core/agent/planner";
-import { isSupportedPath } from "@/lib/core/paths";
 import { CONTOURS, isTutorOnlyContext, type ContourId } from "@/lib/core/profiles";
 import type { PlanStep } from "@/lib/core/types";
 import { cn } from "@/lib/utils";
@@ -103,6 +103,7 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
   const chat = useMentorChat(session.sessionId);
   const plan = usePlan(session.sessionId);
   const ide = useIdeEngine();
+  const { buildPreview, setDomProbe, setPreviewOpener, showLastPreview } = ide;
   const browserAgent = useBrowserAgent();
   const assignment = session.assignment;
   // Анти-чит работает только в режиме задания и не блокирует действия.
@@ -118,12 +119,14 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [reveal, setReveal] = useState<EditorReveal | null>(null);
   const [boot, setBoot] = useState<BootstrapResult | null>(null);
-  /** Свежий скелет для панели; кэш-префикс агента остаётся исходным. */
+  /** Свежий скелет для панели; агент фиксирует свой перед первым запросом. */
   const [liveSkeleton, setLiveSkeleton] = useState<string | null>(null);
   // В полном режиме проводник виден по умолчанию: его можно скрыть кнопкой «Файлы».
   const [leftVisible, setLeftVisible] = useState(true);
   // Канвас плана: открывается из меню и из шапки агента.
   const [planOpen, setPlanOpen] = useState(false);
+  // Запрос агенту показать предпросмотр: в минимализме открывает правую вкладку.
+  const [previewRequest, setPreviewRequest] = useState(0);
   // Принятая работа без права пересдачи блокирует кнопку до перезагрузки.
   const [submitLocked, setSubmitLocked] = useState(false);
   // Сдача задания: одна кнопка, но с честным статусом (ошибка/готово).
@@ -159,6 +162,24 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
   // Пока вкладку не выбрали руками, dev-контуры открываются на агенте, учебные — на наставнике.
   const chatTab = tutorOnly ? "mentor" : (chatTabOverride ?? defaultChatTab(contour));
 
+  /**
+   * Агент вызвал start_preview или browser_snapshot: показываем панель
+   * предпросмотра. Последний собранный HTML берём из движка без повторной
+   * сборки; если его ещё нет — собираем сами.
+   */
+  const openPreview = useCallback(async (): Promise<boolean> => {
+    setPreviewRequest((value) => value + 1);
+    setCenterTab("preview");
+    setPane("code");
+    if (await showLastPreview()) return true;
+    const html = await buildPreview();
+    return Boolean(html);
+  }, [buildPreview, showLastPreview]);
+
+  const handlePreviewReady = useCallback(() => {
+    void openPreview();
+  }, [openPreview]);
+
   // Агентский чат живёт на уровне страницы: переключение «Полный ↔ Минималистичный»
   // не теряет диалог, диффы и активный стрим.
   const agentChat = useAgentChat({
@@ -178,6 +199,7 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
         }
       : undefined,
     enabled: !tutorOnly,
+    onPreviewReady: handlePreviewReady,
   });
 
   // План агента — тот же внешний стор, что читает канвас: кнопка показывает прогресс.
@@ -228,21 +250,22 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
     autoCheckpoint,
     rollbackCheckpoint,
     refreshGit,
-    buildPreview,
     reset,
     run,
   } = ide;
   const { readSnapshot } = browserAgent;
-  const { setDomProbe } = ide;
 
-  // Мост к предпросмотру живёт в iframe: пока панель предпросмотра закрыта,
-  // проба возвращает null, и инструмент browser_snapshot честно об этом скажет.
+  // Мост к предпросмотру живёт в iframe. Открыватель нужен, чтобы
+  // browser_snapshot мог сам показать панель и дождаться моста, а не отвечать
+  // «предпросмотр не открыт» после start_preview.
   useEffect(() => {
     void setDomProbe(readSnapshot);
+    void setPreviewOpener(openPreview);
     return () => {
       void setDomProbe(null);
+      void setPreviewOpener(null);
     };
-  }, [readSnapshot, setDomProbe]);
+  }, [openPreview, readSnapshot, setDomProbe, setPreviewOpener]);
 
   // Песочницу наполняем один раз: исходники проекта важнее снимка, иначе — снимок.
   const bootstrappedRef = useRef(false);
@@ -263,28 +286,21 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
   }, [autoCheckpoint, bootstrap, sourceFiles]);
 
   // Скелет в панели обновляется по файлам с дебаунсом; cachePrefix агента не
-  // трогаем, иначе каждая правка сбрасывала бы кэш промпта.
+  // трогаем, иначе каждая правка сбрасывала бы кэш промпта. Серверную сессию
+  // обновляем с тем же sessionId, чтобы не плодить осиротевшие сессии.
   useEffect(() => {
     if (boot === null) return;
-    const codeFiles = ide.files.filter(isSupportedPath);
-    if (codeFiles.length === 0) return;
 
     let cancelled = false;
     const timer = setTimeout(() => {
-      void Promise.all(
-        codeFiles.map(async (path) => ({ path, content: await ide.readFile(path) })),
-      )
-        .then((files) =>
-          fetch("/api/project/analyze", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ files, policyMd: session.policyMd }),
-          }),
-        )
-        .then(async (response) => {
-          if (cancelled || !response.ok) return;
-          const data = (await response.json()) as { success?: boolean; skeletonText?: string };
-          if (data.success && data.skeletonText) setLiveSkeleton(data.skeletonText);
+      void refreshProjectSkeleton({
+        sessionId: session.sessionId,
+        files: ide.files,
+        readFile: ide.readFile,
+        policyMd: session.policyMd,
+      })
+        .then((skeletonText) => {
+          if (!cancelled && skeletonText) setLiveSkeleton(skeletonText);
         })
         .catch(() => undefined);
     }, 1500);
@@ -293,7 +309,7 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [boot, ide, session.policyMd]);
+  }, [boot, ide.files, ide.readFile, session.policyMd, session.sessionId]);
 
   // Активный файл: выбранный, пока он есть в ФС, иначе первый в списке.
   const activePath = useMemo(() => {
@@ -705,6 +721,7 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
           onOpenPalette={() => setPaletteOpen(true)}
           onResetSession={handleReset}
           onSwitchToFull={() => saveWorkspaceMode("full")}
+          previewRequest={previewRequest}
           banner={sessionBanners}
         />
       ) : (

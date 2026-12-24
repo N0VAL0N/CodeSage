@@ -439,6 +439,27 @@ export function useIdeEngine() {
     [ensureEngine],
   );
 
+  /**
+   * Открытие панели предпросмотра по требованию агента: движок просит
+   * воркспейс показать iframe, если инструмент `browser_snapshot` не нашёл мост.
+   */
+  const setPreviewOpener = useCallback(
+    async (opener: (() => Promise<boolean>) | null) => {
+      const engine = await ensureEngine();
+      engine.setPreviewOpener(opener);
+    },
+    [ensureEngine],
+  );
+
+  /** Показать последний собранный HTML без повторной сборки. */
+  const showLastPreview = useCallback(async (): Promise<boolean> => {
+    const engine = await ensureEngine();
+    const html = engine.getLastPreviewHtml();
+    if (!html) return false;
+    setPreview(html);
+    return true;
+  }, [ensureEngine]);
+
   const readFile = useCallback(
     async (path: string): Promise<string> => {
       const engine = await ensureEngine();
@@ -511,7 +532,7 @@ export function useIdeEngine() {
     [appendLog, ensureEngine, syncFiles],
   );
 
-  const buildPreview = useCallback(async () => {
+  const buildPreview = useCallback(async (): Promise<string | null> => {
     setIsBuilding(true);
     appendLog("Собираю проект в браузере (esbuild-wasm)…");
     try {
@@ -520,11 +541,13 @@ export function useIdeEngine() {
       if (html) {
         setPreview(html);
         appendLog("Готово: предпросмотр обновлён.");
-      } else {
-        appendLog(`Ошибка сборки: ${engine.getStatus().error ?? "неизвестная причина"}`);
+        return html;
       }
+      appendLog(`Ошибка сборки: ${engine.getStatus().error ?? "неизвестная причина"}`);
+      return null;
     } catch (error: unknown) {
       appendLog(`Ошибка сборки: ${error instanceof Error ? error.message : String(error)}`);
+      return null;
     } finally {
       setIsBuilding(false);
     }
@@ -571,6 +594,8 @@ export function useIdeEngine() {
     refreshGit,
     getEngine,
     setDomProbe,
+    setPreviewOpener,
+    showLastPreview,
     readFile,
     writeFile,
     renameFile,

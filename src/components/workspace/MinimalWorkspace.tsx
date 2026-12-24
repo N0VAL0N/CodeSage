@@ -215,6 +215,8 @@ interface MinimalWorkspaceProps {
   onOpenPalette: () => void;
   onResetSession: () => void;
   onSwitchToFull: () => void;
+  /** Агент попросил показать предпросмотр — открываем правую вкладку «Браузер». */
+  previewRequest?: number;
   banner?: ReactNode;
 }
 
@@ -265,6 +267,7 @@ export function MinimalWorkspace({
   onOpenPalette,
   onResetSession,
   onSwitchToFull,
+  previewRequest = 0,
   banner,
 }: MinimalWorkspaceProps) {
   const {
@@ -291,6 +294,8 @@ export function MinimalWorkspace({
   const [panelOpen, setPanelOpen] = useState(true);
   const [editorOpen, setEditorOpen] = useState(false);
   const [rightTab, setRightTab] = useState<RightTab>("changes");
+  // Номер preview-запроса, который пользователь уже увидел/закрыл руками.
+  const [handledPreview, setHandledPreview] = useState(0);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [attachments, setAttachments] = useState<string[]>([]);
@@ -320,10 +325,20 @@ export function MinimalWorkspace({
     };
   }, [openMenu]);
 
-  const openRightTab = useCallback((tab: RightTab) => {
-    setRightTab(tab);
-    setPanelOpen(true);
-  }, []);
+  const openRightTab = useCallback(
+    (tab: RightTab) => {
+      setRightTab(tab);
+      setPanelOpen(true);
+      setHandledPreview(previewRequest);
+    },
+    [previewRequest],
+  );
+
+  // Инструмент браузера попросил предпросмотр: показываем вкладку «Браузер»
+  // без setState в эффекте — pending-запрос сам перекрывает ручной выбор.
+  const previewRequested = previewRequest > handledPreview;
+  const activeRightTab: RightTab = previewRequested ? "browser" : rightTab;
+  const activePanelOpen = panelOpen || previewRequested;
 
   const isAgentMode = chatTab === "agent" && !tutorOnly;
   const mentorItems = useMemo(() => toMentorItems(mentorChat.messages), [mentorChat.messages]);
@@ -558,11 +573,14 @@ export function MinimalWorkspace({
           ) : null}
           <button
             type="button"
-            aria-pressed={panelOpen}
-            onClick={() => setPanelOpen((visible) => !visible)}
+            aria-pressed={activePanelOpen}
+            onClick={() => {
+              setHandledPreview(previewRequest);
+              setPanelOpen((visible) => !visible);
+            }}
             className={cn(
               "rounded-lg border border-border/60 px-2.5 py-1 text-xs transition-colors",
-              panelOpen
+              activePanelOpen
                 ? "bg-foreground text-background"
                 : "text-muted-foreground hover:text-foreground",
             )}
@@ -722,7 +740,7 @@ export function MinimalWorkspace({
           </div>
         </main>
 
-        {panelOpen ? (
+        {activePanelOpen ? (
           <aside
             className={cn(
               "flex min-h-0 max-h-[45vh] w-full shrink-0 flex-col border-t border-border/60 bg-background lg:max-h-none lg:w-[340px] lg:border-l lg:border-t-0 xl:w-[380px]",
@@ -739,11 +757,11 @@ export function MinimalWorkspace({
                   key={tab.id}
                   type="button"
                   role="tab"
-                  aria-selected={rightTab === tab.id}
-                  onClick={() => setRightTab(tab.id)}
+                  aria-selected={activeRightTab === tab.id}
+                  onClick={() => openRightTab(tab.id)}
                   className={cn(
                     "border-b-2 px-2.5 py-2.5 text-xs transition-colors",
-                    rightTab === tab.id
+                    activeRightTab === tab.id
                       ? "border-foreground font-medium text-foreground"
                       : "border-transparent text-muted-foreground hover:text-foreground",
                   )}
@@ -754,11 +772,11 @@ export function MinimalWorkspace({
             </div>
 
             <div className="min-h-0 flex-1 overflow-y-auto p-3">
-              {rightTab === "terminal" ? (
+              {activeRightTab === "terminal" ? (
                 <TerminalPane logs={logs} onRun={run} defaultOpen={logs.length > 0} />
               ) : null}
 
-              {rightTab === "browser" ? (
+              {activeRightTab === "browser" ? (
                 <PreviewPane
                   preview={preview}
                   isBuilding={isBuilding}
@@ -768,7 +786,7 @@ export function MinimalWorkspace({
                 />
               ) : null}
 
-              {rightTab === "changes" ? (
+              {activeRightTab === "changes" ? (
                 <RecentChanges changes={changes} onRefresh={refreshGit} />
               ) : null}
             </div>

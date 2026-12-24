@@ -98,3 +98,6 @@ export const STEP_MAX_CHARS = 160;
 export const MAX_PLAN_STEPS = 8;
 export const STEP_TIMEOUT_MS = 4_000;
 export const SNAPSHOT_TIMEOUT_MS = 3_000;
+/** Сколько ждём, пока предпросмотр соберётся и iframe установит мост. */
+export const PREVIEW_READY_TIMEOUT_MS = 8_000;
+export const PREVIEW_READY_POLL_MS = 150;

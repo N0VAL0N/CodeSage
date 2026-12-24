@@ -65,8 +65,11 @@ export function useBrowserAgent(): BrowserAgentApi {
   const [notes, setNotes] = useState<string[]>([]);
   const [device, setDeviceState] = useState<DeviceMode>("desktop");
 
+  const deviceRef = useRef<DeviceMode>("desktop");
+
   /** Размер iframe — и есть viewport для media queries предпросмотра. */
   const applyDevice = useCallback((next: DeviceMode) => {
+    deviceRef.current = next;
     setDeviceState(next);
     const target = viewportRef.current;
     if (!target) return;
@@ -78,14 +81,17 @@ export function useBrowserAgent(): BrowserAgentApi {
     target.style.margin = profile.width ? "0 auto" : "";
   }, []);
 
+  // Зависимости от `device` здесь быть не должно: смена Desktop/Mobile
+  // пересоздавала бы `attach`, а эффект очистки в PreviewPane отцеплял бы
+  // живой мост при каждом переключении.
   const attach = useCallback(
     (frame: FrameTarget | null, viewport?: ViewportTarget | null) => {
       bridgeRef.current?.dispose();
       bridgeRef.current = createDomBridge(frame);
       viewportRef.current = viewport ?? null;
-      applyDevice(device);
+      applyDevice(deviceRef.current);
     },
-    [applyDevice, device],
+    [applyDevice],
   );
 
   useEffect(

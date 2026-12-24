@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { executeIdeTool } from '../executor';
+import { executeIdeTool, looksLikePatch } from '../executor';
 import type { CodeSageEngine } from '../../engine';
 
 interface FakeEngine {
@@ -67,6 +67,32 @@ describe('create_file', () => {
 
     expect(result).toContain('перезаписан');
     expect(store['src/App.tsx']).toBe('новый код');
+  });
+
+  it('отклоняет SEARCH/REPLACE-патч в overwrite: true и не портит файл', async () => {
+    const { engine, store } = createEngine({ 'src/App.tsx': 'важный код' });
+    const patch = [
+      '<<<<<<< SEARCH',
+      'важный код',
+      '=======',
+      'новый код',
+      '>>>>>>> REPLACE',
+    ].join('\n');
+
+    const result = await executeIdeTool(
+      'create_file',
+      { path: 'src/App.tsx', content: patch, overwrite: true },
+      engine,
+    );
+
+    expect(result).toContain('это патч, а не файл');
+    expect(result).toContain('patch-инструмент');
+    expect(store['src/App.tsx']).toBe('важный код');
+  });
+
+  it('не считает патчем обычный код с разделителем из равно', () => {
+    expect(looksLikePatch('const a = 1;\n// =======\nexport { a };')).toBe(false);
+    expect(looksLikePatch('<<<<<<< SEARCH\nold\n=======\nnew\n>>>>>>> REPLACE')).toBe(true);
   });
 
   it('в режиме задания не перезаписывает файл вне списка задания', async () => {

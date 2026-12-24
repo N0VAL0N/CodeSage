@@ -27,6 +27,7 @@ import { SymbolIndex, formatSymbolMatches, isIndexableFile, type CodeSymbol } fr
 import { parseFileSymbolsOffThread } from './workers/symbols';
 import { bundleSources, type WasmSourceFile } from './workers/protocol';
 import { compileProjectInWorker, WasmWorkerError } from './workers/client';
+import { PREVIEW_READY_POLL_MS, PREVIEW_READY_TIMEOUT_MS } from './browser/protocol';
 import type { IdeStatus, CommandResult } from './types';
 
 export type { GitBranchInfo, GitCommitInfo, GitFileStatus };
@@ -54,6 +55,13 @@ export class CodeSageEngine {
    * честно отвечает, что смотреть нечего.
    */
   private domProbe: ((device?: 'desktop' | 'mobile') => Promise<string | null>) | null = null;
+  /**
+   * Открывает панель предпросмотра по требованию инструмента. Возвращает
+   * `false`, если собрать предпросмотр не удалось — тогда ждать нечего.
+   */
+  private previewOpener: (() => Promise<boolean>) | null = null;
+  /** Последний собранный HTML: UI показывает его без повторной сборки. */
+  private lastPreviewHtml: string | null = null;
 
   constructor(onStatusChange: (status: IdeStatus) => void) {
     this.onStatusChange = onStatusChange;
@@ -165,18 +173,21 @@ export class CodeSageEngine {
         const html = contents();
         const page = createHtmlPreviewHtml(entry.path, html[entry.path] ?? '', html);
         this.updateStatus({ isRunning: true });
+        this.lastPreviewHtml = page;
         return page;
       }
 
       if (entry.kind === 'style') {
         const page = createStylePreviewHtml(this.readFileSync(entry.path) ?? '');
         this.updateStatus({ isRunning: true });
+        this.lastPreviewHtml = page;
         return page;
       }
 
       if (entry.kind === 'python') {
         const page = createPythonPreviewHtml(this.readFileSync(entry.path) ?? '', entry.path);
         this.updateStatus({ isRunning: true });
+        this.lastPreviewHtml = page;
         return page;
       }
 
@@ -188,6 +199,7 @@ export class CodeSageEngine {
       const compiled = await this.compile(sources, entry.path);
       const html = createPreviewHtml(compiled.js, compiled.css);
       this.updateStatus({ isRunning: true });
+      this.lastPreviewHtml = html;
       return html;
     } catch (error: unknown) {
       this.updateStatus({ error: toMessage(error) });
@@ -271,13 +283,53 @@ export class CodeSageEngine {
     this.domProbe = probe;
   }
 
-  /** Сжатый DOM предпросмотра; `null` — моста нет, смотреть нечего. */
+  /** Открытие панели предпросмотра инструментом `browser_snapshot`. */
+  setPreviewOpener(opener: (() => Promise<boolean>) | null): void {
+    this.previewOpener = opener;
+  }
+
+  /** HTML последней успешной сборки — чтобы не собирать проект дважды. */
+  getLastPreviewHtml(): string | null {
+    return this.lastPreviewHtml;
+  }
+
+  /**
+   * Сжатый DOM предпросмотра; `null` — моста нет, смотреть нечего.
+   *
+   * Агент часто вызывает `start_preview` и `browser_snapshot` подряд, а панель
+   * предпросмотра в этот момент может быть закрыта или iframe ещё грузится.
+   * Поэтому инструмент сам просит воркспейс открыть панель и ждёт мост
+   * ограниченное время: иначе модель получает «предпросмотр не открыт» и
+   * тратит лишние раунды на повторные попытки.
+   */
   async domSnapshot(device?: 'desktop' | 'mobile'): Promise<string | null> {
-    if (!this.domProbe) return null;
-    try {
-      return await this.domProbe(device);
-    } catch {
-      return null;
+    const deadline = Date.now() + PREVIEW_READY_TIMEOUT_MS;
+    let askedToOpen = false;
+
+    for (;;) {
+      if (this.domProbe) {
+        try {
+          const snapshot = await this.domProbe(device);
+          if (snapshot) return snapshot;
+        } catch {
+          // Мост мог пересоздаваться: ниже подождём и попробуем снова.
+        }
+      }
+
+      if (!askedToOpen) {
+        if (!this.previewOpener) return null;
+        askedToOpen = true;
+        try {
+          const opened = await this.previewOpener();
+          if (!opened) return null;
+        } catch {
+          return null;
+        }
+        continue;
+      }
+
+      if (Date.now() >= deadline) return null;
+      await new Promise<void>((resolve) => setTimeout(resolve, PREVIEW_READY_POLL_MS));
     }
   }
 

@@ -24,6 +24,7 @@ import {
 import { clearRemoteHistory, loadRemoteHistory } from "@/lib/client/agent-session";
 import { getActiveCode } from "@/lib/client/editor-state";
 import { applyPatchEntry } from "@/lib/client/patch-apply";
+import { refreshProjectSkeleton } from "@/lib/client/skeleton-refresh";
 import {
   addUsage,
   cacheHitRate,
@@ -92,6 +93,8 @@ export interface UseAgentChatOptions {
   assignment?: AssignmentPolicy;
   /** false в учебном режиме: история не читается, отправка заблокирована. */
   enabled?: boolean;
+  /** Агент вызвал start_preview — воркспейс открывает панель предпросмотра. */
+  onPreviewReady?: () => void;
 }
 
 /**
@@ -109,6 +112,7 @@ export function useAgentChat({
   step,
   assignment,
   enabled = true,
+  onPreviewReady,
 }: UseAgentChatOptions) {
   const [items, setItems] = useState<ChatItem[]>([]);
   const [patches, setPatches] = useState<PatchEntry[]>([]);
@@ -116,7 +120,7 @@ export function useAgentChat({
   const [isRunning, setIsRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [memoryCount, setMemoryCount] = useState(0);
-  // Дневная квота: приходит с сервера, общий счётчик с наставником.
+  // Недельная квота: приходит с сервера, общий счётчик с наставником.
   const [budget, setBudget] = useState<BudgetState | null>(null);
   const [totals, setTotals] = useState<Usage>(emptyUsage);
   const [usageLog, setUsageLog] = useState<UsageEntry[]>([]);
@@ -164,6 +168,12 @@ export function useAgentChat({
   const turnEventsRef = useRef<SubmissionEventEntry[]>([]);
   // Короткая память диалога: сервер держит её в KV, клиент отправляет вместе с запросом.
   const historyRef = useRef<AgentMessage[]>([]);
+  /**
+   * Скелет, зафиксированный перед первым запросом сессии. Обновляем его
+   * принудительно из песочницы один раз, а дальше не трогаем: cachePrefix
+   * должен оставаться байт-в-байт, иначе кэш промпта сбрасывается на каждом ходу.
+   */
+  const activeSkeletonRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!enabled) return;
@@ -246,6 +256,31 @@ export function useAgentChat({
     [sessionId],
   );
 
+  const resolveSkeleton = useCallback(
+    async (signal?: AbortSignal): Promise<string> => {
+      if (activeSkeletonRef.current) return activeSkeletonRef.current;
+
+      let fresh: string | null = null;
+      try {
+        fresh = await refreshProjectSkeleton({
+          sessionId,
+          files: ide.files,
+          readFile: ide.readFile,
+          policyMd,
+          signal,
+        });
+      } catch (error: unknown) {
+        // «Стоп» во время обновления скелета — штатная отмена запроса.
+        if (signal?.aborted) throw error;
+      }
+
+      const resolved = fresh ?? skeletonText;
+      activeSkeletonRef.current = resolved;
+      return resolved;
+    },
+    [ide.files, ide.readFile, policyMd, sessionId, skeletonText],
+  );
+
   const submit = useCallback(
     async (raw: string) => {
       const text = raw.trim();
@@ -320,13 +355,19 @@ export function useAgentChat({
       abortRef.current = controller;
 
       try {
+        // Принудительное обновление скелета перед стартом/планированием: модель
+        // видит актуальные файлы песочницы, а не снимок момента импорта.
+        const activeSkeleton = await resolveSkeleton(controller.signal);
+
         // Общий план: сервер вернёт уже сохранённый в KV или один раз сгенерирует
         // новый. Ошибка планировщика не блокирует задачу — работаем с локальным.
         const taskPlan = (await ensureAgentPlan(
           {
             sessionId,
             task: text,
-            project: policyMd ? { skeletonText, policyMd } : { skeletonText },
+            project: policyMd
+              ? { skeletonText: activeSkeleton, policyMd }
+              : { skeletonText: activeSkeleton },
             ...(assignment ? { assignmentId: assignment.id } : {}),
           },
           controller.signal,
@@ -364,7 +405,7 @@ export function useAgentChat({
         // активный файл — в динамической части.
         const payload = buildContext({
           skeleton: { modules: [], totalFiles: 0, totalFunctions: 0 },
-          skeletonText,
+          skeletonText: activeSkeleton,
           policyMd,
           currentStep: step,
           dynamicCode: active ? `${active.path}\n\n${active.content}` : undefined,
@@ -411,6 +452,14 @@ export function useAgentChat({
               name: event.kind === "tool" ? event.name : `patch:${event.name}`,
               detail: event.detail,
             });
+
+            if (
+              event.kind === "tool" &&
+              event.name === "start_preview" &&
+              !event.detail.startsWith("Ошибка")
+            ) {
+              onPreviewReady?.();
+            }
 
             if (event.kind === "tool" && MUTATING_TOOL_NAMES.has(event.name)) {
               void ide.syncEngine();
@@ -623,11 +672,12 @@ export function useAgentChat({
       globalPlan,
       ide,
       isRunning,
+      onPreviewReady,
       policyMd,
       requestApproval,
+      resolveSkeleton,
       sessionId,
       settings,
-      skeletonText,
       step,
     ],
   );
@@ -701,6 +751,7 @@ export function useAgentChat({
     setPatches([]);
     setError(null);
     historyRef.current = [];
+    activeSkeletonRef.current = null;
     setMemoryCount(0);
     setLastPrompt(null);
     livePatchKeysRef.current = [];

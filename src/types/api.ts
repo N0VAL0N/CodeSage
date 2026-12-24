@@ -27,6 +27,12 @@ export interface ProjectEnvelope {
 export interface AnalyzeProjectRequest {
   files: Array<{ path: string; content: string }>;
   policyMd?: string;
+  /**
+   * Обновить существующую сессию, а не создавать новую. Нужно для
+   * принудительного обновления скелета из актуальной песочницы перед стартом
+   * агента: cachePrefix меняется один раз, а серверный план видит свежие файлы.
+   */
+  sessionId?: string;
 }
 
 export interface AnalyzeProjectResponse {
