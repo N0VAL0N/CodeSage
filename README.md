@@ -44,10 +44,11 @@ IDE-тренажёр с ИИ-наставником, который **не пи�
 - **DOM-агент** проверяет результат в предпросмотре: модель один раз отдаёт план шагов,
   harness исполняет `click`/`type`/`assert`, отдельным вызовом приходит отчёт — два платных
   раунда на сценарий вместо десяти.
-- **Деньги стережёт дневная квота токенов**, а не количество шагов: Free — 100k в сутки,
-  Pro и Generator — 300k (гостю 100k по IP). В квоту идут только «новые» токены (промахи кэша +
-  ответ модели), попадания в кэш — нет. Pro стоит 499 ₽/мес, Generator — 890 ₽/мес; месячные
-  пулы — после контрактов, цифры живут в env.
+- **Деньги стережёт недельная квота токенов**, а не количество шагов: Free — 300k в неделю,
+  Standard — 2M, Pro — 8M, Team — 30M на команду из 5 человек (гостю 300k по IP). В квоту идут
+  только «новые» токены (промахи кэша + ответ модели), попадания в кэш — нет. Тарифы: Standard
+  690 ₽/мес, Pro 1990 ₽/мес, Team 6990 ₽/мес; при 80% появляется мягкое предупреждение, при
+  100% — докупка +2M за 299 ₽ или переход выше. Цифры живут в env и `src/lib/billing/catalog.ts`.
 - **Аккаунты и классы** — вход по почте и паролю, серверные сессии в Postgres (`sessions`),
   преподаватель создаёт класс и раздаёт код, студент входит по нему. Ключ вуза активируется
   из аккаунта и поднимает тариф квоты. Classroom закрыт по блоку 25: история попыток в отчёте,
@@ -72,8 +73,8 @@ npm run dev                  # http://localhost:3000
 | Переменная | Зачем | Без неё |
 |---|---|---|
 | `DEEPSEEK_API_KEY` | LLM-роуты (`/api/agent/chat`, `/api/mentor/chat`, `/api/plan/*`, `/api/lessons/generate`) | роут отвечает понятной ошибкой |
-| `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` (или `KV_REST_API_URL` + `KV_REST_API_TOKEN`) | история чата, факты памяти, общий rate limit и дневная квота (`INCRBY`) | память, лимиты и квота живут на инстанс, в лог идёт предупреждение |
-| `FREE_DAILY_TOKENS`, `PRO_DAILY_TOKENS`, `GENERATOR_DAILY_TOKENS` | дневная квота токенов агента и наставника (Free 100k, Pro/Generator 300k) | значения по умолчанию |
+| `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` (или `KV_REST_API_URL` + `KV_REST_API_TOKEN`) | история чата, факты памяти, общий rate limit и недельная квота (`INCRBY`) | память, лимиты и квота живут на инстанс, в лог идёт предупреждение |
+| `FREE_WEEKLY_TOKENS`, `STANDARD_WEEKLY_TOKENS`, `PRO_WEEKLY_TOKENS`, `TEAM_WEEKLY_TOKENS` | недельная квота токенов агента и наставника (Free 300k, Standard 2M, Pro 8M, Team 30M) | значения по умолчанию |
 | `AGENT_CHAT_RATE_LIMIT`, `MENTOR_CHAT_RATE_LIMIT`, `AGENT_HISTORY_RATE_LIMIT`, `BROWSER_AGENT_RATE_LIMIT` | лимиты запросов в минуту (20 / 30 / 60 / 12) | значения по умолчанию |
 | `LESSONS_RATE_LIMIT` | генерация черновиков заданий в минуту (по умолчанию 10) | значение по умолчанию |
 | `AUTH_RATE_LIMIT`, `CLASSES_RATE_LIMIT`, `PROGRESS_RATE_LIMIT` | попытки входа/регистрации, запросы классов и прогресса в минуту (10 / 30 / 60) | значения по умолчанию |
@@ -85,12 +86,12 @@ npm run dev                  # http://localhost:3000
 | Команда | Что делает |
 |---|---|
 | `npm run dev` / `npm run build` / `npm run start` | обычный цикл Next.js (wasm синхронизируется в `predev`/`prebuild`) |
-| `npm test` / `npm run test:watch` | Vitest: сейчас **75 файлов / 554 теста** |
+| `npm test` / `npm run test:watch` | Vitest: сейчас **77 файлов / 563 теста** |
 | `npm run lint` | ESLint |
 | `npm run licenses:check` | аудит лицензий зависимостей (коммерческая совместимость) |
 | `npm run test:cache` | проверка кэш-префиксов промптов |
 | `npm run db:push` / `npm run db:studio` | миграции и студия Drizzle (читают `.env.local`) |
-| `npm run keys:generate -- "<ВУЗ>" <мест> [plan]` | генерация лицензионных ключей (`student_pro`, `generator`, `student_generator`, `pro_plus`) |
+| `npm run keys:generate -- "<ВУЗ>" <мест> [plan]` | генерация лицензионных ключей (`student_pro` → Standard, `pro` → Pro, `team` → Team; старые `generator`-алиасы дают Team) |
 
 Гейт перед любым коммитом: `npx tsc --noEmit` → `npm run lint` → `npm test` → `npm run build`.
 
@@ -108,7 +109,7 @@ npm run dev                  # http://localhost:3000
                                            ├─ /api/classes[/join] — классы и коды приглашений
                                            ├─ /api/assignments   — задания, сдачи и отчёт
                                            ├─ /api/lessons/generate — задание/практика (LLM)
-                                           ├─ /api/tasks/quota   — доступ к генератору (Generator: unlimited)
+                                           ├─ /api/tasks/quota   — доступ к генератору (Pro/Team: unlimited)
                                            └─ /api/billing/activate — ключи лицензий (Postgres)
 ```
 
@@ -119,7 +120,7 @@ npm run dev                  # http://localhost:3000
 - **Сервер — единственный источник правды по контуру**: `filterTools` и `enforceSystemMessages`
   живут только в роутах.
 - **Любой новый LLM-роут** (кроме `/api/lessons/generate`, где доступ решают тариф/роль и rate limit,
-  а дневная токенная квота не тратится) обязан звать `safeReadBudget` до вызова модели и
+  а токенная квота не тратится) обязан звать `safeReadBudget` до вызова модели и
   `safeChargeBudget` после — иначе появляется обход квоты.
 - **Секреты только на сервере**: ключи провайдеров и KV-токены не попадают в `"use client"`
   даже транзитом.

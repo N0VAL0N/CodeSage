@@ -8,7 +8,8 @@
 
 | Где | Значение | Как менять | Зачем |
 |---|---|---|---|
-| `src/lib/core/agent/budget.ts` | Free 100 000 / Pro 300 000 / Generator 300 000 токенов в сутки | env `FREE_DAILY_TOKENS`, `PRO_DAILY_TOKENS`, `GENERATOR_DAILY_TOKENS` | дневная квота «новых» токенов |
+| `src/lib/core/agent/budget.ts` | Free 300k / Standard 2M / Pro 8M / Team 30M токенов в неделю; TTL счётчика 8 дней; мягкий порог 80% | env `FREE_WEEKLY_TOKENS`, `STANDARD_WEEKLY_TOKENS`, `PRO_WEEKLY_TOKENS`, `TEAM_WEEKLY_TOKENS` | недельная квота «новых» токенов |
+| `src/lib/billing/catalog.ts` | Standard 690 ₽, Pro 1990 ₽, Team 6990 ₽, Free 0 ₽; докупка +2M за 299 ₽ | константы каталога | тарифная сетка и пакет докупки |
 | `src/lib/core/diff/applier.ts` | `SEARCH_RECOMMENDED_LINES = 10` | промпт (отдельный коммит) | рекомендация размера SEARCH; жёсткого лимита строк нет |
 | `src/lib/server/chat-store.ts` | история 120 сообщений, TTL 7 дней, 5 фактов, 8 000 символов/сообщение, 500 символов/факт | константы модуля | память диалога в KV |
 | `src/lib/core/agent/history.ts` | compact trigger 40 сообщений, keep recent 12, stub 40 символов | константы модуля | Auto Compact |
@@ -71,16 +72,16 @@
 
 | Где | Значение | Заметка |
 |---|---|---|
-| `src/app/(marketing)/pricing/page.tsx` | Pro 499 ₽/мес, Generator 890 ₽/мес, Free 0 ₽ | лендинг и FAQ |
-| `src/lib/landing-v2/content.ts` | Pro 499 ₽/мес, Generator 890 ₽/мес, Free 0 ₽, Team по запросу | дополнительный лендинг `/landing` |
+| `src/app/(marketing)/pricing/page.tsx` | тарифы и цены берутся из `PLAN_CATALOG` | лендинг и FAQ |
+| `src/lib/landing-v2/content.ts` | тарифы и цены берутся из `PLAN_CATALOG` | дополнительный лендинг `/landing` |
 | `src/lib/billing/pricing.ts` | наценка/курс юаня и окна peak/off-peak | юнит-экономика |
-| `src/lib/billing/plan.ts` | `student_pro` → Pro; `generator` / `student_generator` / `pro_plus` → Generator | лицензии |
-| `src/lib/server/task-quota.ts` | Free 3 задачи/день (исторический fallback; Generator безлимитен) | `DEFAULT_FREE_DAILY_TASKS` |
+| `src/lib/billing/plan.ts` | `student_pro` / `student_edu` → Standard; `pro` → Pro; `generator` / `student_generator` / `pro_plus` → Team | лицензии |
+| `src/lib/server/task-quota.ts` | Free 3 задачи/день (исторический fallback; Pro/Team безлимитны) | `DEFAULT_FREE_DAILY_TASKS` |
 | `src/lib/core/agent/memory.ts` | `max_tokens: 80`, `temperature: 0.1` у сжатия истории | серверный вызов |
 
 ## Как искать новые числа
 
 ```powershell
 Get-ChildItem src -Recurse -File | Where-Object { $_.Extension -in '.ts','.tsx' } |
-  Select-String -Pattern 'const [A-Z_]+ = [0-9_]+|MAX_|LIMIT|100_000|499'
+  Select-String -Pattern 'const [A-Z_]+ = [0-9_]+|MAX_|LIMIT|300_000|690|1990|6990|299'
 ```
