@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   CODE_EXTENSIONS,
+  PROJECT_IMPORT_EXTENSIONS,
   WORKSPACE_EXTENSIONS,
   WORKSPACE_FORMATS,
   formatForPath,
@@ -50,11 +51,15 @@ describe('workspace formats', () => {
     expect(loaderForPath('src/App.css')).toBe('css');
   });
 
-  it('python парсится, но не попадает в импорт и анализ проекта', () => {
+  it('python и нативные языки импортируются и разбираются', () => {
     expect(languageForPath('scripts/release.py')).toBe('python');
-    expect(isAnalyzedPath('scripts/release.py')).toBe(false);
-    expect(isWorkspaceFormatPath('scripts/release.py')).toBe(false);
-    expect(isProjectImportFormatPath('scripts/release.py')).toBe(false);
+    expect(isAnalyzedPath('scripts/release.py')).toBe(true);
+    expect(isWorkspaceFormatPath('scripts/release.py')).toBe(true);
+    expect(isProjectImportFormatPath('scripts/release.py')).toBe(true);
+    expect(languageForPath('src/main.rs')).toBe('rust');
+    expect(languageForPath('Program.cs')).toBe('csharp');
+    expect(isBundlePath('src/main.rs')).toBe(false);
+    expect(isAnalyzedPath('Program.cs')).toBe(true);
   });
 
   it('не импортирует .env, хотя папка его видит', () => {
@@ -67,7 +72,8 @@ describe('workspace formats', () => {
     expect(new Set(WORKSPACE_EXTENSIONS).size).toBe(WORKSPACE_EXTENSIONS.length);
     expect(CODE_EXTENSIONS).toContain('.tsx');
     expect(WORKSPACE_EXTENSIONS).toContain('.css');
-    expect(WORKSPACE_EXTENSIONS).not.toContain('.py');
+    expect(WORKSPACE_EXTENSIONS).toContain('.py');
+    expect(PROJECT_IMPORT_EXTENSIONS).toContain('.cs');
     expect(WORKSPACE_FORMATS.length).toBeGreaterThan(5);
   });
 });

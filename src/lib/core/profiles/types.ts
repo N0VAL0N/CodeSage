@@ -23,7 +23,10 @@ export type AgentToolName =
   | 'git_log'
   | 'browser_snapshot'
   | 'search_code'
-  | 'find_symbol';
+  | 'find_symbol'
+  | 'get_dependency_graph'
+  | 'get_call_graph'
+  | 'get_impact_analysis';
 
 /** Порядок совпадает с порядком определений в `src/lib/ide/tools/*` — это проверяет тест. */
 export const ALL_TOOL_NAMES: readonly AgentToolName[] = [
@@ -38,6 +41,9 @@ export const ALL_TOOL_NAMES: readonly AgentToolName[] = [
   'browser_snapshot',
   'search_code',
   'find_symbol',
+  'get_dependency_graph',
+  'get_call_graph',
+  'get_impact_analysis',
 ];
 
 /**

@@ -1,7 +1,7 @@
 import type { Tree } from 'web-tree-sitter';
 
-export type SupportedLanguage = 
-  | 'javascript' | 'typescript' | 'tsx' | 'python' | 'rust' | 'go' | 'c' | 'cpp';
+export type SupportedLanguage =
+  | 'javascript' | 'typescript' | 'tsx' | 'python' | 'rust' | 'go' | 'c' | 'cpp' | 'csharp';
 
 export interface ParsedSource {
   filePath: string;

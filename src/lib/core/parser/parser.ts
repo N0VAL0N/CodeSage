@@ -8,6 +8,11 @@ const languageCache = new Map<SupportedLanguage, Language>();
 /** Грамматики лежат в public/wasm: браузер забирает их статикой, Node — с диска. */
 const GRAMMAR_DIR = ['public', 'wasm'] as const;
 
+/** Имена wasm-грамматик не всегда совпадают с id языка (`csharp` → `c-sharp`). */
+const GRAMMAR_FILES: Partial<Record<SupportedLanguage, string>> = {
+  csharp: 'tree-sitter-c-sharp.wasm',
+};
+
 function toMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -35,8 +40,8 @@ export async function initParser() {
 
 /**
  * Язык берётся из реестра форматов: один список расширений на импорт, VFS,
- * парсер и esbuild. Python остаётся доступен только тестам экстрактора через
- * явный вызов `parseSource`, но в импорт проекта формат не попадает.
+ * парсер и esbuild. Python, Rust, Go, C, C++ и C# разбираются в скелет;
+ * JS/TS дополнительно собирает esbuild, Python исполняет Pyodide.
  */
 export function detectLanguage(filePath: string): SupportedLanguage | null {
   return languageForPath(filePath);
@@ -50,8 +55,7 @@ export function detectLanguage(filePath: string): SupportedLanguage | null {
  * падает на относительном URL, из-за чего раньше молча не разбирался ни один файл.
  */
 async function readGrammarFile(language: SupportedLanguage): Promise<Uint8Array> {
-  const fileName = `tree-sitter-${language}.wasm`;
-
+  const fileName = GRAMMAR_FILES[language] ?? `tree-sitter-${language}.wasm`;
   if (isBrowserRuntime()) {
     const response = await fetch(`/wasm/${fileName}`);
     if (!response.ok) throw new Error(`HTTP ${response.status} на /wasm/${fileName}`);

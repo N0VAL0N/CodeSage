@@ -48,7 +48,7 @@ describe('isSupportedPath', () => {
     expect(isSupportedPath('.next/types/routes.d.ts')).toBe(false);
     expect(isSupportedPath('types/global.d.ts')).toBe(false);
     expect(isSupportedPath('public/app.min.js')).toBe(false);
-    expect(isSupportedPath('scripts/release.py')).toBe(false);
+    expect(isSupportedPath('scripts/release.py')).toBe(true);
     expect(isSupportedPath('README.md')).toBe(false);
   });
 });
@@ -71,7 +71,7 @@ describe('форматы воркспейса', () => {
   it('не тащит секреты и не код, который не разбирается', () => {
     expect(isWorkspaceTextPath('.env')).toBe(true);
     expect(isProjectImportPath('.env')).toBe(false);
-    expect(isProjectImportPath('scripts/release.py')).toBe(false);
+    expect(isProjectImportPath('scripts/release.py')).toBe(true);
     expect(isProjectImportPath('public/logo.png')).toBe(false);
   });
 

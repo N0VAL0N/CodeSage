@@ -12,6 +12,10 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Генерируемые ассеты (scripts/sync-wasm.js), не исходники.
+    "public/wasm/**",
+    "public/esbuild/**",
+    "public/monaco/**",
   ]),
 ]);
 

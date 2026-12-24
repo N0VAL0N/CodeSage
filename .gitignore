@@ -45,3 +45,4 @@ next-env.d.ts
 # wasm-ассеты песочницы (генерируются scripts/sync-wasm.js из node_modules)
 /public/wasm/
 /public/esbuild/
+/public/monaco/

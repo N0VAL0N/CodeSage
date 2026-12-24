@@ -23,8 +23,9 @@ export function findInjectionPattern(text: string): string | null {
  * Проверяет файл на признаки скрипта (шебанг, исполняемые команды).
  */
 export function isScriptLike(filePath: string, content: string): boolean {
-  // Явные скриптовые расширения
-  if (/\.(sh|bash|zsh|bat|cmd|ps1|py|rb|pl)$/i.test(filePath)) {
+  // Явные скриптовые расширения. Python — язык проекта, а не признак
+  // инъекции; его контролируют паттерны в строках/комментариях.
+  if (/\.(sh|bash|zsh|bat|cmd|ps1|rb|pl)$/i.test(filePath)) {
     return true;
   }
 

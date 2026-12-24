@@ -23,6 +23,7 @@ const GRAMMARS = [
   'tree-sitter-go.wasm',
   'tree-sitter-c.wasm',
   'tree-sitter-cpp.wasm',
+  'tree-sitter-c-sharp.wasm',
 ];
 
 const JOBS = [
@@ -37,6 +38,34 @@ const JOBS = [
     files: ['esbuild.wasm'],
   },
 ];
+
+// Monaco раздаётся локально: редактор не должен зависеть от CDN в аудитории.
+const MONACO = {
+  from: path.join(ROOT, 'node_modules', 'monaco-editor', 'min', 'vs'),
+  to: path.join(ROOT, 'public', 'monaco', 'vs'),
+  marker: '.codesage-version',
+};
+
+function syncMonacoVersion() {
+  const packagePath = path.join(ROOT, 'node_modules', 'monaco-editor', 'package.json');
+  if (!fs.existsSync(MONACO.from) || !fs.existsSync(packagePath)) {
+    missing.push('node_modules/monaco-editor/min/vs');
+    return;
+  }
+
+  const version = JSON.parse(fs.readFileSync(packagePath, 'utf8')).version;
+  const marker = path.join(MONACO.to, MONACO.marker);
+  if (!force && fs.existsSync(marker) && fs.readFileSync(marker, 'utf8').trim() === version) {
+    console.log('Monaco уже на месте: ' + version);
+    return;
+  }
+
+  fs.rmSync(MONACO.to, { recursive: true, force: true });
+  fs.mkdirSync(MONACO.to, { recursive: true });
+  fs.cpSync(MONACO.from, MONACO.to, { recursive: true });
+  fs.writeFileSync(marker, version);
+  console.log('Monaco скопирован: ' + version);
+}
 
 function relative(target) {
   return path.relative(ROOT, target).replace(/\\/g, '/');
@@ -73,6 +102,8 @@ for (const job of JOBS) {
     console.log(`✅ ${relative(target)} ← ${relative(source)}`);
   }
 }
+
+syncMonacoVersion();
 
 if (copied > 0) {
   console.log(`📦 Скопировано файлов: ${copied}`);

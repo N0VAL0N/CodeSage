@@ -68,8 +68,8 @@ export class VirtualFileSystem {
   }
 
   /**
-   * Удаление нужно только откату чекпоинта: агенту такого инструмента нет.
-   * memfs умеет unlink, но интерфейс песочницы его не выставляет наружу.
+   * Удаление доступно откату чекпоинта и файловым операциям редактора;
+   * агенту отдельного инструмента удаления по-прежнему нет.
    */
   remove(path: string): boolean {
     try {
@@ -78,6 +78,14 @@ export class VirtualFileSystem {
     } catch {
       return false;
     }
+  }
+
+  /** Переименование файла: содержимое копируется в новый путь, старый удаляется. */
+  rename(from: string, to: string): boolean {
+    const source = this.readFile(from);
+    if (source === null || !this.isFile(from) || this.exists(to)) return false;
+    this.writeFile(to, source);
+    return this.remove(from);
   }
 
   /** Все файлы VFS относительными путями — для полного восстановления из коммита. */

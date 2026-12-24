@@ -1,6 +1,7 @@
 import type { CodeSageEngine } from '../engine';
 import { checkAssignmentFileAccess } from '@/lib/classes/assignment-logic';
 import { isDeviceMode } from '../browser/protocol';
+import { executeGraphTool } from './graph';
 import { executeSearchTool } from './search';
 
 /** Границы файлов в режиме задания: приходят из политики преподавателя. */
@@ -123,6 +124,11 @@ export async function executeIdeTool(
         if (!query) return 'Ошибка: не указан query.';
         return engine.findSymbol(query);
       }
+
+      case "get_dependency_graph":
+      case "get_call_graph":
+      case "get_impact_analysis":
+        return executeGraphTool(toolName, args, engine);
 
       default:
         return `Инструмент ${toolName} не найден.`;

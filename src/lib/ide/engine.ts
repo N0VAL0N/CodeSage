@@ -1,6 +1,21 @@
 import { VirtualFileSystem } from './vfs';
 import type { BuildResult } from './build-result';
-import { createPreviewHtml } from './runtime';
+import {
+  createHtmlPreviewHtml,
+  createPreviewHtml,
+  createPythonPreviewHtml,
+  createStylePreviewHtml,
+} from './runtime';
+import { detectPreviewEntry, previewUnavailableMessage } from './preview-entry';
+import {
+  buildCallGraph,
+  buildDependencyGraph,
+  formatCallGraph,
+  formatDependencyGraph,
+  formatImpact,
+  impactAnalysis as analyzeImpact,
+  type GraphFile,
+} from './graph';
 import { runShellCommand } from './shell';
 import {
   GitEngine,
@@ -8,7 +23,7 @@ import {
   type GitCommitInfo,
   type GitFileStatus,
 } from './git-engine';
-import { SymbolIndex, formatSymbolMatches, isIndexableFile } from './index/symbols';
+import { SymbolIndex, formatSymbolMatches, isIndexableFile, type CodeSymbol } from './index/symbols';
 import { parseFileSymbolsOffThread } from './workers/symbols';
 import { bundleSources, type WasmSourceFile } from './workers/protocol';
 import { compileProjectInWorker, WasmWorkerError } from './workers/client';
@@ -66,6 +81,25 @@ export class CodeSageEngine {
     }
   }
 
+  /** Файловые операции редактора: агенту они не выдаются как инструменты. */
+  async renameFile(from: string, to: string): Promise<CommandResult> {
+    const source = from.replace(/^\/+/, '');
+    const target = to.replace(/^\/+/, '').trim();
+    if (!target) return { exitCode: 1, output: 'Пустое имя файла.' };
+    if (!this.vfs.rename(source, target)) {
+      return { exitCode: 1, output: `Не удалось переименовать ${source} в ${target}.` };
+    }
+    return { exitCode: 0, output: `Файл ${source} переименован в ${target}.` };
+  }
+
+  async deleteFile(path: string): Promise<CommandResult> {
+    const clean = path.replace(/^\/+/, '');
+    if (!this.vfs.remove(clean)) {
+      return { exitCode: 1, output: `Не удалось удалить ${clean}.` };
+    }
+    return { exitCode: 0, output: `Файл ${clean} удалён.` };
+  }
+
   async readFile(path: string): Promise<string | null> {
     const cleanPath = path.startsWith('/') ? path.slice(1) : path;
     return this.vfs.readFile(cleanPath);
@@ -114,55 +148,44 @@ export class CodeSageEngine {
   async getPreviewHtml(): Promise<string | null> {
     this.updateStatus({ isRunning: false, error: null });
     try {
-      // Шаблоны без React стартуют с main.ts/main.js: детектор не должен
-      // отправлять пользователя искать «App.tsx», которого в проекте нет.
-      const possiblePaths = [
-        'src/main.tsx',
-        'main.tsx',
-        'src/main.ts',
-        'main.ts',
-        'src/main.js',
-        'main.js',
-        'src/App.tsx',
-        'App.tsx',
-      ];
-      let entryFile = '';
-
-      for (const path of possiblePaths) {
-        if (this.vfs.readFile(path)) { entryFile = path; break; }
+      const files = this.getAllFiles();
+      const entry = detectPreviewEntry(files);
+      if (!entry) {
+        throw new Error('Не найдена точка входа: main.tsx, index.html, styles.css или main.py.');
       }
 
-      if (!entryFile) {
-        // Нативные шаблоны (Rust/Go/Python/C++) анализируются и редактируются,
-        // но не исполняются в браузере. Честная ошибка лучше «Не найден App.tsx».
-        const nativeEntry = [
-          'src/main.rs',
-          'main.rs',
-          'src/main.go',
-          'main.go',
-          'src/main.py',
-          'main.py',
-          'src/main.c',
-          'main.c',
-          'src/main.cpp',
-          'main.cpp',
-        ].find((path) => this.vfs.readFile(path));
+      if (entry.kind === 'native') {
+        throw new Error(previewUnavailableMessage(entry));
+      }
 
-        if (nativeEntry) {
-          throw new Error(
-            `Предпросмотр собирает только JS/TS и React. ${nativeEntry} можно редактировать и анализировать, но запускать — вне CodeSage.`,
-          );
-        }
+      const contents = () =>
+        Object.fromEntries(files.map((path) => [path, this.readFileSync(path) ?? '']));
 
-        throw new Error('Не найден main.tsx, main.ts, main.js или App.tsx.');
+      if (entry.kind === 'html') {
+        const html = contents();
+        const page = createHtmlPreviewHtml(entry.path, html[entry.path] ?? '', html);
+        this.updateStatus({ isRunning: true });
+        return page;
+      }
+
+      if (entry.kind === 'style') {
+        const page = createStylePreviewHtml(this.readFileSync(entry.path) ?? '');
+        this.updateStatus({ isRunning: true });
+        return page;
+      }
+
+      if (entry.kind === 'python') {
+        const page = createPythonPreviewHtml(this.readFileSync(entry.path) ?? '', entry.path);
+        this.updateStatus({ isRunning: true });
+        return page;
       }
 
       // В воркер уходят только исходники, которые esbuild умеет читать: memfs
       // и `.git` остаются в главном потоке.
       const sources: WasmSourceFile[] = bundleSources(
-        this.getAllFiles().map((path) => ({ path, content: this.readFileSync(path) ?? '' })),
+        files.map((path) => ({ path, content: this.readFileSync(path) ?? '' })),
       );
-      const compiled = await this.compile(sources, entryFile);
+      const compiled = await this.compile(sources, entry.path);
       const html = createPreviewHtml(compiled.js, compiled.css);
       this.updateStatus({ isRunning: true });
       return html;
@@ -195,10 +218,7 @@ export class CodeSageEngine {
    * `find_symbol` не ходит в сеть и не тратит токены — модель получает адрес
    * объявления вместо чтения файлов наугад.
    */
-  async findSymbol(query: string): Promise<string> {
-    const clean = query.trim();
-    if (clean.length < 2) return 'Ошибка: запрос слишком короткий — нужно минимум 2 символа.';
-
+  private async ensureSymbolIndex(): Promise<SymbolIndex> {
     this.symbolIndex ??= new SymbolIndex(parseFileSymbolsOffThread);
 
     const files = this.getAllFiles()
@@ -206,8 +226,44 @@ export class CodeSageEngine {
       .map((path) => ({ path, content: this.readFileSync(path) ?? '' }));
 
     await this.symbolIndex.update(files);
+    return this.symbolIndex;
+  }
 
-    return formatSymbolMatches(clean, this.symbolIndex.search(clean), this.symbolIndex.filesCount);
+  async findSymbol(query: string): Promise<string> {
+    const clean = query.trim();
+    if (clean.length < 2) return 'Ошибка: запрос слишком короткий — нужно минимум 2 символа.';
+
+    const index = await this.ensureSymbolIndex();
+    return formatSymbolMatches(clean, index.search(clean), index.filesCount);
+  }
+
+  /** Точки объявления для F12 и перехода из поиска — без форматирования в текст. */
+  async findSymbols(query: string): Promise<CodeSymbol[]> {
+    const clean = query.trim();
+    if (clean.length < 2) return [];
+
+    const index = await this.ensureSymbolIndex();
+    return index.search(clean);
+  }
+
+  /** Исходники для графа: те же файлы VFS, без служебных каталогов. */
+  private graphFiles(): GraphFile[] {
+    return this.getAllFiles()
+      .filter((path) => !path.startsWith('.git/') && !path.startsWith('node_modules/'))
+      .map((path) => ({ path, content: this.readFileSync(path) ?? '' }));
+  }
+
+  /** Граф импортов для агента и вкладки «Граф». */
+  async dependencyGraph(): Promise<string> {
+    return formatDependencyGraph(buildDependencyGraph(this.graphFiles()));
+  }
+
+  async callGraph(): Promise<string> {
+    return formatCallGraph(buildCallGraph(this.graphFiles()));
+  }
+
+  async impactAnalysis(path: string): Promise<string> {
+    return formatImpact(analyzeImpact(this.graphFiles(), path));
   }
 
   /** Регистрация моста к предпросмотру: `null` — предпросмотр закрыт. */

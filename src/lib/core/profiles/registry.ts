@@ -17,7 +17,7 @@ const learnWithTeacher: ProfilePolicy = {
   label: 'Наставник',
   audience: 'студент, который разбирает проект под присмотром преподавателя',
   // create_file, терминал и коммиты выключены: код пишет студент, агент объясняет.
-  tools: ['read_file', 'start_preview', 'browser_snapshot', 'git_status', 'git_log', 'search_code', 'find_symbol'],
+  tools: ['read_file', 'start_preview', 'browser_snapshot', 'git_status', 'git_log', 'search_code', 'find_symbol', 'get_dependency_graph', 'get_call_graph', 'get_impact_analysis'],
   fileAccess: 'suggest',
   rules: [
     'Ты наставник: сначала объясни, что происходит в коде, и задай один наводящий вопрос.',
@@ -34,7 +34,7 @@ const devSolo: ProfilePolicy = {
   title: 'Разработка соло',
   label: 'Разработка',
   audience: 'разработчик, которому нужна готовая фича в своём проекте',
-  tools: ['read_file', 'create_file', 'run_terminal_command', 'start_preview', 'browser_snapshot', 'git_init', 'git_commit', 'git_status', 'git_log', 'search_code', 'find_symbol'],
+  tools: ['read_file', 'create_file', 'run_terminal_command', 'start_preview', 'browser_snapshot', 'git_init', 'git_commit', 'git_status', 'git_log', 'search_code', 'find_symbol', 'get_dependency_graph', 'get_call_graph', 'get_impact_analysis'],
   fileAccess: 'edit',
   rules: [
     'Работай быстро: меньше объяснений, больше сделанного кода.',

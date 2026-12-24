@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { createPreviewHtml } from '../runtime';
+import {
+  createHtmlPreviewHtml,
+  createPreviewHtml,
+  createPythonPreviewHtml,
+  createStylePreviewHtml,
+  inlineHtmlAssets,
+} from '../runtime';
 
 describe('createPreviewHtml', () => {
   it('вставляет CSS отдельным style и оставляет JS-бандл в модуле', () => {
@@ -20,5 +26,43 @@ describe('createPreviewHtml', () => {
     // В HTML не должно остаться `</style` от пользовательского CSS.
     expect(html).toMatch(/body \{\}<\\+\/style><script>alert\(1\)<\/script>/);
     expect(html).not.toContain('body {}</style><script>');
+  });
+});
+
+describe('HTML/CSS/Python preview', () => {
+  it('встраивает локальные стили и скрипты по относительным путям', () => {
+    const page = inlineHtmlAssets(
+      'index.html',
+      '<link rel="stylesheet" href="styles.css"><script src="app.js"></script>',
+      { 'styles.css': 'body { color: red; }', 'app.js': 'console.log(1);' },
+    );
+
+    expect(page).toContain('<style data-vfs>body { color: red; }</style>');
+    expect(page).toContain('<script>\nconsole.log(1);\n</script>');
+    expect(page).not.toContain('href="styles.css"');
+  });
+
+  it('оставляет внешние ссылки и неподключённые ассеты как есть', () => {
+    const source = '<link rel="stylesheet" href="https://example.com/a.css"><script src="missing.js"></script>';
+    expect(inlineHtmlAssets('index.html', source, {})).toBe(source);
+  });
+
+  it('добавляет мост и обработчик ошибок в HTML-предпросмотр', () => {
+    const html = createHtmlPreviewHtml('index.html', '<html><body><h1>Hi</h1></body></html>', {});
+    expect(html).toContain('codesage-dom-req');
+    expect(html).toContain('preview-error');
+  });
+
+  it('CSS-only показывает образец страницы и стили', () => {
+    const html = createStylePreviewHtml('h1 { color: #22c55e; }');
+    expect(html).toContain('<style data-vfs>h1 { color: #22c55e; }</style>');
+    expect(html).toContain('Предпросмотр стилей');
+  });
+
+  it('Python-предпросмотр экранирует исходник и подключает Pyodide', () => {
+    const html = createPythonPreviewHtml('print("</script>")', 'main.py');
+    expect(html).toContain('pyodide');
+    expect(html).not.toContain('print("</script>")');
+    expect(html).toContain('\\u003c/script>');
   });
 });

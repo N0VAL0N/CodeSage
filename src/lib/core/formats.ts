@@ -55,19 +55,22 @@ export const WORKSPACE_FORMATS: readonly WorkspaceFormat[] = [
     loader: 'js',
   },
   { id: 'jsx', kind: 'code', extensions: ['jsx'], language: 'tsx', loader: 'jsx' },
-  // Парсер Python умеет, но в импорт проекта формат не пускаем: детектор
-  // инъекций считает `.py` скриптом и блокирует весь проект. Запись нужна,
-  // чтобы `parseSource` и тесты экстрактора шли через тот же реестр.
+  // Python — полноценный формат: импортируется, разбирается в скелет и
+  // запускается в предпросмотре через Pyodide. esbuild его не собирает.
+  { id: 'python', kind: 'code', extensions: ['py'], language: 'python', loader: null },
+  // Нативные языки уже есть в tree-sitter: их можно импортировать, читать и
+  // анализировать; предпросмотр честно скажет, что тулчейн внешний.
+  { id: 'rust', kind: 'code', extensions: ['rs'], language: 'rust', loader: null },
+  { id: 'go', kind: 'code', extensions: ['go'], language: 'go', loader: null },
+  { id: 'c', kind: 'code', extensions: ['c', 'h'], language: 'c', loader: null },
   {
-    id: 'python',
+    id: 'cpp',
     kind: 'code',
-    extensions: ['py'],
-    language: 'python',
+    extensions: ['cpp', 'cc', 'cxx', 'hpp', 'hh'],
+    language: 'cpp',
     loader: null,
-    analyzed: false,
-    workspace: false,
-    importable: false,
   },
+  { id: 'csharp', kind: 'code', extensions: ['cs'], language: 'csharp', loader: null },
   { id: 'json', kind: 'data', extensions: ['json'], language: null, loader: 'json' },
   { id: 'css', kind: 'style', extensions: ['css'], language: null, loader: 'css' },
   // Препроцессоры показываем в редакторе, но esbuild-wasm их не собирает:

@@ -29,15 +29,14 @@ export interface BudgetLimits {
 }
 
 /**
- * Дневная норма пока одна для всех тарифов: 100k «новых» токенов — это примерно
- * 7 задач агента (≈14k на задачу) или сотня вопросов наставнику. Тарифы как
- * месячные пулы решаем отдельно; здесь цифра живёт в env (`FREE_DAILY_TOKENS`,
- * `PRO_DAILY_TOKENS`), поэтому поднимается без выкладки.
+ * Дневные нормы по тарифам: Free — 100k «новых» токенов, Pro и Generator — 300k.
+ * Цифра живёт в env (`FREE_DAILY_TOKENS`, `PRO_DAILY_TOKENS`,
+ * `GENERATOR_DAILY_TOKENS`), поэтому поднимается без выкладки.
  */
 export const DEFAULT_BUDGET_LIMITS: BudgetLimits = {
   free: 100_000,
-  pro: 100_000,
-  generator: 100_000,
+  pro: 300_000,
+  generator: 300_000,
 };
 
 /** Токены одного запроса в терминах клиента (`Usage`), но без обязательных полей. */
