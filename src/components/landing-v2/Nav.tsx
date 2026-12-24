@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
+import { StyleSwitch } from "@/components/layout/StyleSwitch";
+
 const links = [
   ["/landing", "Главная"],
   ["/landing/how-it-works", "Как это работает"],
@@ -40,7 +42,8 @@ export default function Nav() {
             </Link>
           ))}
         </nav>
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 sm:gap-3">
+          <StyleSwitch from="alt" />
           <Link
             href="/landing#cta"
             className="btn-primary hidden px-4 py-2 text-xs sm:inline-flex"

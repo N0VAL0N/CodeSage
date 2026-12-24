@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { HeaderNav } from "@/components/layout/HeaderNav";
+import { StyleSwitch } from "@/components/layout/StyleSwitch";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -12,6 +13,7 @@ export function Header() {
         </Link>
         <HeaderNav />
         <div className="ml-auto flex items-center gap-2">
+          <StyleSwitch from="classic" />
           <Link href="/app" className={cn(buttonVariants({ size: "sm" }), "px-3")}>
             Бесплатный аудит
           </Link>
