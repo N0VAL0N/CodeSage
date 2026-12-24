@@ -1,9 +1,5 @@
 import type { AgentMessage } from '../agent/history';
-import {
-  SEARCH_MAX_LINES,
-  SEARCH_RECOMMENDED_LINES,
-  SEARCH_TOO_LARGE_CODE,
-} from '../diff/applier';
+import { SEARCH_RECOMMENDED_LINES } from '../diff/applier';
 import type { ProfilePolicy } from './types';
 
 /**
@@ -21,7 +17,7 @@ const PATCH_TEMPLATE = [
   'src/App.tsx',
   '```tsx',
   '<<<<<<< SEARCH',
-  `1–${SEARCH_RECOMMENDED_LINES} строк точного старого кода (максимум ${SEARCH_MAX_LINES})`,
+  `1–${SEARCH_RECOMMENDED_LINES} строк точного старого кода`,
   '=======',
   'новый код',
   '>>>>>>> REPLACE',
@@ -51,7 +47,7 @@ export function buildSystemInstruction(
 
   rules.push(PATCH_TEMPLATE);
   rules.push(
-    `В одном ответе можно вернуть несколько патчей — для разных файлов и для одного файла. SEARCH — минимальный: 1–${SEARCH_RECOMMENDED_LINES} строк, максимум ${SEARCH_MAX_LINES} (больше — ошибка ${SEARCH_TOO_LARGE_CODE}), совпадение с файлом байт-в-байт, включая отступы.`,
+    `В одном ответе можно вернуть несколько патчей — для разных файлов и для одного файла. SEARCH — минимальный: 1–${SEARCH_RECOMMENDED_LINES} строк. Жёсткого лимита строк нет: применяется точное совпадение или нестрогое по отступам (как у Cline), поэтому бери минимальный фрагмент, который однозначно находится в файле.`,
   );
 
   if (allowed.has('start_preview')) {

@@ -1,13 +1,13 @@
 import type { CodePatch } from '../types';
 
-/** Максимум строк в SEARCH-блоке: больше — модель жжёт токены и патч отклоняется. */
-export const SEARCH_MAX_LINES = 20;
-
-/** Сколько строк просим в промпте: минимальный фрагмент вместо простыни. */
+/**
+ * Сколько строк просим в промпте: минимальный фрагмент вместо простыни.
+ *
+ * Жёсткого лимита нет — как у Cline: блок принимается, если он находится в
+ * файле (точно или с поправкой на отступы). Размер — рекомендация для модели,
+ * а не причина отклонять корректный большой патч.
+ */
 export const SEARCH_RECOMMENDED_LINES = 10;
-
-/** Код ошибки для слишком большого SEARCH: его видят интерфейс и тесты. */
-export const SEARCH_TOO_LARGE_CODE = 'search_too_large';
 
 export function countSearchLines(search: string): number {
   if (search.length === 0) return 0;
@@ -15,43 +15,41 @@ export function countSearchLines(search: string): number {
 }
 
 /**
- * Валидация размера SEARCH-блока. Возвращает текст ошибки с кодом
- * `search_too_large` или null, если блок допустим.
+ * Применяет SEARCH/REPLACE-патч.
+ *
+ * Порядок поиска как у Cline: сначала точное совпадение (включая отступы и
+ * переводы строк), затем построчное сравнение без пробелов по краям. Это
+ * позволяет модели ошибаться в отступах, но не угадывать смысл: если блока
+ * нет, патч честно падает с ошибкой и не портит файл.
  */
-export function validateSearchSize(search: string, filePath?: string): string | null {
-  const lines = countSearchLines(search);
-  if (lines <= SEARCH_MAX_LINES) return null;
+export function applyPatch(source: string, patch: CodePatch): string {
+  const target = patch.filePath ? ` в ${patch.filePath}` : '';
+  const range = findPatchRange(source, patch.search);
 
-  const target = filePath ? ` в ${filePath}` : '';
-  return (
-    `${SEARCH_TOO_LARGE_CODE}: SEARCH-блок${target} занимает ${lines} строк ` +
-    `(максимум ${SEARCH_MAX_LINES}). Сократи его до 1–${SEARCH_RECOMMENDED_LINES} строк ` +
-    'или замени файл целиком через create_file с overwrite: true.'
-  );
+  if (!range) {
+    throw new Error(`❌ Не удалось применить патч${target}: SEARCH-блок не найден в исходном коде.`);
+  }
+
+  return source.slice(0, range.start) + patch.replace + source.slice(range.end);
 }
 
-export function applyPatch(source: string, patch: CodePatch): string {
-  const sizeError = validateSearchSize(patch.search, patch.filePath);
-  if (sizeError) throw new Error(sizeError);
+export interface PatchRange {
+  start: number;
+  end: number;
+}
 
-  const target = patch.filePath ? ` в ${patch.filePath}` : '';
+/** Границы найденного SEARCH-блока; экспортируется для тестов и предпросмотра диффа. */
+export function findPatchRange(source: string, search: string): PatchRange | null {
+  // Пустой SEARCH — создание нового файла; applyPatch с ним не вызывается,
+  // но для полноты считаем границы пустыми в начале файла.
+  if (search.length === 0) return { start: 0, end: 0 };
 
-  const searchIndex = source.indexOf(patch.search);
-  if (searchIndex !== -1) {
-    return (
-      source.slice(0, searchIndex) +
-      patch.replace +
-      source.slice(searchIndex + patch.search.length)
-    );
+  const exact = source.indexOf(search);
+  if (exact !== -1) {
+    return { start: exact, end: exact + search.length };
   }
 
-  // Модель иногда съезжает по отступам — тогда ищем блок построчно, игнорируя пробелы.
-  const loose = findLooseRange(source, patch.search);
-  if (loose) {
-    return source.slice(0, loose.start) + patch.replace + source.slice(loose.end);
-  }
-
-  throw new Error(`❌ Не удалось применить патч${target}: SEARCH-блок не найден в исходном коде.`);
+  return findLooseRange(source, search);
 }
 
 function escapeRegExp(text: string): string {
