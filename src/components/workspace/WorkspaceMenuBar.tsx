@@ -40,6 +40,7 @@ interface WorkspaceMenuBarProps {
   onShowPreview: () => void;
   onOpenFolder: () => void;
   onSaveFolder: () => void;
+  onExportZip: () => void;
   canSaveFolder: boolean;
   folderName: string | null;
   onCheckpoint: () => void;
@@ -72,6 +73,7 @@ export function WorkspaceMenuBar({
   onShowPreview,
   onOpenFolder,
   onSaveFolder,
+  onExportZip,
   canSaveFolder,
   folderName,
   onCheckpoint,
@@ -118,9 +120,17 @@ export function WorkspaceMenuBar({
         },
         {
           id: "save-folder",
-          label: folderName ? `Записать в «${folderName}»` : "Записать в папку",
+          label: folderName ? `Записать в «${folderName}»` : "Записать в папку…",
           disabled: !canSaveFolder,
+          hint: folderName ? undefined : "Chromium",
           onSelect: onSaveFolder,
+        },
+        {
+          id: "export-zip",
+          label: "Скачать ZIP",
+          hint: ".zip",
+          disabled: !canSaveFolder,
+          onSelect: onExportZip,
         },
         { id: "toggle-left", label: "Файлы и план", checked: leftVisible, onSelect: onToggleLeft },
         { id: "reset", label: "Другой проект…", onSelect: onReset },

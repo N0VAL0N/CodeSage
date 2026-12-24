@@ -13,9 +13,11 @@ import { UsageMeter } from "@/components/project/UsageMeter";
 import { BudgetMeter } from "@/components/project/BudgetMeter";
 import { Button } from "@/components/ui/button";
 import { CommandPalette } from "@/components/workspace/CommandPalette";
-import { EditorPane } from "@/components/workspace/EditorPane";
+import { EditorPane, type EditorReveal } from "@/components/workspace/EditorPane";
 import { FileTreePane } from "@/components/workspace/FileTreePane";
+import { GraphPanel } from "@/components/workspace/GraphPanel";
 import { PreviewPane } from "@/components/workspace/PreviewPane";
+import { ProjectSearchPanel } from "@/components/workspace/ProjectSearchPanel";
 import { TerminalPane } from "@/components/workspace/TerminalPane";
 import { WorkspaceLayout, type WorkspacePane } from "@/components/workspace/WorkspaceLayout";
 import { MinimalWorkspace } from "@/components/workspace/MinimalWorkspace";
@@ -24,7 +26,6 @@ import { useAgentChat } from "@/hooks/use-agent-chat";
 import { useAssignmentMonitor } from "@/hooks/use-assignment-monitor";
 import { useIdeEngine, type BootstrapResult } from "@/hooks/use-ide-engine";
 import { useBrowserAgent } from "@/hooks/use-browser-agent";
-import { useMediaQuery } from "@/hooks/use-media-query";
 import { useMentorChat } from "@/hooks/use-mentor-chat";
 import { usePlan } from "@/hooks/use-plan";
 import {
@@ -36,6 +37,7 @@ import {
 import { getAgentReportSnapshot } from "@/lib/client/agent-report";
 import { defaultChatTab, type ChatTab } from "@/lib/client/chat-tab";
 import { buildCommands, type Command } from "@/lib/client/commands";
+import { closeEditorTab, openEditorTab } from "@/lib/client/editor-tabs";
 import { hydrateLearningProgress, recordCompletedStep } from "@/lib/client/progress";
 import {
   getAgentPlanSnapshot,
@@ -68,6 +70,7 @@ import {
 } from "@/lib/client/workspace-mode";
 import type { HiddenTestResult } from "@/lib/classes/test-results";
 import { planProgressOf } from "@/lib/core/agent/planner";
+import { isSupportedPath } from "@/lib/core/paths";
 import { CONTOURS, isTutorOnlyContext, type ContourId } from "@/lib/core/profiles";
 import type { PlanStep } from "@/lib/core/types";
 import { cn } from "@/lib/utils";
@@ -76,15 +79,17 @@ const SESSION_EXPIRED = /session not found/i;
 
 const LEFT_TABS = [
   { id: "files", label: "Файлы" },
-  { id: "plan", label: "План" },
+  { id: "graph", label: "Граф" },
 ] as const;
+
+const TUTOR_TABS = [{ id: "plan", label: "План" }] as const;
 
 const CENTER_TABS = [
   { id: "editor", label: "Редактор" },
   { id: "preview", label: "Предпросмотр" },
 ] as const;
 
-type LeftTab = (typeof LEFT_TABS)[number]["id"];
+type LeftTab = (typeof LEFT_TABS)[number]["id"] | (typeof TUTOR_TABS)[number]["id"];
 type CenterTab = (typeof CENTER_TABS)[number]["id"];
 
 /**
@@ -109,10 +114,14 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
   const [leftTab, setLeftTab] = useState<LeftTab>("files");
   const [pane, setPane] = useState<WorkspacePane>("chat");
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const [reveal, setReveal] = useState<EditorReveal | null>(null);
   const [boot, setBoot] = useState<BootstrapResult | null>(null);
-  // Меню сверху, а не колонка слева: проводник открывается по требованию.
-  const [leftVisible, setLeftVisible] = useState(false);
+  /** Свежий скелет для панели; кэш-префикс агента остаётся исходным. */
+  const [liveSkeleton, setLiveSkeleton] = useState<string | null>(null);
+  // В полном режиме проводник виден по умолчанию: его можно скрыть кнопкой «Файлы».
+  const [leftVisible, setLeftVisible] = useState(true);
   // Канвас плана: открывается из меню и из шапки агента.
   const [planOpen, setPlanOpen] = useState(false);
   // Принятая работа без права пересдачи блокирует кнопку до перезагрузки.
@@ -130,9 +139,6 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
     tests: [],
   });
 
-  // Ниже lg редактор — только для чтения: об этом честно написано в панели.
-  const isMobile = useMediaQuery("(max-width: 1023px)");
-
   // Контур — внешний стор: сохранённый выбор появляется после гидратации сам,
   // setState в эффекте здесь не нужен и запрещён правилами линтера.
   const contour = useSyncExternalStore(
@@ -149,6 +155,7 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
   // Учебный контур и режим задания класса — территория наставника: вкладки
   // «Агент» там нет, а агентский чат выключен и на клиенте, и на сервере.
   const tutorOnly = isTutorOnlyContext({ contour, assignment: Boolean(assignment) });
+  const leftTabs = tutorOnly ? [...LEFT_TABS, ...TUTOR_TABS] : LEFT_TABS;
   // Пока вкладку не выбрали руками, dev-контуры открываются на агенте, учебные — на наставнике.
   const chatTab = tutorOnly ? "mentor" : (chatTabOverride ?? defaultChatTab(contour));
 
@@ -255,6 +262,39 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
     });
   }, [autoCheckpoint, bootstrap, sourceFiles]);
 
+  // Скелет в панели обновляется по файлам с дебаунсом; cachePrefix агента не
+  // трогаем, иначе каждая правка сбрасывала бы кэш промпта.
+  useEffect(() => {
+    if (boot === null) return;
+    const codeFiles = ide.files.filter(isSupportedPath);
+    if (codeFiles.length === 0) return;
+
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      void Promise.all(
+        codeFiles.map(async (path) => ({ path, content: await ide.readFile(path) })),
+      )
+        .then((files) =>
+          fetch("/api/project/analyze", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ files, policyMd: session.policyMd }),
+          }),
+        )
+        .then(async (response) => {
+          if (cancelled || !response.ok) return;
+          const data = (await response.json()) as { success?: boolean; skeletonText?: string };
+          if (data.success && data.skeletonText) setLiveSkeleton(data.skeletonText);
+        })
+        .catch(() => undefined);
+    }, 1500);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [boot, ide, session.policyMd]);
+
   // Активный файл: выбранный, пока он есть в ФС, иначе первый в списке.
   const activePath = useMemo(() => {
     if (selectedPath && ide.files.includes(selectedPath)) return selectedPath;
@@ -281,10 +321,54 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
   );
 
   const handleSelectFile = useCallback((path: string) => {
+    if (!path) {
+      setSelectedPath(null);
+      return;
+    }
+    openEditorTab(path);
     setSelectedPath(path);
     setCenterTab("editor");
     setPane("code");
   }, []);
+
+  const handleReveal = useCallback(
+    (path: string, line: number) => {
+      openEditorTab(path);
+      setSelectedPath(path);
+      setCenterTab("editor");
+      setPane("code");
+      setReveal({ path, line, nonce: Date.now() });
+    },
+    [],
+  );
+
+  const handleCreateFile = useCallback(
+    async (path: string) => {
+      await ide.writeFile(path, "");
+      handleSelectFile(path);
+    },
+    [handleSelectFile, ide],
+  );
+
+  const handleRenameFile = useCallback(
+    async (from: string, to: string) => {
+      const result = await ide.renameFile(from, to);
+      if (result.exitCode !== 0) return;
+      closeEditorTab(from);
+      handleSelectFile(to);
+    },
+    [handleSelectFile, ide],
+  );
+
+  const handleDeleteFile = useCallback(
+    async (path: string) => {
+      const result = await ide.deleteFile(path);
+      if (result.exitCode !== 0) return;
+      closeEditorTab(path);
+      if (activePath === path) setSelectedPath(null);
+    },
+    [activePath, ide],
+  );
 
   const handleReset = useCallback(() => {
     clearProjectSource(session.sessionId);
@@ -298,6 +382,10 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
   const handleSaveFolder = useCallback(() => {
     void saveFolder();
   }, [saveFolder]);
+
+  const handleExportZip = useCallback(() => {
+    void ide.exportZip(session.name);
+  }, [ide, session.name]);
 
   const submissionLocked = submitLocked || assignment?.locked === true;
 
@@ -446,6 +534,9 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
         case "save-folder":
           handleSaveFolder();
           break;
+        case "export-zip":
+          handleExportZip();
+          break;
         case "reset-sandbox":
           reset();
           break;
@@ -480,15 +571,23 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
           break;
       }
     },
-    [checkpoint, handleBuild, handleChatTabChange, handleOpenFolder, handleSaveFolder, handleSelectFile, reset, tutorOnly],
+    [checkpoint, handleBuild, handleChatTabChange, handleExportZip, handleOpenFolder, handleSaveFolder, handleSelectFile, reset, tutorOnly],
   );
 
-  // Cmd/Ctrl+K — один обработчик на страницу: палитра работает из любой панели.
+  // Cmd/Ctrl+K — палитра, Ctrl/Cmd+Shift+F — поиск по проекту.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "k") return;
-      event.preventDefault();
-      setPaletteOpen((open) => !open);
+      if (!(event.metaKey || event.ctrlKey)) return;
+      const key = event.key.toLowerCase();
+      if (key === "k" && !event.shiftKey) {
+        event.preventDefault();
+        setPaletteOpen((open) => !open);
+        return;
+      }
+      if (key === "f" && event.shiftKey) {
+        event.preventDefault();
+        setSearchOpen(true);
+      }
     };
 
     window.addEventListener("keydown", onKeyDown);
@@ -593,8 +692,16 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
           attempt={chat.attempt}
           activePath={activePath}
           isBooting={isBooting}
-          editorReadOnly={isMobile}
+          editorReadOnly={false}
           onSelectFile={handleSelectFile}
+          onReveal={handleReveal}
+          reveal={reveal}
+          onOpenProjectSearch={() => setSearchOpen(true)}
+          onCreateFile={handleCreateFile}
+          onRenameFile={handleRenameFile}
+          onDeleteFile={handleDeleteFile}
+          onOpenPlan={() => setPlanOpen(true)}
+          planLabel={planLabel}
           onOpenPalette={() => setPaletteOpen(true)}
           onResetSession={handleReset}
           onSwitchToFull={() => saveWorkspaceMode("full")}
@@ -619,7 +726,8 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
         onShowPreview={handleShowPreview}
         onOpenFolder={handleOpenFolder}
         onSaveFolder={handleSaveFolder}
-        canSaveFolder={Boolean(ide.folderName)}
+        onExportZip={handleExportZip}
+        canSaveFolder={ide.files.length > 0}
         folderName={ide.folderName}
         onCheckpoint={() => void checkpoint("Чекпоинт из меню")}
         onOpenPalette={() => setPaletteOpen(true)}
@@ -646,7 +754,7 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
               aria-label="Левая панель"
               className="flex items-center gap-1 rounded-xl border border-border/60 p-1"
             >
-              {LEFT_TABS.map((tab) => (
+              {leftTabs.map((tab) => (
                 <button
                   key={tab.id}
                   type="button"
@@ -665,7 +773,7 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
               ))}
             </div>
 
-            {leftTab === "files" ? (
+            {(!tutorOnly && leftTab === "plan" ? "files" : leftTab) === "files" ? (
               <FileTreePane
                 files={ide.files}
                 activePath={activePath}
@@ -673,6 +781,16 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
                 onSelect={handleSelectFile}
                 onOpenFolder={handleOpenFolder}
                 onOpenPalette={() => setPaletteOpen(true)}
+                onCreateFile={handleCreateFile}
+                onRenameFile={handleRenameFile}
+                onDeleteFile={handleDeleteFile}
+              />
+            ) : (!tutorOnly && leftTab === "plan" ? "files" : leftTab) === "graph" ? (
+              <GraphPanel
+                files={ide.files}
+                activePath={activePath}
+                readFile={ide.readFile}
+                onSelect={handleSelectFile}
               />
             ) : (
               <div className="flex flex-col gap-3">
@@ -692,7 +810,7 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
                   onAsk={handleAskStep}
                 />
                 <SkeletonPanel
-                  skeletonText={session.skeletonText}
+                  skeletonText={liveSkeleton ?? session.skeletonText}
                   masks={session.masks}
                   policyMd={session.policyMd}
                   estimatedTokens={session.estimatedTokens}
@@ -746,7 +864,11 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
                 ide={ide}
                 activePath={activePath}
                 isBooting={isBooting}
-                readOnly={isMobile}
+                readOnly={false}
+                onSelectFile={handleSelectFile}
+                onReveal={handleReveal}
+                reveal={reveal}
+                onOpenProjectSearch={() => setSearchOpen(true)}
               />
             ) : (
               <PreviewPane
@@ -847,6 +969,16 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
 
       {planOpen ? (
         <PlanCanvas sessionId={session.sessionId} onClose={() => setPlanOpen(false)} />
+      ) : null}
+
+      {searchOpen ? (
+        <ProjectSearchPanel
+          files={ide.files}
+          readFile={ide.readFile}
+          writeFile={ide.writeFile}
+          onReveal={handleReveal}
+          onClose={() => setSearchOpen(false)}
+        />
       ) : null}
     </div>
   );

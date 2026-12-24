@@ -67,18 +67,17 @@ describe("applyPatchEntry", () => {
     expect(target.files["src/App.tsx"]).toBe("существующий код");
   });
 
-  it("возвращает search_too_large для SEARCH длиннее 20 строк", async () => {
-    const oversized = Array.from({ length: 21 }, (_, index) => `line ${index + 1}`).join("\n");
-    const target = createTarget({ "src/App.tsx": oversized });
+  it("применяет большой SEARCH без лимита строк", async () => {
+    const large = Array.from({ length: 40 }, (_, index) => `line ${index + 1}`).join("\n");
+    const target = createTarget({ "src/App.tsx": large });
 
     const outcome = await applyPatchEntry(target, "src/App.tsx", {
-      search: oversized,
+      search: large,
       replace: "short",
       explanation: "",
     });
 
-    expect(outcome.ok).toBe(false);
-    expect(outcome.error).toContain("search_too_large");
-    expect(target.files["src/App.tsx"]).toBe(oversized);
+    expect(outcome).toEqual({ ok: true });
+    expect(target.files["src/App.tsx"]).toBe("short");
   });
 });

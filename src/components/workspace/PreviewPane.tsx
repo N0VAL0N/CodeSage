@@ -1,9 +1,10 @@
 "use client";
 
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { Button } from "@/components/ui/button";
 import type { BrowserAgentApi, BrowserAgentPhase } from "@/hooks/use-browser-agent";
+import { cn } from "@/lib/utils";
 
 const PHASE_LABEL: Record<BrowserAgentPhase, string> = {
   idle: "Прогнать",
@@ -44,6 +45,16 @@ export function PreviewPane({
 }: PreviewPaneProps) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [scenario, setScenario] = useState("");
+  const [expanded, setExpanded] = useState(false);
+
+  useEffect(() => {
+    if (!expanded) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setExpanded(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [expanded]);
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -65,34 +76,52 @@ export function PreviewPane({
   }
 
   return (
-    <div className="flex min-h-[24rem] flex-1 flex-col gap-2">
+    <div
+      className={cn(
+        "flex min-h-[24rem] flex-1 flex-col gap-2",
+        expanded &&
+          "fixed inset-0 z-50 min-h-0 overflow-y-auto border border-border/60 bg-background p-3 shadow-2xl sm:p-5",
+      )}
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Предпросмотр</p>
-        <div className="flex items-center gap-1 rounded-lg border border-border/60 p-0.5">
-          {(["desktop", "mobile"] as const).map((mode) => (
-            <button
-              key={mode}
-              type="button"
-              onClick={() => agent.setDevice(mode)}
-              aria-pressed={agent.device === mode}
-              className={
-                agent.device === mode
-                  ? "rounded-md bg-foreground px-2 py-0.5 text-[10px] font-medium text-background"
-                  : "rounded-md px-2 py-0.5 text-[10px] text-muted-foreground hover:text-foreground"
-              }
-            >
-              {mode === "desktop" ? "Desktop" : "Mobile"}
-            </button>
-          ))}
+        <p className="text-[11px] uppercase tracking-wide text-muted-foreground">
+          Предпросмотр{expanded ? " · на весь экран" : ""}
+        </p>
+        <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1 rounded-lg border border-border/60 p-0.5">
+            {(["desktop", "mobile"] as const).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => agent.setDevice(mode)}
+                aria-pressed={agent.device === mode}
+                className={
+                  agent.device === mode
+                    ? "rounded-md bg-foreground px-2 py-0.5 text-[10px] font-medium text-background"
+                    : "rounded-md px-2 py-0.5 text-[10px] text-muted-foreground hover:text-foreground"
+                }
+              >
+                {mode === "desktop" ? "Desktop" : "Mobile"}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => setExpanded((value) => !value)}
+            aria-pressed={expanded}
+            className="rounded-lg border border-border/60 px-2 py-1 text-[10px] text-muted-foreground transition-colors hover:text-foreground"
+          >
+            {expanded ? "Свернуть" : "На весь экран"}
+          </button>
+          <button
+            type="button"
+            onClick={onBuild}
+            disabled={isBuilding}
+            className="text-[11px] text-muted-foreground underline-offset-4 hover:underline disabled:opacity-50"
+          >
+            {isBuilding ? "пересобираю…" : "пересобрать"}
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={onBuild}
-          disabled={isBuilding}
-          className="text-[11px] text-muted-foreground underline-offset-4 hover:underline disabled:opacity-50"
-        >
-          {isBuilding ? "пересобираю…" : "пересобрать"}
-        </button>
       </div>
 
       <iframe
@@ -101,7 +130,10 @@ export function PreviewPane({
         title="Предпросмотр проекта"
         sandbox="allow-scripts"
         onLoad={() => agent.attach(frameRef.current?.contentWindow ?? null, frameRef.current)}
-        className="min-h-[22rem] w-full flex-1 rounded-2xl border border-border/60 bg-background"
+        className={cn(
+          "w-full flex-1 rounded-2xl border border-border/60 bg-background",
+          expanded ? "min-h-[70dvh]" : "min-h-[22rem]",
+        )}
       />
 
       {scenarioEnabled ? (

@@ -19,6 +19,8 @@ import {
   loadWorkspace,
   saveWorkspace,
 } from "@/lib/ide/persistence";
+import { isProjectImportFormatPath } from "@/lib/core/formats";
+import { downloadProjectZip } from "@/lib/ide/zip-export";
 import type {
   CodeSageEngine,
   GitBranchInfo,
@@ -26,6 +28,7 @@ import type {
   GitFileStatus,
 } from "@/lib/ide/engine";
 import type { ProjectSourceFile } from "@/lib/client/project-source";
+import type { CodeSymbol } from "@/lib/ide/index/symbols";
 import type { CommandResult, IdeStatus } from "@/lib/ide/types";
 
 const IDLE_STATUS: IdeStatus = { isReady: false, isRunning: false, error: null };
@@ -253,12 +256,33 @@ export function useIdeEngine() {
     return { name: handle.name, loaded: entries.length, skipped: skipped.length };
   }, [appendLog, ensureEngine, persist, syncFiles]);
 
-  /** Запись правок обратно в папку: именно это делает воркспейс настоящим редактором. */
+  /**
+   * Запись правок обратно в папку.
+   *
+   * Если папка ещё не выбрана, а пользователь импортировал файлы или создал
+   * проект с нуля, предлагаем выбрать её прямо сейчас: иначе «Записать в папку»
+   * была бы навсегда выключена. Выбор идёт из обработчика клика, пока браузер
+   * ещё считает жест пользовательским.
+   */
   const saveFolder = useCallback(async (): Promise<FolderSaveResult | null> => {
-    const handle = folderRef.current;
-    if (!handle) {
-      appendLog("Папка не подключена: сначала «Открыть папку».");
+    if (!isFolderAccessSupported()) {
+      appendLog(
+        "Запись в папку доступна в Chromium (Chrome, Edge, Яндекс Браузер) на https или localhost. " +
+          "ZIP-выгрузка работает в любом браузере.",
+      );
       return null;
+    }
+
+    let handle = folderRef.current;
+    if (!handle) {
+      handle = await pickWorkspaceFolder();
+      if (!handle) {
+        appendLog("Запись в папку отменена: папка не выбрана.");
+        return null;
+      }
+      folderRef.current = handle;
+      setFolderName(handle.name);
+      await saveFolderHandle(handle);
     }
 
     if (!(await ensureFolderPermission(handle, "readwrite"))) {
@@ -267,7 +291,9 @@ export function useIdeEngine() {
     }
 
     const engine = await ensureEngine();
-    const files = Object.fromEntries(dump(engine).filter(([path]) => isWorkspacePath(path)));
+    const files = Object.fromEntries(
+      dump(engine).filter(([path]) => isWorkspacePath(path) && isProjectImportFormatPath(path)),
+    );
     const { written, failed } = await writeFolder(handle, files);
 
     appendLog(
@@ -277,6 +303,20 @@ export function useIdeEngine() {
 
     return { written: written.length, failed: failed.length };
   }, [appendLog, ensureEngine]);
+
+  /** ZIP-архив проекта: работает в любом браузере, секреты и служебные папки не попадают. */
+  const exportZip = useCallback(
+    async (projectName?: string): Promise<number> => {
+      const engine = await ensureEngine();
+      const files = Object.fromEntries(
+        dump(engine).filter(([path]) => isWorkspacePath(path) && isProjectImportFormatPath(path)),
+      );
+      const count = downloadProjectZip(projectName ?? folderName ?? "codesage", files);
+      appendLog(`ZIP готов: ${count} файлов скачано.`);
+      return count;
+    },
+    [appendLog, ensureEngine, folderName],
+  );
 
   const syncGit = useCallback(async (engine: CodeSageEngine) => {
     const [nextChanges, nextCommits, nextBranches] = await Promise.all([
@@ -417,6 +457,49 @@ export function useIdeEngine() {
     [ensureEngine, syncFiles],
   );
 
+  /** Переименование файла из проводника: VFS и git-панели обновляются сразу. */
+  const renameFile = useCallback(
+    async (from: string, to: string): Promise<CommandResult> => {
+      const engine = await ensureEngine();
+      const result = await engine.renameFile(from, to);
+      appendLog(`Файлы: ${result.output}`);
+      if (result.exitCode === 0) {
+        syncFiles(engine);
+        setRevision((value) => value + 1);
+        await syncGit(engine);
+        persist("переименование файла");
+      }
+      return result;
+    },
+    [appendLog, ensureEngine, persist, syncFiles, syncGit],
+  );
+
+  /** Удаление файла из проводника: агенту этот инструмент по-прежнему недоступен. */
+  const deleteFile = useCallback(
+    async (path: string): Promise<CommandResult> => {
+      const engine = await ensureEngine();
+      const result = await engine.deleteFile(path);
+      appendLog(`Файлы: ${result.output}`);
+      if (result.exitCode === 0) {
+        syncFiles(engine);
+        setRevision((value) => value + 1);
+        await syncGit(engine);
+        persist("удаление файла");
+      }
+      return result;
+    },
+    [appendLog, ensureEngine, persist, syncFiles, syncGit],
+  );
+
+  /** Определения символов для F12: тот же индекс, что у find_symbol, но без текста. */
+  const findSymbols = useCallback(
+    async (query: string): Promise<CodeSymbol[]> => {
+      const engine = await ensureEngine();
+      return engine.findSymbols(query);
+    },
+    [ensureEngine],
+  );
+
   const run = useCallback(
     async (command: string): Promise<CommandResult> => {
       const engine = await ensureEngine();
@@ -478,6 +561,7 @@ export function useIdeEngine() {
     persist,
     openFolder,
     saveFolder,
+    exportZip,
     checkpoint,
     autoCheckpoint,
     createBranch,
@@ -489,6 +573,9 @@ export function useIdeEngine() {
     setDomProbe,
     readFile,
     writeFile,
+    renameFile,
+    deleteFile,
+    findSymbols,
     run,
     buildPreview,
     reset,

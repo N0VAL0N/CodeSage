@@ -1,7 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { Code2, GitBranch, Home as HomeIcon } from "lucide-react";
 
 import { ChatMessages, type ChatItem } from "@/components/chat/ChatMessages";
@@ -15,6 +23,12 @@ import type { AgentChatApi } from "@/hooks/use-agent-chat";
 import type { BrowserAgentApi } from "@/hooks/use-browser-agent";
 import type { IdeEngineApi } from "@/hooks/use-ide-engine";
 import type { ChatMessage, MentorAttempt, MentorChatApi } from "@/hooks/use-mentor-chat";
+import {
+  getAgentSettingsSnapshot,
+  getServerAgentSettingsSnapshot,
+  saveAgentSettings,
+  subscribeAgentSettings,
+} from "@/lib/client/agent-settings";
 import type { ChatTab } from "@/lib/client/chat-tab";
 import type { ProjectSession } from "@/lib/client/session-storage";
 import { resetLayout } from "@/lib/client/workspace-layout";
@@ -150,6 +164,14 @@ interface MinimalWorkspaceProps {
   isBooting: boolean;
   editorReadOnly: boolean;
   onSelectFile: (path: string) => void;
+  onReveal?: (path: string, line: number) => void;
+  reveal?: import("@/components/workspace/EditorPane").EditorReveal | null;
+  onOpenProjectSearch?: () => void;
+  onCreateFile?: (path: string) => void | Promise<unknown>;
+  onRenameFile?: (from: string, to: string) => void | Promise<unknown>;
+  onDeleteFile?: (path: string) => void | Promise<unknown>;
+  onOpenPlan?: () => void;
+  planLabel?: string;
   onOpenPalette: () => void;
   onResetSession: () => void;
   onSwitchToFull: () => void;
@@ -192,6 +214,14 @@ export function MinimalWorkspace({
   isBooting,
   editorReadOnly,
   onSelectFile,
+  onReveal,
+  reveal,
+  onOpenProjectSearch,
+  onCreateFile,
+  onRenameFile,
+  onDeleteFile,
+  onOpenPlan,
+  planLabel,
   onOpenPalette,
   onResetSession,
   onSwitchToFull,
@@ -209,9 +239,15 @@ export function MinimalWorkspace({
     refreshGit,
     openFolder,
     saveFolder,
+    exportZip,
     checkpoint,
   } = ide;
 
+  const agentSettings = useSyncExternalStore(
+    subscribeAgentSettings,
+    getAgentSettingsSnapshot,
+    getServerAgentSettingsSnapshot,
+  );
   const [panelOpen, setPanelOpen] = useState(true);
   const [editorOpen, setEditorOpen] = useState(false);
   const [rightTab, setRightTab] = useState<RightTab>("changes");
@@ -273,9 +309,15 @@ export function MinimalWorkspace({
         },
         {
           id: "save-folder",
-          label: folderName ? `Записать в «${folderName}»` : "Записать в папку",
-          disabled: !folderName,
+          label: folderName ? `Записать в «${folderName}»` : "Записать в папку…",
+          hint: folderName ? undefined : "Chromium",
           onSelect: () => void saveFolder(),
+        },
+        {
+          id: "export-zip",
+          label: "Скачать ZIP",
+          hint: ".zip",
+          onSelect: () => void exportZip(session.name),
         },
         { id: "reset", label: "Другой проект…", onSelect: onResetSession },
       ],
@@ -444,6 +486,34 @@ export function MinimalWorkspace({
               только наставник
             </span>
           ) : null}
+          {!tutorOnly && onOpenPlan ? (
+            <button
+              type="button"
+              onClick={onOpenPlan}
+              title="План работы агента"
+              className="rounded-lg border border-border/60 px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
+            >
+              {planLabel ?? "План"}
+            </button>
+          ) : null}
+          {!tutorOnly ? (
+            <button
+              type="button"
+              aria-pressed={agentSettings.autonomous}
+              onClick={() =>
+                saveAgentSettings({ autonomous: !agentSettings.autonomous })
+              }
+              title="Автономный режим: агент проходит все шаги плана за один запуск"
+              className={cn(
+                "hidden rounded-lg border border-border/60 px-2.5 py-1 text-xs transition-colors sm:inline",
+                agentSettings.autonomous
+                  ? "bg-foreground text-background"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              Автономно
+            </button>
+          ) : null}
           <button
             type="button"
             aria-pressed={panelOpen}
@@ -470,6 +540,12 @@ export function MinimalWorkspace({
             isBooting={isBooting}
             readOnly={editorReadOnly}
             onSelectFile={onSelectFile}
+            onReveal={onReveal}
+            reveal={reveal}
+            onOpenProjectSearch={onOpenProjectSearch}
+            onCreateFile={onCreateFile}
+            onRenameFile={onRenameFile}
+            onDeleteFile={onDeleteFile}
             onOpenPalette={onOpenPalette}
             onClose={() => setEditorOpen(false)}
           />

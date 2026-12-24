@@ -3,7 +3,7 @@
 import { useCallback, useState, type FormEvent } from "react";
 import { Check, ChevronDown, GitBranch, Plus, X } from "lucide-react";
 
-import { EditorPane } from "@/components/workspace/EditorPane";
+import { EditorPane, type EditorReveal } from "@/components/workspace/EditorPane";
 import { FileTreePane } from "@/components/workspace/FileTreePane";
 import type { IdeEngineApi } from "@/hooks/use-ide-engine";
 import { cn } from "@/lib/utils";
@@ -14,6 +14,12 @@ interface MinimalEditorDockProps {
   isBooting: boolean;
   readOnly: boolean;
   onSelectFile: (path: string) => void;
+  onReveal?: (path: string, line: number) => void;
+  reveal?: EditorReveal | null;
+  onOpenProjectSearch?: () => void;
+  onCreateFile?: (path: string) => void | Promise<unknown>;
+  onRenameFile?: (from: string, to: string) => void | Promise<unknown>;
+  onDeleteFile?: (path: string) => void | Promise<unknown>;
   onOpenPalette: () => void;
   onClose: () => void;
 }
@@ -29,6 +35,12 @@ export function MinimalEditorDock({
   isBooting,
   readOnly,
   onSelectFile,
+  onReveal,
+  reveal,
+  onOpenProjectSearch,
+  onCreateFile,
+  onRenameFile,
+  onDeleteFile,
   onOpenPalette,
   onClose,
 }: MinimalEditorDockProps) {
@@ -175,6 +187,9 @@ export function MinimalEditorDock({
             onSelect={onSelectFile}
             onOpenFolder={() => void openFolder()}
             onOpenPalette={onOpenPalette}
+            onCreateFile={onCreateFile}
+            onRenameFile={onRenameFile}
+            onDeleteFile={onDeleteFile}
           />
         </div>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto p-2">
@@ -183,6 +198,10 @@ export function MinimalEditorDock({
             activePath={activePath}
             isBooting={isBooting}
             readOnly={readOnly}
+            onSelectFile={onSelectFile}
+            onReveal={onReveal}
+            reveal={reveal}
+            onOpenProjectSearch={onOpenProjectSearch}
           />
         </div>
       </div>

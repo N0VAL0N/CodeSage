@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { Pencil, Plus, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -13,6 +14,17 @@ interface FileTreePaneProps {
   onSelect: (path: string) => void;
   onOpenFolder: () => void;
   onOpenPalette: () => void;
+  /** Файловые операции редактора; агенту удаление и переименование недоступны. */
+  onCreateFile?: (path: string) => void | Promise<unknown>;
+  onRenameFile?: (from: string, to: string) => void | Promise<unknown>;
+  onDeleteFile?: (path: string) => void | Promise<unknown>;
+}
+
+function normalizeNewPath(raw: string, basePath: string): string {
+  const clean = raw.trim().replace(/\\/g, "/").replace(/^\/+/, '');
+  if (!clean || clean.split('/').includes('..')) return '';
+  if (clean.includes('/') || !basePath.includes('/')) return clean;
+  return `${basePath.slice(0, basePath.lastIndexOf('/'))}/${clean}`;
 }
 
 /**
@@ -26,14 +38,58 @@ export function FileTreePane({
   onSelect,
   onOpenFolder,
   onOpenPalette,
+  onCreateFile,
+  onRenameFile,
+  onDeleteFile,
 }: FileTreePaneProps) {
   const [query, setQuery] = useState("");
+  const [notice, setNotice] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
     if (!needle) return files;
     return files.filter((path) => path.toLowerCase().includes(needle));
   }, [files, query]);
+
+  const handleCreate = () => {
+    const raw = window.prompt("Путь нового файла", activePath ? activePath.replace(/[^/]+$/, "new.ts") : "src/new.ts");
+    if (!raw) return;
+    const path = normalizeNewPath(raw, activePath);
+    if (!path) {
+      setNotice("Некорректный путь файла.");
+      return;
+    }
+    if (files.includes(path)) {
+      setNotice(`Файл ${path} уже существует.`);
+      return;
+    }
+    setNotice(null);
+    void onCreateFile?.(path);
+  };
+
+  const handleRename = () => {
+    if (!activePath) return;
+    const raw = window.prompt("Новое имя или путь файла", activePath);
+    if (!raw || raw.trim() === activePath) return;
+    const target = normalizeNewPath(raw, activePath);
+    if (!target || target === activePath) {
+      setNotice("Некорректный путь файла.");
+      return;
+    }
+    if (files.includes(target)) {
+      setNotice(`Файл ${target} уже существует.`);
+      return;
+    }
+    setNotice(null);
+    void onRenameFile?.(activePath, target);
+  };
+
+  const handleDelete = () => {
+    if (!activePath) return;
+    if (!window.confirm(`Удалить ${activePath}? Файл можно вернуть откатом чекпоинта.`)) return;
+    setNotice(null);
+    void onDeleteFile?.(activePath);
+  };
 
   return (
     <section className="flex min-h-0 flex-1 flex-col rounded-2xl border border-border/60">
@@ -44,15 +100,54 @@ export function FileTreePane({
             {files.length > 0 ? files.length : ""}
           </span>
         </h2>
-        <button
-          type="button"
-          onClick={onOpenPalette}
-          className="rounded-md border border-border/60 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground transition-colors hover:text-foreground"
-          title="Палитра команд"
-        >
-          ⌘K
-        </button>
+        <div className="flex items-center gap-1">
+          {onCreateFile ? (
+            <button
+              type="button"
+              onClick={handleCreate}
+              aria-label="Создать файл"
+              title="Создать файл"
+              className="flex size-6 items-center justify-center rounded-md border border-border/60 text-muted-foreground transition-colors hover:text-foreground"
+            >
+              <Plus className="size-3" aria-hidden="true" />
+            </button>
+          ) : null}
+          {onRenameFile ? (
+            <button
+              type="button"
+              onClick={handleRename}
+              disabled={!activePath}
+              aria-label="Переименовать файл"
+              title="Переименовать активный файл"
+              className="flex size-6 items-center justify-center rounded-md border border-border/60 text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
+            >
+              <Pencil className="size-3" aria-hidden="true" />
+            </button>
+          ) : null}
+          {onDeleteFile ? (
+            <button
+              type="button"
+              onClick={handleDelete}
+              disabled={!activePath}
+              aria-label="Удалить файл"
+              title="Удалить активный файл"
+              className="flex size-6 items-center justify-center rounded-md border border-border/60 text-muted-foreground transition-colors hover:text-destructive disabled:opacity-40"
+            >
+              <Trash2 className="size-3" aria-hidden="true" />
+            </button>
+          ) : null}
+          <button
+            type="button"
+            onClick={onOpenPalette}
+            className="rounded-md border border-border/60 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground transition-colors hover:text-foreground"
+            title="Палитра команд"
+          >
+            ⌘K
+          </button>
+        </div>
       </div>
+
+      {notice ? <p role="status" className="border-b border-border/60 px-3 py-1.5 text-[11px] leading-4 text-muted-foreground">{notice}</p> : null}
 
       {files.length > 0 ? (
         <div className="border-b border-border/60 px-3 py-2">

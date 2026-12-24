@@ -18,6 +18,7 @@ export const ACTION_COMMANDS: readonly Command[] = [
   { id: "checkpoint", title: "Сделать git-чекпоинт", group: "История" },
   { id: "open-folder", title: "Открыть папку на диске", group: "Файлы" },
   { id: "save-folder", title: "Записать правки в папку", group: "Файлы" },
+  { id: "export-zip", title: "Скачать проект ZIP-архивом", group: "Файлы" },
   { id: "reset-sandbox", title: "Сбросить песочницу и снимок", group: "Песочница" },
   { id: "pane-files", title: "Показать файлы", group: "Панели" },
   { id: "pane-code", title: "Показать редактор", group: "Панели" },

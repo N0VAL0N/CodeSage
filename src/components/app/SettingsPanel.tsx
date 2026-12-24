@@ -23,6 +23,14 @@ import {
   subscribeProjects,
 } from "@/lib/client/projects";
 import { resetLearningProgress } from "@/lib/client/progress";
+import {
+  getEditorSettingsSnapshot,
+  getServerEditorSettingsSnapshot,
+  saveEditorSettings,
+  subscribeEditorSettings,
+  type EditorSettings,
+  type EditorThemeMode,
+} from "@/lib/client/editor-settings";
 import { clearProjectSession } from "@/lib/client/session-storage";
 import { getServerThemeSnapshot, getThemeSnapshot, setTheme, subscribeTheme } from "@/lib/client/theme";
 import { resetLayout } from "@/lib/client/workspace-layout";
@@ -93,6 +101,11 @@ export function SettingsPanel() {
     subscribeAgentSettings,
     getAgentSettingsSnapshot,
     getServerAgentSettingsSnapshot,
+  );
+  const editorSettings = useSyncExternalStore(
+    subscribeEditorSettings,
+    getEditorSettingsSnapshot,
+    getServerEditorSettingsSnapshot,
   );
   const projects = useSyncExternalStore(subscribeProjects, getProjectsSnapshot, getServerProjectsSnapshot);
 
@@ -273,6 +286,94 @@ export function SettingsPanel() {
               {option.label}
             </Button>
           ))}
+        </div>
+      </section>
+
+      <section className={CARD}>
+        <p className="text-sm font-medium">Редактор кода</p>
+        <p className="mt-1 text-xs leading-5 text-muted-foreground">
+          Шрифт, отступы, перенос строк, minimap, тема Monaco и автосохранение снимка.
+          Хранятся на этом устройстве в localStorage под ключом editor-settings.
+        </p>
+        <div className="mt-4 grid gap-4 sm:grid-cols-2">
+          <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+            Размер шрифта
+            <select
+              value={editorSettings.fontSize}
+              onChange={(event) =>
+                saveEditorSettings({ fontSize: Number(event.target.value) } as Partial<EditorSettings>)
+              }
+              className="rounded-lg border border-border/60 bg-background px-2 py-1.5 text-xs text-foreground"
+            >
+              {[11, 12, 13, 14, 16, 18, 20].map((size) => (
+                <option key={size} value={size}>
+                  {size} px
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+            Отступ таба
+            <select
+              value={editorSettings.tabSize}
+              onChange={(event) =>
+                saveEditorSettings({ tabSize: Number(event.target.value) } as Partial<EditorSettings>)
+              }
+              className="rounded-lg border border-border/60 bg-background px-2 py-1.5 text-xs text-foreground"
+            >
+              {[2, 4, 8].map((size) => (
+                <option key={size} value={size}>
+                  {size} пробела
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <div className="mt-4 flex flex-wrap gap-2">
+          {(
+            [
+              { key: "wordWrap", label: "Перенос строк" },
+              { key: "minimap", label: "Minimap" },
+              { key: "autoSave", label: "Автосохранение снимка" },
+            ] as const
+          ).map((option) => {
+            const enabled = editorSettings[option.key];
+            return (
+              <Button
+                key={option.key}
+                size="sm"
+                variant={enabled ? "default" : "outline"}
+                aria-pressed={enabled}
+                onClick={() =>
+                  saveEditorSettings({ [option.key]: !enabled } as Partial<EditorSettings>)
+                }
+              >
+                {option.label}: {enabled ? "вкл" : "выкл"}
+              </Button>
+            );
+          })}
+        </div>
+        <div className="mt-4">
+          <p className="text-xs text-muted-foreground">Тема редактора</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {(
+              [
+                { value: "auto", label: "Как интерфейс" },
+                { value: "light", label: "Светлая" },
+                { value: "dark", label: "Тёмная" },
+              ] as const satisfies ReadonlyArray<{ value: EditorThemeMode; label: string }>
+            ).map((option) => (
+              <Button
+                key={option.value}
+                size="sm"
+                variant={editorSettings.theme === option.value ? "default" : "outline"}
+                aria-pressed={editorSettings.theme === option.value}
+                onClick={() => saveEditorSettings({ theme: option.value })}
+              >
+                {option.label}
+              </Button>
+            ))}
+          </div>
         </div>
       </section>
 
