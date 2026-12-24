@@ -16,6 +16,8 @@ const eslintConfig = defineConfig([
     "public/wasm/**",
     "public/esbuild/**",
     "public/monaco/**",
+    // Временная папка с исходником нового лендинга: не часть приложения.
+    "codesage-site/**",
   ]),
 ]);
 

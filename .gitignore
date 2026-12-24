@@ -46,3 +46,6 @@ next-env.d.ts
 /public/wasm/
 /public/esbuild/
 /public/monaco/
+
+# временный исходник альтернативного лендинга (не часть приложения)
+/codesage-site/
