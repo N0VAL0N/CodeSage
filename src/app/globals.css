@@ -48,6 +48,16 @@
   --radius-2xl: calc(var(--radius) * 1.8);
   --radius-3xl: calc(var(--radius) * 2.2);
   --radius-4xl: calc(var(--radius) * 2.6);
+  /* Вариант лендинга /landing: тёмная маркетинговая палитра с префиксом lp-,
+     чтобы не пересекаться с токенами shadcn (muted/panel/line). */
+  --color-lp-ink: #05070d;
+  --color-lp-panel: #0b1220;
+  --color-lp-line: #16233c;
+  --color-lp-brand: #2f81f7;
+  --color-lp-brand-glow: #38bdf8;
+  --color-lp-brand-deep: #1d4ed8;
+  --color-lp-fg: #e6edf7;
+  --color-lp-muted: #8b98ab;
 }
 
 :root {
@@ -143,5 +153,48 @@
   }
   html {
     @apply font-sans;
+  }
+}
+
+/* Стили дополнительного варианта лендинга (/landing). Всё под .landing-v2,
+   чтобы классы .card/.btn-primary/.eyebrow не конфликтовали с UI приложения. */
+@layer components {
+  .landing-v2 {
+    color-scheme: dark;
+  }
+  .landing-v2 .card {
+    @apply rounded-2xl border border-lp-line bg-lp-panel/70 p-6 transition-colors hover:border-lp-brand/40;
+  }
+  .landing-v2 .btn-primary {
+    @apply inline-flex items-center justify-center rounded-lg bg-lp-brand px-5 py-3 text-sm font-semibold text-white shadow-[0_0_24px_rgba(47,129,247,.45)] transition-colors hover:bg-lp-brand-deep;
+  }
+  .landing-v2 .btn-ghost {
+    @apply inline-flex items-center justify-center rounded-lg border border-lp-line px-5 py-3 text-sm font-semibold text-lp-fg transition-colors hover:border-lp-brand/60;
+  }
+  .landing-v2 .eyebrow {
+    @apply font-mono text-xs uppercase tracking-[.2em] text-lp-brand-glow;
+  }
+  .landing-v2 .h2 {
+    @apply text-3xl font-bold tracking-tight md:text-4xl;
+  }
+  .landing-v2 .lead {
+    @apply mt-4 max-w-2xl leading-relaxed text-lp-muted;
+  }
+  .landing-v2 .glow-bg {
+    background-image: url("/images/bg-grid.png");
+    background-size: cover;
+    background-position: center;
+  }
+  .landing-v2 table {
+    @apply w-full text-sm;
+  }
+  .landing-v2 th {
+    @apply border-b border-lp-line px-4 py-3 text-left font-mono text-[11px] uppercase tracking-wider text-lp-muted;
+  }
+  .landing-v2 td {
+    @apply border-b border-lp-line/60 px-4 py-3 text-lp-fg/90;
+  }
+  .landing-v2 td:first-child {
+    @apply font-medium;
   }
 }
