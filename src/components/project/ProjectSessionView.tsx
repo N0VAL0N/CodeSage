@@ -719,6 +719,7 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
         planLabel={planLabel}
         sessionName={session.name}
         sessionMeta={`${session.files} файлов · ~${session.estimatedTokens} токенов`}
+        sessionTitle={`Сессия ${session.sessionId.slice(0, 8)} · ${session.files} файлов · префикс ~${session.estimatedTokens} токенов · ${(session.totalBytes / 1024).toFixed(0)} КБ прочитано локально`}
         status={buildStatus}
         statusError={Boolean(ide.status.error)}
         isBuilding={ide.isBuilding}
@@ -734,12 +735,6 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
         onResetLayout={resetLayout}
         onReset={handleReset}
       />
-
-      <p className="mt-1 truncate font-mono text-[10px] text-muted-foreground">
-        сессия {session.sessionId.slice(0, 8)} · {session.files} файлов · префикс ~
-        {session.estimatedTokens} токенов · {(session.totalBytes / 1024).toFixed(0)} КБ прочитано
-        локально
-      </p>
 
       {sessionBanners}
 
@@ -777,6 +772,7 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
               <FileTreePane
                 files={ide.files}
                 activePath={activePath}
+                changes={ide.changes}
                 isBooting={isBooting}
                 onSelect={handleSelectFile}
                 onOpenFolder={handleOpenFolder}

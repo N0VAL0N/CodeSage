@@ -10,7 +10,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { Code2, GitBranch, Home as HomeIcon } from "lucide-react";
+import { Code2, GitBranch, Home as HomeIcon, ListChecks, Sparkles, Zap } from "lucide-react";
 
 import { ChatMessages, type ChatItem } from "@/components/chat/ChatMessages";
 import { DiffCard } from "@/components/project/DiffCard";
@@ -43,6 +43,46 @@ const RIGHT_TABS: ReadonlyArray<{ id: RightTab; label: string }> = [
   { id: "browser", label: "Браузер" },
   { id: "changes", label: "Изменения" },
 ];
+
+const QUICK_ACTIONS: Record<
+  "agent" | "mentor",
+  ReadonlyArray<{ title: string; hint: string; prompt: string }>
+> = {
+  agent: [
+    {
+      title: "Разобрать проект",
+      hint: "структура и первый шаг",
+      prompt: "Разбери структуру проекта и предложи первый шаг.",
+    },
+    {
+      title: "Найти баг",
+      hint: "в активном файле",
+      prompt: "Проверь активный файл на потенциальные баги и предложи минимальную правку.",
+    },
+    {
+      title: "Обновить README",
+      hint: "описание и запуск",
+      prompt: "Обнови README: коротко опиши проект и как его запустить.",
+    },
+  ],
+  mentor: [
+    {
+      title: "Объяснить файл",
+      hint: "что он делает",
+      prompt: "Объясни, что делает активный файл, и задай мне вопрос на понимание.",
+    },
+    {
+      title: "С чего начать",
+      hint: "план разбора",
+      prompt: "С чего начать разбор проекта? Предложи первые шаги.",
+    },
+    {
+      title: "Проверить решение",
+      hint: "вопросы и подсказки",
+      prompt: "Проверь моё решение и задай наводящий вопрос вместо готового ответа.",
+    },
+  ],
+};
 
 const STATE_MARK: Record<GitFileStatus["state"], string> = {
   added: "A",
@@ -491,8 +531,9 @@ export function MinimalWorkspace({
               type="button"
               onClick={onOpenPlan}
               title="План работы агента"
-              className="rounded-lg border border-border/60 px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-primary/40 bg-primary/10 px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-primary/15"
             >
+              <ListChecks className="size-3.5" aria-hidden="true" />
               {planLabel ?? "План"}
             </button>
           ) : null}
@@ -505,12 +546,13 @@ export function MinimalWorkspace({
               }
               title="Автономный режим: агент проходит все шаги плана за один запуск"
               className={cn(
-                "hidden rounded-lg border border-border/60 px-2.5 py-1 text-xs transition-colors sm:inline",
+                "hidden items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors sm:inline-flex",
                 agentSettings.autonomous
-                  ? "bg-foreground text-background"
-                  : "text-muted-foreground hover:text-foreground",
+                  ? "border-primary bg-primary text-primary-foreground"
+                  : "border-primary/40 bg-primary/10 text-foreground hover:bg-primary/15",
               )}
             >
+              <Zap className="size-3.5" aria-hidden="true" />
               Автономно
             </button>
           ) : null}
@@ -607,7 +649,30 @@ export function MinimalWorkspace({
                 ) : null}
               </div>
             ) : (
-              <div className="min-h-0 flex-1" />
+              <div className="mt-6 flex min-h-0 w-full max-w-4xl flex-1 flex-col items-center justify-center">
+                <p className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+                  Быстрый старт
+                </p>
+                <div className="mt-3 grid w-full gap-2 sm:grid-cols-3">
+                  {QUICK_ACTIONS[isAgentMode ? "agent" : "mentor"].map((action) => (
+                    <button
+                      key={action.title}
+                      type="button"
+                      onClick={() => setDraft(action.prompt)}
+                      title={action.prompt}
+                      className="rounded-xl border border-border/60 bg-background p-3 text-left transition-colors hover:border-primary/40 hover:bg-muted/50"
+                    >
+                      <span className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                        <Sparkles className="size-3.5 text-primary" aria-hidden="true" />
+                        {action.title}
+                      </span>
+                      <span className="mt-1 block text-[11px] leading-5 text-muted-foreground">
+                        {action.hint}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
             )}
 
             <div className="mt-4 w-full max-w-3xl shrink-0">
@@ -690,7 +755,7 @@ export function MinimalWorkspace({
 
             <div className="min-h-0 flex-1 overflow-y-auto p-3">
               {rightTab === "terminal" ? (
-                <TerminalPane logs={logs} onRun={run} defaultOpen />
+                <TerminalPane logs={logs} onRun={run} defaultOpen={logs.length > 0} />
               ) : null}
 
               {rightTab === "browser" ? (

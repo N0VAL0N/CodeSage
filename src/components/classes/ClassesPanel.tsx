@@ -2,9 +2,11 @@
 
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
+import { Check, Copy, GraduationCap, KeyRound, LogIn, Plus, User, Users } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { fetchClasses, type ClassSummary } from "@/lib/client/classes";
+import { cn } from "@/lib/utils";
 
 /**
  * Классы на главной: список групп и два действия — создать и войти по коду.
@@ -25,6 +27,27 @@ const ROLE_LABEL: Record<ClassSummary["role"], string> = {
   student: "Студент",
 };
 
+/** Сколько держать подпись «Скопирован» на кнопке кода приглашения. */
+const COPY_FEEDBACK_MS = 1500;
+
+function RoleBadge({ role }: { role: ClassSummary["role"] }) {
+  const Icon = role === "teacher" ? GraduationCap : User;
+
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium",
+        role === "teacher"
+          ? "border-primary/30 bg-primary/10 text-primary"
+          : "border-border/60 bg-muted text-muted-foreground",
+      )}
+    >
+      <Icon className="size-3" aria-hidden="true" />
+      {ROLE_LABEL[role]}
+    </span>
+  );
+}
+
 export function ClassesPanel() {
   const [classes, setClasses] = useState<ClassSummary[]>([]);
   const [state, setState] = useState<LoadState>("loading");
@@ -33,6 +56,17 @@ export function ClassesPanel() {
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
+  const [copiedCode, setCopiedCode] = useState<string | null>(null);
+
+  function copyInviteCode(value: string) {
+    if (typeof navigator === "undefined" || !navigator.clipboard) return;
+    void navigator.clipboard.writeText(value).then(() => {
+      setCopiedCode(value);
+      window.setTimeout(() => {
+        setCopiedCode((current) => (current === value ? null : current));
+      }, COPY_FEEDBACK_MS);
+    });
+  }
 
   // setState — только в колбэке промиса: синхронный setState в эффекте даёт
   // каскадный рендер, и правило `react-hooks/set-state-in-effect` это ловит.
@@ -154,27 +188,56 @@ export function ClassesPanel() {
       ) : null}
 
       {classes.length > 0 ? (
-        <ul className="flex flex-col gap-2">
+        <ul className="grid gap-3 md:grid-cols-2">
           {classes.map((item) => (
-            <li key={item.id} className="rounded-xl border border-border/60 p-3">
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <Link
-                  href={`/classes/${item.id}`}
-                  className="font-medium underline-offset-4 hover:underline"
-                >
-                  {item.name}
-                </Link>
-                <p className="text-xs text-muted-foreground">
-                  {ROLE_LABEL[item.role]} · участников: {item.members}
-                </p>
+            <li
+              key={item.id}
+              className="rounded-2xl border border-border/60 p-4 transition-colors hover:border-border"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Link
+                      href={`/classes/${item.id}`}
+                      className="truncate text-base font-semibold underline-offset-4 hover:underline"
+                    >
+                      {item.name}
+                    </Link>
+                    <RoleBadge role={item.role} />
+                  </div>
+                  {item.description ? (
+                    <p className="mt-1 text-sm text-muted-foreground">{item.description}</p>
+                  ) : null}
+                </div>
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border/60 px-2 py-0.5 text-[11px] text-muted-foreground">
+                  <Users className="size-3" aria-hidden="true" />
+                  {item.members}
+                </span>
               </div>
-              {item.description ? (
-                <p className="mt-1 text-sm text-muted-foreground">{item.description}</p>
-              ) : null}
-              <p className="mt-2 text-xs text-muted-foreground">
-                Код: <span className="font-mono text-foreground">{item.inviteCode}</span>
-              </p>
-              <div className="mt-2 flex flex-wrap gap-3 text-xs">
+
+              <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-border/60 bg-muted/40 px-3 py-2">
+                <KeyRound className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <span className="text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
+                  Код
+                </span>
+                <span className="font-mono text-lg font-semibold tracking-[0.2em] text-foreground">
+                  {item.inviteCode}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => copyInviteCode(item.inviteCode)}
+                  className="ml-auto inline-flex items-center gap-1 rounded-lg border border-border/60 bg-background px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+                >
+                  {copiedCode === item.inviteCode ? (
+                    <Check className="size-3 text-success" aria-hidden="true" />
+                  ) : (
+                    <Copy className="size-3" aria-hidden="true" />
+                  )}
+                  {copiedCode === item.inviteCode ? "Скопирован" : "Копировать"}
+                </button>
+              </div>
+
+              <div className="mt-3 flex flex-wrap gap-3 text-xs">
                 <Link
                   href={`/classes/${item.id}`}
                   className="text-foreground underline underline-offset-4"
@@ -209,10 +272,27 @@ export function ClassesPanel() {
         </ul>
       ) : null}
 
-      <div className="grid gap-4 md:grid-cols-2">
-        <form onSubmit={handleCreate} className="flex flex-col gap-2 rounded-xl border border-border/60 p-4">
-          <label htmlFor="class-name" className="text-sm font-medium">
-            Создать класс
+      <div className="grid gap-3 md:grid-cols-2">
+        <form
+          onSubmit={handleCreate}
+          className="flex flex-col gap-3 rounded-2xl border border-border/60 p-4"
+        >
+          <div className="flex items-start gap-3">
+            <span
+              aria-hidden="true"
+              className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary"
+            >
+              <Plus className="size-4" />
+            </span>
+            <div>
+              <p className="text-sm font-semibold">Новый класс</p>
+              <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
+                Создайте группу и получите код приглашения.
+              </p>
+            </div>
+          </div>
+          <label htmlFor="class-name" className="sr-only">
+            Название класса
           </label>
           <input
             id="class-name"
@@ -223,14 +303,32 @@ export function ClassesPanel() {
             required
             className={FIELD}
           />
-          <Button type="submit" size="sm" disabled={busy || name.trim().length === 0}>
-            Создать
+          <Button type="submit" disabled={busy || name.trim().length === 0}>
+            <Plus aria-hidden="true" />
+            Создать класс
           </Button>
         </form>
 
-        <form onSubmit={handleJoin} className="flex flex-col gap-2 rounded-xl border border-border/60 p-4">
-          <label htmlFor="class-code" className="text-sm font-medium">
-            Войти по коду
+        <form
+          onSubmit={handleJoin}
+          className="flex flex-col gap-3 rounded-2xl border border-border/60 p-4"
+        >
+          <div className="flex items-start gap-3">
+            <span
+              aria-hidden="true"
+              className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-border/60 bg-muted text-foreground"
+            >
+              <LogIn className="size-4" />
+            </span>
+            <div>
+              <p className="text-sm font-semibold">Войти по коду</p>
+              <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
+                Введите 8-символьный код преподавателя.
+              </p>
+            </div>
+          </div>
+          <label htmlFor="class-code" className="sr-only">
+            Код приглашения
           </label>
           <input
             id="class-code"
@@ -239,10 +337,15 @@ export function ClassesPanel() {
             placeholder="ABCD2345"
             autoComplete="off"
             spellCheck={false}
-            className={`${FIELD} font-mono uppercase`}
+            className={`${FIELD} text-center font-mono text-lg uppercase tracking-[0.25em]`}
           />
-          <Button type="submit" variant="outline" size="sm" disabled={busy || code.trim().length === 0}>
-            Войти
+          <Button
+            type="submit"
+            variant="outline"
+            disabled={busy || code.trim().length === 0}
+          >
+            <LogIn aria-hidden="true" />
+            Войти в класс
           </Button>
         </form>
       </div>

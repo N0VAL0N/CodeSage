@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ListChecks } from "lucide-react";
 
 import { CONTOURS, getProfile, type ContourId } from "@/lib/core/profiles";
 import { cn } from "@/lib/utils";
@@ -33,6 +34,8 @@ interface WorkspaceMenuBarProps {
   planLabel: string;
   sessionName: string;
   sessionMeta: string;
+  /** Подробности сессии (id, префикс, объём) — только в подсказке, не в шапке. */
+  sessionTitle?: string;
   status: string;
   statusError: boolean;
   isBuilding: boolean;
@@ -66,6 +69,7 @@ export function WorkspaceMenuBar({
   planLabel,
   sessionName,
   sessionMeta,
+  sessionTitle,
   status,
   statusError,
   isBuilding,
@@ -248,7 +252,10 @@ export function WorkspaceMenuBar({
       ))}
 
       <span className="ml-auto flex min-w-0 items-center gap-2 pl-2">
-        <span className="hidden max-w-[14rem] truncate text-[11px] text-muted-foreground sm:block">
+        <span
+          className="hidden max-w-[14rem] truncate text-[11px] text-muted-foreground sm:block"
+          title={sessionTitle ?? `${sessionName} · ${sessionMeta}`}
+        >
           {sessionName} · {sessionMeta}
         </span>
         <span
@@ -265,8 +272,9 @@ export function WorkspaceMenuBar({
           type="button"
           onClick={onTogglePlan}
           title="План работы агента"
-          className="rounded-md border border-border/60 px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-primary/40 bg-primary/10 px-2.5 py-1 text-[11px] font-medium text-foreground transition-colors hover:bg-primary/15"
         >
+          <ListChecks className="size-3.5" aria-hidden="true" />
           {planLabel}
         </button>
         <button

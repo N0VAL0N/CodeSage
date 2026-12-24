@@ -183,6 +183,7 @@ export function MinimalEditorDock({
           <FileTreePane
             files={files}
             activePath={activePath}
+            changes={ide.changes}
             isBooting={isBooting}
             onSelect={onSelectFile}
             onOpenFolder={() => void openFolder()}

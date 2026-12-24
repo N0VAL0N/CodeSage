@@ -1,12 +1,21 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { Flame, Sparkles } from "lucide-react";
 
 import { ProjectsPanel } from "@/components/app/ProjectsPanel";
 import { ClassesPanel } from "@/components/classes/ClassesPanel";
 import { buttonVariants } from "@/components/ui/button";
+import { budgetPlanFromDb, planLabel as billingPlanLabel } from "@/lib/billing/plan";
 import { fetchMe, type MeResponse } from "@/lib/client/auth";
+import {
+  getLearningSnapshot,
+  getServerLearningSnapshot,
+  hydrateLearningProgress,
+  subscribeLearning,
+} from "@/lib/client/progress";
+import { levelFromXp, routeProgress, xpIntoLevel, XP_PER_LEVEL } from "@/lib/core/plan/progress";
 import { cn } from "@/lib/utils";
 
 /**
@@ -17,8 +26,31 @@ import { cn } from "@/lib/utils";
 
 const DAILY_TOKENS = "100k";
 
+function initials(name: string): string {
+  const clean = name.trim();
+  if (!clean) return "?";
+  const parts = clean.split(/\s+/).filter(Boolean);
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+}
+
+function planBadgeClass(plan: string): string {
+  if (plan === "Pro") return "border-primary/30 bg-primary/10 text-primary";
+  if (plan === "Generator") return "border-violet-500/30 bg-violet-500/10 text-violet-600 dark:text-violet-400";
+  return "border-border/60 bg-muted text-muted-foreground";
+}
+
 export function HomeScreen() {
   const [me, setMe] = useState<MeResponse | null>(null);
+  const progress = useSyncExternalStore(
+    subscribeLearning,
+    getLearningSnapshot,
+    getServerLearningSnapshot,
+  );
+
+  useEffect(() => {
+    hydrateLearningProgress();
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -37,6 +69,12 @@ export function HomeScreen() {
   }, []);
 
   const greeting = me?.user?.name?.trim() || me?.user?.email;
+  const displayName = greeting || "Гость";
+  const planName = me?.user ? billingPlanLabel(budgetPlanFromDb(me.user.plan)) : "Гость";
+  const level = levelFromXp(progress.xp);
+  const intoLevel = xpIntoLevel(progress.xp);
+  const route = routeProgress(progress);
+  const xpPercent = Math.min(100, Math.round((intoLevel / XP_PER_LEVEL) * 100));
 
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-8">
@@ -76,7 +114,7 @@ export function HomeScreen() {
       ) : null}
 
       <section className="flex flex-col gap-3">
-        <ProjectsPanel limit={4} />
+        <ProjectsPanel limit={4} layout="grid" />
         <div className="flex flex-wrap items-center gap-3">
           <Link
             href="/project/new"
@@ -113,26 +151,96 @@ export function HomeScreen() {
       </section>
 
       <section className="flex flex-col gap-3">
-        <h2 className="text-lg font-medium">Аккаунт</h2>
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="text-lg font-medium">Аккаунт</h2>
           <Link
             href="/profile"
-            className="rounded-xl border border-border/60 p-4 transition-colors hover:bg-muted"
+            className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
           >
-            <p className="font-medium">Профиль</p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Тариф, XP и стрик, активация ключа вуза, выход.
-            </p>
+            Профиль и тариф
           </Link>
-          <Link
-            href="/settings"
-            className="rounded-xl border border-border/60 p-4 transition-colors hover:bg-muted"
-          >
-            <p className="font-medium">Настройки</p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Контур агента, раскладка воркспейса и локальные данные.
+        </div>
+        <div className="rounded-2xl border border-border/60 p-5">
+          <div className="flex flex-wrap items-start gap-4">
+            <div
+              aria-hidden="true"
+              className="flex size-14 shrink-0 items-center justify-center rounded-2xl border border-border/60 bg-muted text-lg font-semibold tracking-tight"
+            >
+              {initials(displayName)}
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="truncate text-lg font-semibold tracking-tight">{displayName}</p>
+                <span
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium",
+                    planBadgeClass(planName),
+                  )}
+                >
+                  <Sparkles className="size-3" aria-hidden="true" />
+                  {planName}
+                </span>
+              </div>
+              <p className="mt-0.5 truncate text-sm text-muted-foreground">
+                {me?.user
+                  ? me.user.name?.trim()
+                    ? me.user.email
+                    : `Тариф: ${planName} · ${DAILY_TOKENS} токенов в сутки`
+                  : "Гостевой режим: прогресс хранится на устройстве"}
+              </p>
+            </div>
+            {me?.user ? (
+              <div className="flex flex-wrap gap-2">
+                <Link
+                  href="/profile"
+                  className={cn(buttonVariants({ variant: "outline", size: "sm" }), "h-8 px-3")}
+                >
+                  Профиль
+                </Link>
+                <Link
+                  href="/settings"
+                  className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "h-8 px-3")}
+                >
+                  Настройки
+                </Link>
+              </div>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                <Link href="/register" className={cn(buttonVariants({ size: "sm" }), "h-8 px-3")}>
+                  Создать аккаунт
+                </Link>
+                <Link
+                  href="/settings"
+                  className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "h-8 px-3")}
+                >
+                  Настройки
+                </Link>
+              </div>
+            )}
+          </div>
+
+          <div className="mt-5 border-t border-border/60 pt-4">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+              <span className="font-medium">Уровень {level}</span>
+              <span className="text-muted-foreground">{progress.xp} XP</span>
+              <span className="inline-flex items-center gap-1 text-muted-foreground">
+                <Flame className="size-3.5 text-orange-500" aria-hidden="true" />
+                Стрик {progress.streakDays} дн.
+              </span>
+              <span className="text-muted-foreground">
+                {route.doneSteps}/{route.totalSteps} шагов маршрута
+              </span>
+            </div>
+            <div className="mt-2 h-2 overflow-hidden rounded-full bg-muted">
+              <div
+                className="h-full rounded-full bg-primary transition-[width] duration-300"
+                style={{ width: `${xpPercent}%` }}
+              />
+            </div>
+            <p className="mt-1.5 font-mono text-[10px] text-muted-foreground">
+              {intoLevel} / {XP_PER_LEVEL} XP до следующего уровня
             </p>
-          </Link>
+          </div>
         </div>
       </section>
     </div>

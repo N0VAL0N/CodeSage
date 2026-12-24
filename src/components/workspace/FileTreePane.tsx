@@ -4,11 +4,64 @@ import { useMemo, useState } from "react";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import type { GitFileStatus } from "@/lib/ide/engine";
 import { cn } from "@/lib/utils";
+
+const EXT_BADGES: Record<string, { label: string; className: string }> = {
+  tsx: { label: "TSX", className: "text-sky-500" },
+  ts: { label: "TS", className: "text-sky-500" },
+  jsx: { label: "JSX", className: "text-amber-500" },
+  js: { label: "JS", className: "text-amber-500" },
+  html: { label: "HTML", className: "text-orange-500" },
+  htm: { label: "HTML", className: "text-orange-500" },
+  css: { label: "CSS", className: "text-violet-500" },
+  scss: { label: "SCSS", className: "text-pink-500" },
+  json: { label: "JSON", className: "text-emerald-500" },
+  md: { label: "MD", className: "text-muted-foreground" },
+  py: { label: "PY", className: "text-blue-500" },
+  rs: { label: "RS", className: "text-orange-600" },
+  go: { label: "GO", className: "text-cyan-500" },
+  c: { label: "C", className: "text-slate-500" },
+  h: { label: "H", className: "text-slate-500" },
+  cpp: { label: "C++", className: "text-slate-500" },
+  cs: { label: "C#", className: "text-purple-500" },
+  vue: { label: "VUE", className: "text-emerald-500" },
+};
+
+const GIT_MARK: Record<GitFileStatus["state"], string> = {
+  added: "A",
+  modified: "M",
+  deleted: "D",
+};
+
+const GIT_CLASS: Record<GitFileStatus["state"], string> = {
+  added: "bg-success/15 text-success",
+  modified: "bg-amber-500/15 text-amber-600 dark:text-amber-400",
+  deleted: "bg-destructive/15 text-destructive",
+};
+
+const GIT_LABEL: Record<GitFileStatus["state"], string> = {
+  added: "добавлен",
+  modified: "изменён",
+  deleted: "удалён",
+};
+
+function fileBadge(path: string): { label: string; className: string } {
+  const name = path.split("/").pop() ?? path;
+  const ext = name.includes(".") ? (name.split(".").pop() ?? "").toLowerCase() : "";
+  return (
+    EXT_BADGES[ext] ?? {
+      label: ext ? ext.slice(0, 3).toUpperCase() : "•",
+      className: "text-muted-foreground",
+    }
+  );
+}
 
 interface FileTreePaneProps {
   files: readonly string[];
   activePath: string;
+  /** Статусы git для цветных меток A/M/D рядом с файлами. */
+  changes?: readonly GitFileStatus[];
   /** Пока движок (wasm) поднимается, вместо пустого состояния — скелетон. */
   isBooting: boolean;
   onSelect: (path: string) => void;
@@ -34,6 +87,7 @@ function normalizeNewPath(raw: string, basePath: string): string {
 export function FileTreePane({
   files,
   activePath,
+  changes,
   isBooting,
   onSelect,
   onOpenFolder,
@@ -50,6 +104,11 @@ export function FileTreePane({
     if (!needle) return files;
     return files.filter((path) => path.toLowerCase().includes(needle));
   }, [files, query]);
+
+  const changesByPath = useMemo(
+    () => new Map((changes ?? []).map((change) => [change.path, change.state])),
+    [changes],
+  );
 
   const handleCreate = () => {
     const raw = window.prompt("Путь нового файла", activePath ? activePath.replace(/[^/]+$/, "new.ts") : "src/new.ts");
@@ -194,6 +253,8 @@ export function FileTreePane({
           <ul className="space-y-0.5 font-mono text-[11px] leading-5">
             {filtered.map((path) => {
               const isActive = activePath === path;
+              const status = changesByPath.get(path);
+              const badge = fileBadge(path);
 
               return (
                 <li key={path}>
@@ -203,13 +264,33 @@ export function FileTreePane({
                     aria-current={isActive ? "true" : undefined}
                     title={path}
                     className={cn(
-                      "w-full truncate rounded-lg px-2 py-1 text-left transition-colors",
+                      "flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left transition-colors",
                       isActive
                         ? "bg-foreground text-background"
                         : "text-muted-foreground hover:bg-muted",
                     )}
                   >
-                    {path}
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "w-8 shrink-0 text-center font-mono text-[9px] font-bold",
+                        isActive ? "text-background/70" : badge.className,
+                      )}
+                    >
+                      {badge.label}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate">{path}</span>
+                    {status ? (
+                      <span
+                        title={GIT_LABEL[status]}
+                        className={cn(
+                          "shrink-0 rounded px-1 py-0.5 font-mono text-[9px] leading-none font-bold",
+                          GIT_CLASS[status],
+                        )}
+                      >
+                        {GIT_MARK[status]}
+                      </span>
+                    ) : null}
                   </button>
                 </li>
               );

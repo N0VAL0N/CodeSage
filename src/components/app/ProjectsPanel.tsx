@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useState, useSyncExternalStore } from "react";
+import { CircleDot, FolderOpen, Play, Trash2 } from "lucide-react";
 
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
@@ -28,6 +29,8 @@ interface ProjectsPanelProps {
   limit?: number;
   /** Полный список на /projects сам рисует заголовок страницы. */
   showHeader?: boolean;
+  /** На главной — крупные карточки в две колонки, в списке — компактные строки. */
+  layout?: "list" | "grid";
 }
 
 function formatDate(timestamp: number): string {
@@ -47,7 +50,7 @@ function formatSize(bytes: number): string {
  * Данные лежат в localStorage, поэтому сервер отдаёт пустой снимок, а клиент
  * дорисовывает список после гидратации — разметка при этом совпадает.
  */
-export function ProjectsPanel({ limit, showHeader = true }: ProjectsPanelProps) {
+export function ProjectsPanel({ limit, showHeader = true, layout = "list" }: ProjectsPanelProps) {
   const router = useRouter();
   const projects = useSyncExternalStore(
     subscribeProjects,
@@ -145,7 +148,7 @@ export function ProjectsPanel({ limit, showHeader = true }: ProjectsPanelProps) 
           </div>
         </div>
       ) : (
-        <ul className="flex flex-col gap-2">
+        <ul className={layout === "grid" ? "grid gap-3 sm:grid-cols-2" : "flex flex-col gap-2"}>
           {visible.map((record) => {
             const isActive = active?.sessionId === record.sessionId;
 
@@ -153,39 +156,70 @@ export function ProjectsPanel({ limit, showHeader = true }: ProjectsPanelProps) 
               <li
                 key={record.sessionId}
                 className={cn(
-                  "flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3",
-                  isActive ? "border-foreground/40 bg-muted/40" : "border-border/60",
+                  "rounded-2xl border p-4 transition-colors",
+                  layout === "grid"
+                    ? "flex flex-col justify-between gap-4"
+                    : "flex flex-wrap items-center justify-between gap-3",
+                  isActive
+                    ? "border-primary/40 bg-primary/5 shadow-sm"
+                    : "border-border/60 hover:border-border",
                 )}
               >
                 <div className="min-w-0">
-                  <p className="flex items-center gap-2 truncate font-medium">
-                    {record.name}
-                    {isActive ? (
-                      <span className="rounded-full border border-border/60 px-2 py-0.5 text-[10px] uppercase tracking-wide text-muted-foreground">
-                        открыт
-                      </span>
-                    ) : null}
-                  </p>
-                  <p className="mt-1 font-mono text-[11px] text-muted-foreground">
-                    {record.files} файлов · ~{record.estimatedTokens} токенов ·{" "}
-                    {formatSize(record.totalBytes)} · {formatDate(record.openedAt)}
-                  </p>
+                  <div className="flex items-start gap-3">
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "flex size-9 shrink-0 items-center justify-center rounded-xl border",
+                        isActive
+                          ? "border-primary/30 bg-primary/10 text-primary"
+                          : "border-border/60 bg-muted text-muted-foreground",
+                      )}
+                    >
+                      <FolderOpen className="size-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="flex flex-wrap items-center gap-2 text-base leading-tight font-semibold">
+                        <span className="truncate">{record.name}</span>
+                        {isActive ? (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-success/30 bg-success/10 px-2 py-0.5 text-[10px] font-medium tracking-wide text-success uppercase">
+                            <CircleDot className="size-3" aria-hidden="true" />
+                            Открыт
+                          </span>
+                        ) : null}
+                      </p>
+                      <p className="mt-1.5 font-mono text-[11px] text-muted-foreground">
+                        {record.files} файлов · ~{record.estimatedTokens} токенов ·{" "}
+                        {formatSize(record.totalBytes)} · {formatDate(record.openedAt)}
+                      </p>
+                    </div>
+                  </div>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className={cn("flex items-center gap-2", layout === "grid" && "mt-auto")}>
                   <Button
-                    size="sm"
+                    size={layout === "grid" ? "default" : "sm"}
                     variant={isActive ? "default" : "outline"}
+                    className={layout === "grid" ? "flex-1" : undefined}
                     onClick={() => handleOpen(record)}
                   >
-                    {isActive ? "Продолжить" : "Открыть"}
+                    {isActive ? (
+                      <>
+                        <Play className="size-3.5" aria-hidden="true" />
+                        Продолжить
+                      </>
+                    ) : (
+                      "Открыть"
+                    )}
                   </Button>
                   <button
                     type="button"
                     onClick={() => handleRemove(record)}
-                    className="text-[11px] text-muted-foreground underline underline-offset-4 hover:text-destructive"
+                    aria-label={`Удалить проект ${record.name}`}
+                    title="Удалить проект"
+                    className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
                   >
-                    удалить
+                    <Trash2 className="size-3.5" aria-hidden="true" />
                   </button>
                 </div>
               </li>

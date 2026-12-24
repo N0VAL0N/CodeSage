@@ -257,7 +257,12 @@ export function MinimalComposer({
               if (canSubmit) onSubmit();
             }}
             disabled={streaming ? !onStop : !canSubmit}
-            className="ml-auto flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground transition-opacity disabled:opacity-40"
+            className={cn(
+              "ml-auto flex size-9 items-center justify-center rounded-xl transition-colors disabled:opacity-100",
+              streaming
+                ? "bg-foreground text-background hover:bg-foreground/90"
+                : "bg-blue-600 text-white shadow-sm hover:bg-blue-500 disabled:bg-muted disabled:text-muted-foreground disabled:shadow-none",
+            )}
           >
             {streaming ? <Square className="size-3.5" /> : <Send className="size-4" />}
           </button>
