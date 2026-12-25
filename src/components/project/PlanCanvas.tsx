@@ -321,6 +321,15 @@ export function PlanCanvas({ sessionId, onClose }: PlanCanvasProps) {
                           <p className="mt-1 line-clamp-3 text-xs leading-5 text-muted-foreground">
                             {step.instruction}
                           </p>
+                          {step.substeps && step.substeps.length > 0 ? (
+                            <ol className="mt-2 space-y-0.5 text-[11px] leading-4 text-muted-foreground">
+                              {step.substeps.map((substep, substepIndex) => (
+                                <li key={`${step.id}-${substepIndex}`}>
+                                  {substepIndex + 1}. {substep}
+                                </li>
+                              ))}
+                            </ol>
+                          ) : null}
                           {isCurrent && step.status !== "done" ? (
                             <div className="mt-3">
                               <ActionButton

@@ -101,6 +101,22 @@ describe('GitEngine', () => {
     expect(vfs.readFile('src/Broken.ts')).toBeNull();
   });
 
+  it('возвращает удалённый файл при откате к чекпоинту', async () => {
+    const { vfs, git } = createRepo();
+    const base = await git.commit('база');
+    expect(base.ok).toBe(true);
+
+    expect(vfs.remove('src/App.tsx')).toBe(true);
+    expect(vfs.readFile('src/App.tsx')).toBeNull();
+    expect(await git.status()).toEqual([
+      expect.objectContaining({ path: 'src/App.tsx', state: 'deleted' }),
+    ]);
+
+    const restored = await git.restore(base.oid as string);
+    expect(restored.ok).toBe(true);
+    expect(vfs.readFile('src/App.tsx')).toContain('return null');
+  });
+
   it('ensureCheckpoint коммитит грязное состояние перед правками', async () => {
     const { vfs, git } = createRepo();
 

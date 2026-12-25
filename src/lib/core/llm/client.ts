@@ -3,6 +3,7 @@ import type { ContextPayload, PlanStep } from '../types';
 import { buildContext } from '../context/builder';
 import { getProfile, type ContourId } from '../profiles';
 import { buildMentorInstruction } from '../profiles/instruction';
+import { reasoningExceedsLimit } from '../agent/action-guard';
 
 /**
  * Чат наставника идёт в контуре «учёба с преподавателем»: роль, формат ответа и
@@ -146,6 +147,8 @@ export interface AgentStreamResult {
   usage?: DeepSeekUsage;
   /** Пользователь нажал «Стоп» или соединение оборвалось. */
   aborted: boolean;
+  /** Рассуждение превысило лимит до tool_call — поток оборван сервером. */
+  reasoningLimitHit?: boolean;
 }
 
 export interface AgentStreamOptions {
@@ -186,6 +189,16 @@ export async function askAgentStream(
   let reasoningContent = '';
   let usage: DeepSeekUsage | undefined;
   let aborted = false;
+  let reasoningLimitHit = false;
+
+  // Свой контроллер нужен, чтобы оборвать поток модели по лимиту рассуждения,
+  // сохранив внешний AbortSignal пользователя (кнопка «Стоп»).
+  const controller = new AbortController();
+  const forwardAbort = () => controller.abort();
+  if (options.signal) {
+    if (options.signal.aborted) controller.abort();
+    else options.signal.addEventListener('abort', forwardAbort, { once: true });
+  }
 
   try {
     const stream = await deepseek.chat.completions.create(
@@ -199,7 +212,7 @@ export async function askAgentStream(
         stream: true,
         stream_options: { include_usage: true },
       },
-      { signal: options.signal },
+      { signal: controller.signal },
     );
 
     for await (const chunk of stream) {
@@ -218,6 +231,19 @@ export async function askAgentStream(
       if (delta?.reasoning_content) {
         reasoningContent += delta.reasoning_content;
         options.onReasoning?.(delta.reasoning_content);
+
+        // Пока модель не начала текст или tool_call, длинное рассуждение —
+        // «философия»: обрываем поток и заставляем раннер требовать действие.
+        if (
+          !reasoningLimitHit &&
+          partials.size === 0 &&
+          content.length === 0 &&
+          reasoningExceedsLimit(reasoningContent)
+        ) {
+          reasoningLimitHit = true;
+          controller.abort();
+          break;
+        }
       }
 
       if (delta?.content) {
@@ -240,9 +266,11 @@ export async function askAgentStream(
     // Отмена — штатный путь: уже полученный текст сохраняем, новый запрос не шлём.
     if (options.signal?.aborted) {
       aborted = true;
-    } else {
+    } else if (!reasoningLimitHit) {
       throw error;
     }
+  } finally {
+    options.signal?.removeEventListener('abort', forwardAbort);
   }
 
   const toolCalls = [...partials.entries()]
@@ -258,5 +286,12 @@ export async function askAgentStream(
       ];
     });
 
-  return { content, reasoningContent, toolCalls, usage, aborted };
+  return {
+    content,
+    reasoningContent,
+    toolCalls,
+    usage,
+    aborted,
+    ...(reasoningLimitHit ? { reasoningLimitHit: true } : {}),
+  };
 }

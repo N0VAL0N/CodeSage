@@ -23,6 +23,8 @@ export interface AgentChatResponse {
   content?: string;       // Если type === 'text'
   /** Reasoning-дельта модели: интерфейс показывает её свёрнутым блоком. */
   reasoning?: string;
+  /** Сервер оборвал рассуждение: оно превысило лимит без вызова инструмента. */
+  reasoningLimitHit?: boolean;
   toolCalls?: Array<{     // Если type === 'tool_calls'
     id: string;
     name: string;

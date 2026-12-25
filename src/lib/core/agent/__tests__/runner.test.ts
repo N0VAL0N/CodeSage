@@ -5,6 +5,7 @@ import {
   runAgent,
   type AgentToolEvent,
 } from '../runner';
+import { MAX_REASONING_CHARS } from '../action-guard';
 import type { CodeSageEngine } from '../../../ide/engine';
 
 interface FakeEngine {
@@ -21,6 +22,11 @@ function createEngine(files: Record<string, string>): FakeEngine {
     writeFile: async (path: string, content: string) => {
       store[path] = content;
       return { exitCode: 0, output: '' };
+    },
+    deleteFile: async (path: string) => {
+      if (!(path in store)) return { exitCode: 1, output: `Не удалось удалить ${path}.` };
+      delete store[path];
+      return { exitCode: 0, output: `Файл ${path} удалён.` };
     },
     runCommand: async () => ({ exitCode: 0, output: '' }),
     getPreviewHtml: async () => '<html></html>',
@@ -276,6 +282,7 @@ describe('шаг общего плана', () => {
         total: 3,
         title: 'Проверить обработчик',
         instruction: 'Открой src/App.tsx и найди onClick.',
+        substeps: ['Прочитай src/App.tsx', 'Замени onClick на handleClick'],
       },
     });
 
@@ -285,6 +292,43 @@ describe('шаг общего плана', () => {
     expect(user?.content).toContain('почини кнопку');
     expect(user?.content).toContain('шаг 2 из 3');
     expect(user?.content).toContain('Проверить обработчик');
+    expect(user?.content).toContain('Микро-план шага');
+    expect(user?.content).toContain('Замени onClick на handleClick');
+  });
+
+  it('в обычном режиме не принимает «сейчас создам» за выполненный шаг', async () => {
+    const { engine, store } = createEngine({ 'src/App.tsx': 'код' });
+    const requests = mockChat([
+      { type: 'text', content: 'Сейчас создам компонент и исправлю ошибку.' },
+      {
+        type: 'tool_calls',
+        toolCalls: [{ id: 'c1', name: 'create_file', args: { path: 'src/New.tsx', content: 'x' } }],
+      },
+      { type: 'text', content: 'Готово.' },
+    ]);
+
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'создай компонент',
+      onChunk: () => {},
+      planStep: {
+        seq: 1,
+        total: 1,
+        title: 'Создать компонент',
+        instruction: 'Создай src/New.tsx.',
+        substeps: ['Создай src/New.tsx', 'Проверь сборку'],
+      },
+    });
+
+    expect(requests).toHaveLength(3);
+    const reminder = requests[1].history.filter((message) => message.role === 'user').at(-1);
+    expect(reminder?.content).toContain('не вызвал ни одного инструмента');
+    expect(reminder?.content).toContain('Не отвечай текстом о том, что собираешься сделать');
+    expect(reminder?.content).toContain('Создай src/New.tsx');
+    expect(store['src/New.tsx']).toBe('x');
+    expect(result.text).toBe('Готово.');
+    expect(result.incompleteStep).toBeUndefined();
   });
 });
 
@@ -392,6 +436,62 @@ describe('SSE-стрим агента', () => {
     expect(result.text).toBe('Готово.');
     expect(result.text).not.toContain('SEARCH');
     expect(result.patches).toHaveLength(1);
+  });
+
+  it('понимает SSE-событие reasoning_limit и требует действие', async () => {
+    const { engine } = createEngine({ 'src/App.tsx': 'код' });
+    let call = 0;
+    const requests: ChatRequestBody[] = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        requests.push(JSON.parse(String(init?.body)) as ChatRequestBody);
+        call += 1;
+
+        if (call === 1) {
+          const body = [
+            'event: reasoning_limit',
+            'data: {}',
+            '',
+            'event: done',
+            'data: {"aborted":false,"reasoningLimitHit":true}',
+            '',
+            '',
+          ].join('\n');
+          return new Response(body, {
+            status: 200,
+            headers: { 'Content-Type': 'text/event-stream' },
+          });
+        }
+
+        const payload =
+          call === 2
+            ? {
+                type: 'tool_calls',
+                toolCalls: [{ id: 'r1', name: 'read_file', args: { path: 'src/App.tsx' } }],
+              }
+            : { type: 'text', content: 'Прочитал.' };
+        return new Response(JSON.stringify(payload), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }),
+    );
+
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'почини приложение',
+      onChunk: () => {},
+      autonomous: true,
+      planSteps: [{ id: 'step-1', seq: 1, total: 1, title: 'Прочитать App', instruction: 'Открой src/App.tsx' }],
+    });
+
+    expect(requests).toHaveLength(3);
+    const reminder = requests[1].history.filter((message) => message.role === 'user').at(-1);
+    expect(reminder?.content).toContain('Сначала сделай, потом думай');
+    expect(result.completedPlanSteps).toEqual([{ id: 'step-1', result: 'Прочитал.' }]);
   });
 
   it('остановленный поток возвращает stopped без ошибки', async () => {
@@ -550,6 +650,44 @@ describe('живые правки и подтверждения', () => {
 
     expect(result.text).toBe('Готово.');
     expect(store['src/New.tsx']).toBe('x');
+  });
+});
+
+describe('удаление файлов агентом', () => {
+  it('вызывает delete_file, считает это действием и сообщает результат', async () => {
+    const { engine, store } = createEngine({
+      'src/App.tsx': 'код',
+      'src/OldCounter.tsx': 'старый счётчик',
+    });
+    const requests = mockChat([
+      {
+        type: 'tool_calls',
+        toolCalls: [{ id: 'd1', name: 'delete_file', args: { path: 'src/OldCounter.tsx' } }],
+      },
+      { type: 'text', content: 'Старый компонент удалён.' },
+    ]);
+
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'убери старый счётчик',
+      onChunk: () => {},
+      planStep: {
+        seq: 1,
+        total: 1,
+        title: 'Удалить мёртвый код',
+        instruction: 'Удали src/OldCounter.tsx.',
+        substeps: ['Удали src/OldCounter.tsx'],
+      },
+    });
+
+    expect('src/OldCounter.tsx' in store).toBe(false);
+    expect(result.text).toBe('Старый компонент удалён.');
+    const toolResult = requests[1].history
+      .filter((message) => message.role === 'tool')
+      .find((message) => message.tool_call_id === 'd1');
+    expect(toolResult?.content).toContain('удалён');
+    expect(toolResult?.content).toContain('откатом чекпоинта');
   });
 });
 
@@ -719,6 +857,8 @@ describe('автономный режим', () => {
       total: 2,
       title: 'Прочитать App',
       instruction: 'Открой src/App.tsx',
+      type: 'read' as const,
+      substeps: ['Прочитай src/App.tsx'],
     },
     {
       id: 'step-2',
@@ -726,13 +866,23 @@ describe('автономный режим', () => {
       total: 2,
       title: 'Поправить App',
       instruction: 'Замени 0 на 1',
+      type: 'refactor' as const,
+      substeps: ['Создай src/New.tsx', 'Проверь сборку'],
     },
   ];
 
   it('проходит все шаги плана за один запуск без запроса «продолжить»', async () => {
-    const { engine } = createEngine({ 'src/App.tsx': 'код' });
+    const { engine, store } = createEngine({ 'src/App.tsx': 'код' });
     const requests = mockChat([
+      {
+        type: 'tool_calls',
+        toolCalls: [{ id: 'r1', name: 'read_file', args: { path: 'src/App.tsx' } }],
+      },
       { type: 'text', content: 'Шаг 1 готов.' },
+      {
+        type: 'tool_calls',
+        toolCalls: [{ id: 'r2', name: 'create_file', args: { path: 'src/New.tsx', content: 'x' } }],
+      },
       { type: 'text', content: 'Шаг 2 готов.' },
     ]);
 
@@ -745,7 +895,7 @@ describe('автономный режим', () => {
       planSteps: steps,
     });
 
-    expect(requests).toHaveLength(2);
+    expect(requests).toHaveLength(4);
     expect(requests[0].autonomous).toBe(true);
     expect(requests[1].autonomous).toBe(true);
     expect(requests[0].history[1].content).toContain('Ты в автономном режиме');
@@ -754,17 +904,129 @@ describe('автономный режим', () => {
     const firstUser = requests[0].history.find((message) => message.role === 'user');
     expect(firstUser?.content).toContain('Прочитать App');
     expect(firstUser?.content).toContain('Поправить App');
+    expect(firstUser?.content).toContain('Сначала прочитай файлы, нужные для общего плана');
+    expect(firstUser?.content).toContain('Микро-план: 1) Прочитай src/App.tsx');
 
-    const secondUser = requests[1].history.filter((message) => message.role === 'user').at(-1);
+    const secondUser = requests[2].history.filter((message) => message.role === 'user').at(-1);
     expect(secondUser?.content).toContain('Продолжай автономно');
     expect(secondUser?.content).toContain('шаг 2 из 2');
     expect(secondUser?.content).toContain('Поправить App');
+    expect(secondUser?.content).toContain('Микро-план шага');
+    expect(secondUser?.content).toContain('Создай src/New.tsx');
+    expect(store['src/New.tsx']).toBe('x');
 
     expect(result.text).toBe('Шаг 1 готов.\n\nШаг 2 готов.');
     expect(result.completedPlanSteps).toEqual([
       { id: 'step-1', result: 'Шаг 1 готов.' },
       { id: 'step-2', result: 'Шаг 2 готов.' },
     ]);
+  });
+
+  it('не закрывает шаг, если модель описала план текстом без инструментов', async () => {
+    const { engine } = createEngine({ 'src/App.tsx': 'код' });
+    const requests = mockChat([
+      {
+        type: 'text',
+        content: 'План:\n1. Прочитать src/App.tsx\n2. Исправить обработчик',
+      },
+      {
+        type: 'tool_calls',
+        toolCalls: [{ id: 'r1', name: 'read_file', args: { path: 'src/App.tsx' } }],
+      },
+      { type: 'text', content: 'Прочитал.' },
+    ]);
+
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'почини приложение',
+      onChunk: () => {},
+      autonomous: true,
+      planSteps: [
+        {
+          id: 'step-1',
+          seq: 1,
+          total: 1,
+          title: 'Прочитать App',
+          instruction: 'Открой src/App.tsx',
+          substeps: ['Прочитай src/App.tsx'],
+        },
+      ],
+    });
+
+    expect(requests).toHaveLength(3);
+    const reminder = requests[1].history.filter((message) => message.role === 'user').at(-1);
+    expect(reminder?.content).toContain('не вызвал ни одного инструмента');
+    expect(reminder?.content).toContain('Не отвечай текстом о том, что собираешься сделать');
+    expect(reminder?.content).toContain('Прочитай src/App.tsx');
+    expect(result.completedPlanSteps).toEqual([{ id: 'step-1', result: 'Прочитал.' }]);
+    expect(result.incompleteStep).toBeUndefined();
+  });
+
+  it('после чтения файлов для общего плана требует правку, а не закрывает этап текстом', async () => {
+    const { engine, store } = createEngine({ 'src/App.tsx': 'код' });
+    const requests = mockChat([
+      {
+        type: 'tool_calls',
+        toolCalls: [{ id: 'r1', name: 'read_file', args: { path: 'src/App.tsx' } }],
+      },
+      { type: 'text', content: 'Файлы прочитаны, теперь исправлю.' },
+      {
+        type: 'tool_calls',
+        toolCalls: [{ id: 'c1', name: 'create_file', args: { path: 'src/New.tsx', content: 'x' } }],
+      },
+      { type: 'text', content: 'Готово.' },
+    ]);
+
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'исправь приложение',
+      onChunk: () => {},
+      autonomous: true,
+      planSteps: [
+        {
+          id: 'step-1',
+          seq: 1,
+          total: 1,
+          title: 'Исправить App',
+          instruction: 'Создай src/New.tsx.',
+          type: 'refactor',
+          substeps: ['Прочитай src/App.tsx', 'Создай src/New.tsx'],
+        },
+      ],
+    });
+
+    expect(requests).toHaveLength(4);
+    const reminder = requests[2].history.filter((message) => message.role === 'user').at(-1);
+    expect(reminder?.content).toContain('Ты прочитал файлы, но ещё ничего не изменил');
+    expect(reminder?.content).toContain('create_file');
+    expect(store['src/New.tsx']).toBe('x');
+    expect(result.completedPlanSteps).toEqual([{ id: 'step-1', result: 'Готово.' }]);
+    expect(result.incompleteStep).toBeUndefined();
+  });
+
+  it('после напоминания всё ещё текст — честная ошибка и шаг не закрыт', async () => {
+    const { engine } = createEngine({ 'src/App.tsx': 'код' });
+    const requests = mockChat([
+      { type: 'text', content: 'План: сначала прочитаю файл, потом исправлю.' },
+      { type: 'text', content: 'Сейчас создам файл и всё исправлю.' },
+    ]);
+
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'почини приложение',
+      onChunk: () => {},
+      autonomous: true,
+      planSteps: [{ id: 'step-1', seq: 1, total: 1, title: 'Исправить', instruction: 'Исправь App.' }],
+    });
+
+    expect(requests).toHaveLength(2);
+    expect(result.incompleteStep).toBe(true);
+    expect(result.completedPlanSteps).toBeUndefined();
+    expect(result.text).toContain('Сначала сделай, потом думай');
+    expect(result.text).toContain('не удалось перейти к действию');
   });
 
   it('в одном раунде выполняет несколько tool_calls и не тратит лишний запрос', async () => {
@@ -814,6 +1076,57 @@ describe('автономный режим', () => {
 
     expect(requests).toHaveLength(36);
     expect(result.text).toBe('Готово.');
+  });
+
+  it('обрывает рассуждение сверх лимита и требует «сначала сделай, потом думай»', async () => {
+    const { engine } = createEngine({ 'src/App.tsx': 'код' });
+    const requests = mockChat([
+      {
+        type: 'text',
+        content: '',
+        reasoning: 'x'.repeat(MAX_REASONING_CHARS + 1),
+      },
+      {
+        type: 'tool_calls',
+        toolCalls: [{ id: 'r1', name: 'read_file', args: { path: 'src/App.tsx' } }],
+      },
+      { type: 'text', content: 'Прочитал.' },
+    ]);
+
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'почини приложение',
+      onChunk: () => {},
+      autonomous: true,
+      planSteps: [{ id: 'step-1', seq: 1, total: 1, title: 'Прочитать App', instruction: 'Открой src/App.tsx' }],
+    });
+
+    expect(requests).toHaveLength(3);
+    const reminder = requests[1].history.filter((message) => message.role === 'user').at(-1);
+    expect(reminder?.content).toContain('Сначала сделай, потом думай');
+    expect(reminder?.content).toContain('рассуждение превысило лимит');
+    expect(result.completedPlanSteps).toEqual([{ id: 'step-1', result: 'Прочитал.' }]);
+  });
+
+  it('после лимита рассуждений и повторного текста возвращает ошибку без закрытия шага', async () => {
+    const { engine } = createEngine({ 'src/App.tsx': 'код' });
+    mockChat([
+      { type: 'text', content: '', reasoning: 'x'.repeat(MAX_REASONING_CHARS + 1) },
+      { type: 'text', content: 'План: сейчас всё сделаю.' },
+    ]);
+
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'почини приложение',
+      onChunk: () => {},
+      autonomous: true,
+      planSteps: [{ id: 'step-1', seq: 1, total: 1, title: 'Исправить', instruction: 'Исправь App.' }],
+    });
+
+    expect(result.incompleteStep).toBe(true);
+    expect(result.text).toContain('Сначала сделай, потом думай');
   });
 
   it('учебный контур игнорирует автономный режим даже с флагом клиента', async () => {

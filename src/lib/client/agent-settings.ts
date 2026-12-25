@@ -12,7 +12,7 @@ export interface AgentSettings {
   autoApproveEdits: boolean;
   /** Выполнять `run_terminal_command` без подтверждения. */
   autoApproveCommands: boolean;
-  /** Создавать файлы, собирать предпросмотр и делать git-коммиты без подтверждения. */
+  /** Создавать/удалять файлы, собирать предпросмотр и делать git-коммиты без подтверждения. */
   autoApproveTools: boolean;
   /**
    * Автономный режим: агент сам идёт по всем шагам общего плана за один запуск,
@@ -152,6 +152,7 @@ export function requiresToolApproval(toolName: string, settings: AgentSettings):
   if (toolName === "run_terminal_command") return !settings.autoApproveCommands;
   if (
     toolName === "create_file" ||
+    toolName === "delete_file" ||
     toolName === "start_preview" ||
     toolName === "git_init" ||
     toolName === "git_commit"

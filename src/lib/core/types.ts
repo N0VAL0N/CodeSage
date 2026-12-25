@@ -79,6 +79,8 @@ export interface PlanStep {
   seq: number;
   title: string;
   instruction: string;
+  /** Микро-план этапа: конкретные действия по порядку (читаем файлы, правим, проверяем). */
+  substeps?: string[];
   type: 'read' | 'debug' | 'refactor';
   status: StepStatus;
   result: string | null;

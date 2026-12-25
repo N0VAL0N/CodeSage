@@ -81,6 +81,8 @@ describe("настройки агента", () => {
     expect(requiresToolApproval("run_terminal_command", unlocked)).toBe(false);
     expect(requiresToolApproval("create_file", locked)).toBe(true);
     expect(requiresToolApproval("create_file", unlocked)).toBe(false);
+    expect(requiresToolApproval("delete_file", locked)).toBe(true);
+    expect(requiresToolApproval("delete_file", unlocked)).toBe(false);
     expect(requiresToolApproval("git_commit", locked)).toBe(true);
     expect(requiresToolApproval("start_preview", locked)).toBe(true);
     expect(requiresToolApproval("start_preview", unlocked)).toBe(false);

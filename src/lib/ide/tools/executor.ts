@@ -96,6 +96,26 @@ export async function executeIdeTool(
           : `Успех: файл ${path} создан.`;
       }
 
+      case "delete_file": {
+        const path = asText(args.path);
+        if (!path) return 'Ошибка: не указан path.';
+
+        // Режим задания: удаление файлов задания запрещено — студент может
+        // потерять стартовый код, а преподаватель этого не разрешал.
+        if (scope) return 'Ошибка: удаление файлов недоступно в режиме задания.';
+
+        const clean = path.replace(/^\/+/, '');
+        if (clean.startsWith('.git/')) return 'Ошибка: служебные файлы .git удалять нельзя.';
+
+        const existing = await engine.readFile(path);
+        if (existing === null) return `Ошибка: файл ${path} не найден.`;
+
+        const res = await engine.deleteFile(path);
+        if (res.exitCode !== 0) return `Ошибка: ${res.output}`;
+
+        return `Успех: файл ${clean} удалён (вернуть можно откатом чекпоинта).`;
+      }
+
       case "run_terminal_command": {
         const command = asText(args.command);
         if (!command) return 'Ошибка: не указана команда.';

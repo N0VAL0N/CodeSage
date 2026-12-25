@@ -60,6 +60,8 @@ export interface GeneratedPlanStep {
   seq: number;
   title: string;
   instruction: string;
+  /** Микро-шаги этапа: что именно сделать по порядку. */
+  substeps?: readonly string[];
   type: PlanStep['type'];
 }
 
@@ -159,6 +161,7 @@ export function planStepsFromGenerated(steps: readonly GeneratedPlanStep[]): Pla
       seq: index + 1,
       title: step.title,
       instruction: step.instruction,
+      ...(step.substeps && step.substeps.length > 0 ? { substeps: [...step.substeps] } : {}),
       type: step.type,
       status: 'pending' as StepStatus,
       result: null,

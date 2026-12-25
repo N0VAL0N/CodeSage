@@ -62,11 +62,12 @@ describe('реестр контуров', () => {
 });
 
 describe('filterTools', () => {
-  it('в контуре с преподавателем модель физически не видит create_file и терминал', () => {
+  it('в контуре с преподавателем модель физически не видит create_file, delete_file и терминал', () => {
     const tools = toolNames(filterTools(ideTools, getProfile('learn_with_teacher')));
 
     expect(tools).toContain('read_file');
     expect(tools).not.toContain('create_file');
+    expect(tools).not.toContain('delete_file');
     expect(tools).not.toContain('run_terminal_command');
     expect(tools).not.toContain('git_commit');
   });
@@ -80,7 +81,9 @@ describe('filterTools', () => {
 
     expect(isToolAllowed(teacher, 'read_file')).toBe(true);
     expect(isToolAllowed(teacher, 'create_file')).toBe(false);
+    expect(isToolAllowed(teacher, 'delete_file')).toBe(false);
     expect(isToolAllowed(getProfile('dev_solo'), 'create_file')).toBe(true);
+    expect(isToolAllowed(getProfile('dev_solo'), 'delete_file')).toBe(true);
   });
 });
 
@@ -102,8 +105,10 @@ describe('системный промпт контура', () => {
     const dev = buildSystemInstruction(getProfile('dev_solo'));
 
     expect(teacher).not.toContain('create_file');
+    expect(teacher).not.toContain('delete_file');
     expect(teacher).not.toContain('run_terminal_command');
     expect(teacher).toContain('learn_with_teacher');
+    expect(dev).toContain('delete_file');
     expect(dev).toContain('run_terminal_command');
     expect(dev).toContain('git_commit');
   });
@@ -116,15 +121,37 @@ describe('системный промпт контура', () => {
     expect(text).toContain('файлы и патчи');
   });
 
-  it('просит визуально богатый результат без фейков и не дробить работу на микРО-шаги', () => {
+  it('просит визуально богатый результат без фейков и разрешает цены тарифов', () => {
     const text = buildSystemInstruction(getProfile('dev_solo'));
 
     expect(text).toContain('визуально богатым');
     expect(text).toContain('никаких выдуманных цифр');
+    expect(text).toContain('Цены тарифов — контент продукта, разрешены.');
+    expect(text).toContain('Запрещены: выдуманные метрики (uptime, млн пользователей), отзывы, логотипы, названия моделей (GPT-5 и т.п.).');
     expect(text).toContain('ОДИН раз в конце этапа');
     expect(text).toContain('1–2 раза на задачу');
     expect(text).toContain('Скелет проекта и граф зависимостей');
     expect(text).toContain('мёртвый код');
+  });
+
+  it('требует действие в том же ответе, а не рассказ о плане', () => {
+    const dev = buildSystemInstruction(getProfile('dev_solo'));
+    const teacher = buildSystemInstruction(getProfile('learn_with_teacher'));
+
+    expect(dev).toContain(
+      'Не отвечай текстом о том, что собираешься сделать; сразу вызывай инструмент.',
+    );
+    expect(dev).toContain('План → действие в том же ответе');
+    expect(teacher).toContain('Не отвечай текстом о том, что собираешься сделать; сразу вызывай инструмент.');
+  });
+
+  it('разрешает агенту удалять мёртвый код через delete_file с возвратом откатом', () => {
+    const dev = buildSystemInstruction(getProfile('dev_solo'));
+
+    expect(dev).toContain('неиспользуемый файл удаляй через delete_file');
+    expect(dev).toContain('удаление обратимо');
+    expect(dev).toContain('чекпоинт перед агентом вернёт файл');
+    expect(dev).toContain('Не переписывай старый неиспользуемый компонент');
   });
 
   it('учебный контур по-прежнему запрещает готовый код', () => {
@@ -161,7 +188,7 @@ describe('системный промпт контура', () => {
     const autonomous = buildSystemInstruction(dev, { autonomous: true });
     expect(normal).not.toContain('Ты в автономном режиме');
     expect(autonomous).toContain(
-      'Ты в автономном режиме. Выполняй этапы плана последовательно. Не спрашивай подтверждения. Один этап — одна законченная итерация: внутри можно делать несколько tool_calls, но коммит и проверка — в конце этапа, а не после каждого файла.',
+      'Ты в автономном режиме. Выполняй этапы общего плана последовательно, внутри этапа иди по микро-плану. Не спрашивай подтверждения. Сначала прочитай файлы, нужные для общего плана, затем действуй: не отвечай текстом о том, что собираешься сделать; сразу вызывай инструмент. Коммит и проверка — в конце этапа, а не после каждого файла.',
     );
     expect(buildSystemInstruction(teacher, { autonomous: true })).not.toContain('Ты в автономном режиме');
   });

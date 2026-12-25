@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   MAX_GENERATED_STEPS,
+  MAX_SUBSTEPS,
   PLAN_SYSTEM_PROMPT,
   parsePlanStepsContent,
 } from '../plan-generator';
@@ -12,17 +13,20 @@ function step(index: number) {
     title: `Результат ${index}`,
     type: 'refactor',
     instruction: `Сделай результат ${index} одной итерацией.`,
+    substeps: ['Прочитай src/App.tsx', `Внеси правку ${index}`],
   };
 }
 
 describe('планировщик агента', () => {
-  it('строит план от результата: один этап — одна итерация, без фейков', () => {
-    expect(PLAN_SYSTEM_PROMPT).toContain('от результата, а не от действий');
-    expect(PLAN_SYSTEM_PROMPT).toContain('Один этап = одна законченная итерация');
-    expect(PLAN_SYSTEM_PROMPT).toContain('Не дроби задачу на файлы, коммиты, предпросмотр');
+  it('строит общий план с микро-частями, без фейков и с разрешёнными ценами', () => {
+    expect(PLAN_SYSTEM_PROMPT).toContain('общий план от результата и разбить каждый этап на микро-части');
+    expect(PLAN_SYSTEM_PROMPT).toContain('Внутри каждого этапа дай substeps');
+    expect(PLAN_SYSTEM_PROMPT).toContain('План → действие в том же ответе');
     expect(PLAN_SYSTEM_PROMPT).toContain('визуально богатым');
-    expect(PLAN_SYSTEM_PROMPT).toContain('Не выдумывай факты, цифры, отзывы');
+    expect(PLAN_SYSTEM_PROMPT).toContain('Не выдумывай факты, метрики');
+    expect(PLAN_SYSTEM_PROMPT).toContain('Цены тарифов — контент продукта, разрешены.');
     expect(PLAN_SYSTEM_PROMPT).toContain(`Максимум ${MAX_GENERATED_STEPS} этапа`);
+    expect(PLAN_SYSTEM_PROMPT).toContain(`до ${MAX_SUBSTEPS} микро-шагов`);
   });
 
   it('обрезает план до трёх этапов даже если модель вернула больше', () => {
@@ -33,6 +37,23 @@ describe('планировщик агента', () => {
     expect(MAX_GENERATED_STEPS).toBe(3);
     expect(steps).toHaveLength(MAX_GENERATED_STEPS);
     expect(steps.map((item) => item.seq)).toEqual([1, 2, 3]);
+    expect(steps[0].substeps).toEqual(['Прочитай src/App.tsx', 'Внеси правку 1']);
+  });
+
+  it('чистит микро-план: пустые строки отбрасываются, лишние обрезаются', () => {
+    const raw = JSON.stringify([
+      {
+        title: 'Результат',
+        type: 'refactor',
+        instruction: 'Сделай результат.',
+        substeps: ['  ', 'Прочитай файл', '', ...Array.from({ length: 8 }, (_, i) => `Шаг ${i}`)],
+      },
+    ]);
+
+    const steps = parsePlanStepsContent(raw);
+
+    expect(steps[0].substeps).toHaveLength(MAX_SUBSTEPS);
+    expect(steps[0].substeps[0]).toBe('Прочитай файл');
   });
 
   it('разбирает JSON в markdown-обёртке и отбрасывает пустые шаги', () => {
@@ -40,7 +61,7 @@ describe('планировщик агента', () => {
       'Вот план:',
       '```json',
       JSON.stringify([
-        { title: 'Готовый лендинг', type: 'refactor', instruction: 'Сверстай две страницы.' },
+        { title: 'Готовый лендинг', type: 'refactor', instruction: 'Сверстай две страницы.', substeps: ['Создай src/App.tsx'] },
         { title: '', instruction: 'мусор' },
         { title: 'Проверка', type: 'unknown', instruction: 'Собери предпросмотр.' },
       ]),
@@ -50,8 +71,13 @@ describe('планировщик агента', () => {
     const steps = parsePlanStepsContent(raw);
 
     expect(steps).toHaveLength(2);
-    expect(steps[0]).toMatchObject({ seq: 1, title: 'Готовый лендинг', type: 'refactor' });
-    expect(steps[1]).toMatchObject({ seq: 2, title: 'Проверка', type: 'read' });
+    expect(steps[0]).toMatchObject({
+      seq: 1,
+      title: 'Готовый лендинг',
+      type: 'refactor',
+      substeps: ['Создай src/App.tsx'],
+    });
+    expect(steps[1]).toMatchObject({ seq: 2, title: 'Проверка', type: 'read', substeps: [] });
   });
 
   it('падает понятной ошибкой на пустом ответе', () => {

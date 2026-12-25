@@ -366,6 +366,8 @@ export async function POST(req: Request) {
 
             if (prepared.compacted) send('compacted', prepared.compacted);
 
+            if (result.reasoningLimitHit) send('reasoning_limit', {});
+
             if (result.toolCalls.length > 0) {
               const producedCalls = result.toolCalls.map((call) => ({
                 id: call.id,
@@ -382,13 +384,20 @@ export async function POST(req: Request) {
               ]);
 
               send('tool_calls', { toolCalls: result.toolCalls });
+            } else if (result.reasoningLimitHit) {
+              // Рассуждение оборвано до действия: не сохраняем пустой ход и
+              // не считаем его ответом — раннер попросит «сначала сделай».
             } else if (result.content || !result.aborted) {
               await persistTurn(sessionId, history, [
                 { role: 'assistant', content: result.content },
               ]);
             }
 
-            send('done', { aborted: result.aborted, ...(budget ? { budget } : {}) });
+            send('done', {
+              aborted: result.aborted,
+              ...(result.reasoningLimitHit ? { reasoningLimitHit: true } : {}),
+              ...(budget ? { budget } : {}),
+            });
           } catch (error: unknown) {
             console.error('[Agent Stream Error]:', error);
             send('error', {

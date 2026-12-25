@@ -71,6 +71,7 @@ const USAGE_LOG_LIMIT = 12;
 /** Инструменты, после которых файлы или git могли измениться вне редактора. */
 const MUTATING_TOOL_NAMES: ReadonlySet<string> = new Set([
   "create_file",
+  "delete_file",
   "run_terminal_command",
   "git_init",
   "git_commit",
@@ -409,6 +410,8 @@ export function useAgentChat({
                 total: taskPlan.steps.length,
                 title: item.title,
                 instruction: item.instruction,
+                type: item.type,
+                ...(item.substeps && item.substeps.length > 0 ? { substeps: item.substeps } : {}),
               }))
           : [];
 
@@ -540,6 +543,10 @@ export function useAgentChat({
                   total: taskPlan.steps.length,
                   title: currentPlanStep.title,
                   instruction: currentPlanStep.instruction,
+                  type: currentPlanStep.type,
+                  ...(currentPlanStep.substeps && currentPlanStep.substeps.length > 0
+                    ? { substeps: currentPlanStep.substeps }
+                    : {}),
                 },
               }
             : {}),
@@ -643,7 +650,7 @@ export function useAgentChat({
         // клиент не может «нарисовать» прогресс, которого нет в хранилище.
         // Автономный прогон сам сообщает, какие шаги успел пройти.
         const advanced = await advanceCompletedSteps(result.completedPlanSteps);
-        if (!advanced && currentPlanStep) {
+        if (!advanced && currentPlanStep && !result.incompleteStep) {
           void advanceAgentPlan(
             sessionId,
             currentPlanStep.id,

@@ -26,6 +26,12 @@ import { buildSystemMessages } from '../profiles/instruction';
 import type { AgentChatResponse } from '../../../types/agent';
 import type { BudgetState } from './budget';
 import { requestAgent } from './request';
+import {
+  MAX_ACTION_RETRIES,
+  OVER_THINK_NOTE,
+  looksLikePlanOnly,
+  reasoningExceedsLimit,
+} from './action-guard';
 
 /** Патч без указанного файла применяем к точке входа демо-проекта. */
 const DEFAULT_PATCH_FILE = 'src/App.tsx';
@@ -94,6 +100,10 @@ export interface AgentPlanStepContext {
   total: number;
   title: string;
   instruction: string;
+  /** Микро-план этапа: конкретные действия по порядку. */
+  substeps?: string[];
+  /** Тип этапа: для debug/refactor текст без реальной правки шаг не закрывает. */
+  type?: 'read' | 'debug' | 'refactor';
 }
 
 /** Шаг общего плана, пройденный за один запуск агента. */
@@ -131,6 +141,11 @@ export interface AgentRunResult {
   usage?: AgentUsage;
   /** Автономный прогон: какие шаги общего плана пройдены и что получилось. */
   completedPlanSteps?: CompletedPlanStep[];
+  /**
+   * Модель описала план текстом и не вызвала инструменты даже после
+   * напоминания. Шаг не закрыт: интерфейс не должен двигать общий план.
+   */
+  incompleteStep?: boolean;
 }
 
 export interface AgentRunnerOptions {
@@ -196,6 +211,66 @@ export interface AgentRunnerOptions {
 
 function toMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** Микро-план одной строкой для промпта исполнителя. */
+function formatSubsteps(step: AgentPlanStepContext): string {
+  if (!step.substeps || step.substeps.length === 0) return '';
+  return step.substeps.map((item, index) => `${index + 1}) ${item}`).join('; ');
+}
+
+function overviewStepLine(step: AgentPlanStepContext): string {
+  const micro = formatSubsteps(step);
+  return [
+    `${step.seq}. ${step.title}: ${step.instruction}`,
+    ...(micro ? [`   Микро-план: ${micro}`] : []),
+  ].join('\n');
+}
+
+function stepMessage(step: AgentPlanStepContext): string[] {
+  const micro = formatSubsteps(step);
+  return [
+    `Общий план работы, шаг ${step.seq} из ${step.total}: «${step.title}».`,
+    step.instruction,
+    ...(micro ? [`Микро-план шага: ${micro}.`] : []),
+  ];
+}
+
+/**
+ * Напоминание после «рассказал, но не сделал». Модель видит и шаг, и его
+ * микро-план: ей не нужно заново придумывать маршрут, нужно вызвать инструмент.
+ */
+function buildActionReminder(
+  step: AgentPlanStepContext | undefined,
+  overthought: boolean,
+): string {
+  const head = overthought
+    ? `${OVER_THINK_NOTE}: рассуждение превысило лимит без вызова инструмента. Немедленно вызови инструмент для текущего шага.`
+    : 'Ты описал план/намерение текстом, но не вызвал ни одного инструмента. Не отвечай текстом о том, что собираешься сделать; план → действие в том же ответе.';
+  const micro = step ? formatSubsteps(step) : '';
+
+  return [
+    head,
+    ...(step ? stepMessage(step) : []),
+    ...(micro ? [`Микро-план: ${micro}.`] : []),
+    'Сейчас же вызови инструмент (read_file, create_file, delete_file или верни SEARCH/REPLACE-патч). Не пересказывай общий план.',
+  ].join('\n');
+}
+
+/** Этап просит изменить код: чтения недостаточно, нужна правка/удаление/проверка. */
+function requiresProductiveAction(step: AgentPlanStepContext | undefined): boolean {
+  return step?.type === 'debug' || step?.type === 'refactor';
+}
+
+function buildReadOnlyReminder(step: AgentPlanStepContext | undefined): string {
+  const micro = step ? formatSubsteps(step) : '';
+
+  return [
+    'Ты прочитал файлы, но ещё ничего не изменил. Не отвечай текстом о том, что собираешься сделать; план → действие в том же ответе.',
+    ...(step ? stepMessage(step) : []),
+    ...(micro ? [`Микро-план: ${micro}.`] : []),
+    'Сейчас же внеси правку: create_file, delete_file или верни SEARCH/REPLACE-патч для текущего шага. Не пересказывай общий план.',
+  ].join('\n');
 }
 
 /**
@@ -482,10 +557,17 @@ export async function runAgent({
   let lastPreviewMutation = -1;
   let snapshotCount = 0;
   let lastSnapshotMutation = -1;
+  // Действие в текущем шаге плана: без него текст не закрывает шаг.
+  let stepHasAction = false;
+  // Результативное действие (правка/удаление/проверка) — для debug/refactor.
+  let stepHasProductiveAction = false;
+  let actionRetries = 0;
   const notePatch = (event: AgentPatchEvent) => {
     if (event.ok) {
       readPaths.delete(event.filePath);
       mutationCount += 1;
+      stepHasAction = true;
+      stepHasProductiveAction = true;
     }
     onPatch?.(event);
   };
@@ -524,18 +606,18 @@ export async function runAgent({
     // кэш-префикс остаётся байт-в-байт, даже когда план двигается.
     if (autonomous && orderedSteps.length > 0) {
       const first = orderedSteps[0];
+      const firstMicro = formatSubsteps(first);
       const stepNote = [
         userMessage,
         ...(graphNote ? ['', graphNote] : []),
         '',
-        'Общий план работы — выполни все шаги последовательно, не останавливайся между ними:',
-        ...orderedSteps.map(
-          (step) => `${step.seq}. ${step.title}: ${step.instruction}`,
-        ),
+        'Общий план работы — выполни все шаги последовательно, внутри этапа иди по микро-плану, не останавливайся между ними:',
+        ...orderedSteps.map(overviewStepLine),
         '',
-        `Начни с шага ${first.seq} из ${first.total}: «${first.title}».`,
+        `Сначала прочитай файлы, нужные для общего плана (read_file одним батчем), затем сразу начинай шаг ${first.seq} из ${first.total}: «${first.title}».`,
         first.instruction,
-        'Выполни шаг полностью, сразу переходи к следующему. Не спрашивай подтверждения между шагами.',
+        ...(firstMicro ? [`Микро-план шага ${first.seq}: ${firstMicro}.`] : []),
+        'Не отвечай текстом о том, что собираешься сделать; план → действие в том же ответе: сразу вызывай инструмент. Выполни шаг полностью и сразу переходи к следующему. Не спрашивай подтверждения между шагами.',
       ].join('\n');
 
       messages.push({ role: 'user', content: stepNote });
@@ -545,9 +627,8 @@ export async function runAgent({
             userMessage,
             ...(graphNote ? ['', graphNote] : []),
             '',
-            `Общий план работы, шаг ${planStep.seq} из ${planStep.total}: «${planStep.title}».`,
-            planStep.instruction,
-            'Выполни этот шаг. Если запрос пользователя ему противоречит — следуй запросу.',
+            ...stepMessage(planStep),
+            'Выполни этот шаг по микро-плану: читай файлы по необходимости и сразу вызывай инструменты; не отвечай текстом о том, что собираешься сделать. Если запрос пользователя ему противоречит — следуй запросу.',
           ].join('\n')
         : [userMessage, ...(graphNote ? ['', graphNote] : [])].join('\n');
 
@@ -630,6 +711,10 @@ export async function runAgent({
     texts.push(outcome.text);
     collectedApplied.push(...outcome.applied);
     collectedPatches.push(...outcome.patches);
+    if (outcome.applied.length > 0 || outcome.patches.length > 0) {
+      stepHasAction = true;
+      stepHasProductiveAction = true;
+    }
 
     if (autonomous && stepIndex < orderedSteps.length) {
       const step = orderedSteps[stepIndex];
@@ -638,15 +723,20 @@ export async function runAgent({
 
       if (stepIndex < orderedSteps.length) {
         const next = orderedSteps[stepIndex];
+        const micro = formatSubsteps(next);
         messages.push({ role: 'assistant', content: content || outcome.text });
         messages.push({
           role: 'user',
           content: [
             `Продолжай автономно. Общий план работы, шаг ${next.seq} из ${next.total}: «${next.title}».`,
             next.instruction,
-            'Выполни шаг полностью и переходи к следующему. Не спрашивай подтверждения.',
+            ...(micro ? [`Микро-план шага: ${micro}.`] : []),
+            'Прочитай нужные файлы и сразу действуй по микро-плану: не отвечай текстом о том, что собираешься сделать; сразу вызывай инструмент. Выполни шаг полностью и переходи к следующему. Не спрашивай подтверждения.',
           ].join('\n'),
         });
+        stepHasAction = false;
+        stepHasProductiveAction = false;
+        actionRetries = 0;
         return null;
       }
     }
@@ -727,7 +817,64 @@ export async function runAgent({
     }
 
     if (data.type === 'text') {
-      const finished = await completeText(data.content ?? '', Boolean(data.streamed), roundLive);
+      const content = data.content ?? '';
+      const overthought = Boolean(data.reasoningLimitHit) || reasoningExceedsLimit(data.reasoning);
+      const currentStep =
+        autonomous && orderedSteps.length > 0
+          ? orderedSteps[Math.min(stepIndex, orderedSteps.length - 1)]
+          : planStep;
+      const enoughAction = requiresProductiveAction(currentStep)
+        ? stepHasProductiveAction
+        : stepHasAction;
+      const readOnlyOnly = stepHasAction && !enoughAction;
+
+      // Модель оборвала рассуждение уже после действий: не теряем шаг из-за
+      // пустого итога, но и не зовём её рассуждать дальше — фиксируем «шаг выполнен».
+      if (data.reasoningLimitHit && enoughAction && !content.trim()) {
+        const finished = await completeText('Шаг выполнен.', false, roundLive);
+        if (finished) return finished;
+        continue;
+      }
+
+      const parsed = parseAIResponse(content);
+      const guardActive =
+        profile.fileAccess === 'edit' &&
+        (Boolean(planStep) || (autonomous && orderedSteps.length > 0));
+      const hasPatch = parsed.patches.length > 0;
+      const needsAction =
+        guardActive &&
+        !enoughAction &&
+        !hasPatch &&
+        (overthought ||
+          readOnlyOnly ||
+          (autonomous && orderedSteps.length > 0) ||
+          looksLikePlanOnly(content));
+
+      if (needsAction) {
+        if (actionRetries >= MAX_ACTION_RETRIES) {
+          texts.push(
+            overthought
+              ? `${OVER_THINK_NOTE}: рассуждение превысило лимит, инструмент для шага не вызван.`
+              : readOnlyOnly
+                ? `${OVER_THINK_NOTE}: файлы прочитаны, но правок нет — шаг не выполнен.`
+                : `${OVER_THINK_NOTE}: не удалось перейти к действию — модель описала план текстом, но не вызвала инструменты. Повторите запрос.`,
+          );
+          return { ...finalResult(), incompleteStep: true };
+        }
+
+        if (content.trim()) messages.push({ role: 'assistant', content });
+        actionRetries += 1;
+        messages.push({
+          role: 'user',
+          content:
+            readOnlyOnly && !overthought
+              ? buildReadOnlyReminder(currentStep)
+              : buildActionReminder(currentStep, overthought),
+        });
+        continue;
+      }
+
+      const finished = await completeText(content, Boolean(data.streamed), roundLive);
       if (finished) return finished;
       continue;
     }
@@ -773,6 +920,11 @@ export async function runAgent({
         function: { name: call.name, arguments: JSON.stringify(call.args) },
       })),
     });
+
+    // Любой вызов инструмента — уже действие: шаг больше не «только текст».
+    // Счётчик напоминаний сбрасывает только закрытие шага: чтение без правки
+    // не даёт бесконечно «думать» между раундами.
+    stepHasAction = true;
 
     const batchReadPaths: string[] = [];
 
@@ -835,20 +987,30 @@ export async function runAgent({
         if (call.name === 'create_file' && result.startsWith('Успех:')) {
           if (path) readPaths.delete(path);
           mutationCount += 1;
+          stepHasProductiveAction = true;
+        }
+
+        if (call.name === 'delete_file' && result.startsWith('Успех:')) {
+          if (path) readPaths.delete(path);
+          mutationCount += 1;
+          stepHasProductiveAction = true;
         }
 
         if (call.name === 'run_terminal_command' && result.startsWith('Успех:')) {
           readPaths.clear();
           mutationCount += 1;
+          stepHasProductiveAction = true;
         }
 
         if (call.name === 'git_commit' && result.startsWith('Успех:')) {
           commitCount += 1;
+          stepHasProductiveAction = true;
         }
 
         if (call.name === 'start_preview' && result.startsWith('Успех:')) {
           previewCount += 1;
           lastPreviewMutation = mutationCount;
+          stepHasProductiveAction = true;
         }
 
         if (

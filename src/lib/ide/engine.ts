@@ -89,7 +89,7 @@ export class CodeSageEngine {
     }
   }
 
-  /** Файловые операции редактора: агенту они не выдаются как инструменты. */
+  /** Переименование остаётся операцией редактора: агенту оно не выдаётся. */
   async renameFile(from: string, to: string): Promise<CommandResult> {
     const source = from.replace(/^\/+/, '');
     const target = to.replace(/^\/+/, '').trim();

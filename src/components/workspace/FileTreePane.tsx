@@ -67,7 +67,7 @@ interface FileTreePaneProps {
   onSelect: (path: string) => void;
   onOpenFolder: () => void;
   onOpenPalette: () => void;
-  /** Файловые операции редактора; агенту удаление и переименование недоступны. */
+  /** Файловые операции редактора; агенту доступно только удаление через delete_file. */
   onCreateFile?: (path: string) => void | Promise<unknown>;
   onRenameFile?: (from: string, to: string) => void | Promise<unknown>;
   onDeleteFile?: (path: string) => void | Promise<unknown>;

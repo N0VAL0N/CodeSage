@@ -20,6 +20,12 @@ function createEngine(files: Record<string, string>): FakeEngine {
       store[clean(path)] = content;
       return { exitCode: 0, output: `Файл ${path} создан.` };
     },
+    deleteFile: async (path: string) => {
+      const key = clean(path);
+      if (!(key in store)) return { exitCode: 1, output: `Не удалось удалить ${path}.` };
+      delete store[key];
+      return { exitCode: 0, output: `Файл ${key} удалён.` };
+    },
   };
 
   return { engine: engine as unknown as CodeSageEngine, store };
@@ -140,6 +146,47 @@ describe('create_file', () => {
 
     expect(result).toContain('не входит в задание');
     expect(store['src/Other.tsx']).toBe('чужой код');
+  });
+});
+
+describe('delete_file', () => {
+  it('удаляет файл и говорит, что его можно вернуть откатом', async () => {
+    const { engine, store } = createEngine({
+      'src/App.tsx': 'код',
+      'src/OldCounter.tsx': 'старый счётчик',
+    });
+
+    const result = await executeIdeTool('delete_file', { path: 'src/OldCounter.tsx' }, engine);
+
+    expect(result).toContain('удалён');
+    expect(result).toContain('откатом чекпоинта');
+    expect(store['src/OldCounter.tsx']).toBeUndefined();
+  });
+
+  it('без path и для несуществующего файла отвечает ошибкой', async () => {
+    const { engine } = createEngine({ 'src/App.tsx': 'код' });
+
+    await expect(executeIdeTool('delete_file', {}, engine)).resolves.toBe('Ошибка: не указан path.');
+    await expect(executeIdeTool('delete_file', { path: 'src/Ghost.tsx' }, engine)).resolves.toContain(
+      'не найден',
+    );
+  });
+
+  it('не удаляет служебные файлы .git и файлы в режиме задания', async () => {
+    const { engine, store } = createEngine({
+      'src/App.tsx': 'код',
+      '.git/config': '[core]',
+    });
+    const scope = { allowCreateFiles: true, allowedPaths: ['src/App.tsx'] };
+
+    await expect(executeIdeTool('delete_file', { path: '.git/config' }, engine)).resolves.toContain(
+      '.git удалять нельзя',
+    );
+    await expect(
+      executeIdeTool('delete_file', { path: 'src/App.tsx' }, engine, scope),
+    ).resolves.toContain('недоступно в режиме задания');
+    expect(store['.git/config']).toBe('[core]');
+    expect(store['src/App.tsx']).toBe('код');
   });
 });
 

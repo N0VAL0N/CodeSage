@@ -67,6 +67,7 @@ async function readStream(
   let usage: AgentChatResponse['usage'] | undefined;
   let budget: BudgetState | undefined;
   let compacted: AgentChatResponse['compacted'];
+  let reasoningLimitHit = false;
   let stopped = false;
 
   const handle = (event: string, data: string) => {
@@ -110,9 +111,19 @@ async function readStream(
       return;
     }
 
+    if (event === 'reasoning_limit') {
+      reasoningLimitHit = true;
+      return;
+    }
+
     if (event === 'done') {
-      const payload = parseJson<{ aborted?: boolean; budget?: BudgetState }>(data);
+      const payload = parseJson<{
+        aborted?: boolean;
+        reasoningLimitHit?: boolean;
+        budget?: BudgetState;
+      }>(data);
       stopped = payload?.aborted === true;
+      if (payload?.reasoningLimitHit === true) reasoningLimitHit = true;
       if (payload?.budget) budget = payload.budget;
       return;
     }
@@ -151,6 +162,7 @@ async function readStream(
     type: toolCalls.length > 0 ? 'tool_calls' : 'text',
     content: text,
     ...(reasoning ? { reasoning } : {}),
+    ...(reasoningLimitHit ? { reasoningLimitHit: true } : {}),
     ...(toolCalls.length > 0 ? { toolCalls } : {}),
     ...(usage ? { usage } : {}),
     ...(budget ? { budget } : {}),

@@ -191,6 +191,28 @@ describe('PlanRepository', () => {
     expect(plan.steps.every((step) => step.key === null)).toBe(true);
   });
 
+  it('сохраняет микро-план этапа в KV и возвращает его без изменений', async () => {
+    const agent = createPlanRepository(storage, Date.now, AGENT_PLAN_KEY_PREFIX);
+    await agent.startFromGenerated(sessionId, [
+      {
+        seq: 1,
+        title: 'Починить App',
+        instruction: 'Исправь обработчик.',
+        type: 'debug',
+        substeps: ['Прочитай src/App.tsx', 'Замени обработчик', 'Проверь сборку'],
+      },
+    ]);
+
+    const restored = await createPlanRepository(storage, Date.now, AGENT_PLAN_KEY_PREFIX).getPlan(
+      sessionId,
+    );
+    expect(restored?.steps[0].substeps).toEqual([
+      'Прочитай src/App.tsx',
+      'Замени обработчик',
+      'Проверь сборку',
+    ]);
+  });
+
   it('стартует с указанного юнита маршрута', async () => {
     const unit = firstUnit();
     const expected = unitSteps(unit.id)[1];
