@@ -116,6 +116,17 @@ describe('системный промпт контура', () => {
     expect(text).toContain('файлы и патчи');
   });
 
+  it('просит визуально богатый результат без фейков и не дробить работу на микРО-шаги', () => {
+    const text = buildSystemInstruction(getProfile('dev_solo'));
+
+    expect(text).toContain('визуально богатым');
+    expect(text).toContain('никаких выдуманных цифр');
+    expect(text).toContain('ОДИН раз в конце этапа');
+    expect(text).toContain('1–2 раза на задачу');
+    expect(text).toContain('Скелет проекта и граф зависимостей');
+    expect(text).toContain('мёртвый код');
+  });
+
   it('учебный контур по-прежнему запрещает готовый код', () => {
     const text = buildSystemInstruction(getProfile('learn_with_teacher'));
 
@@ -150,7 +161,7 @@ describe('системный промпт контура', () => {
     const autonomous = buildSystemInstruction(dev, { autonomous: true });
     expect(normal).not.toContain('Ты в автономном режиме');
     expect(autonomous).toContain(
-      'Ты в автономном режиме. Выполняй шаги плана последовательно. Не спрашивай подтверждения. Каждый шаг дроби на под-шаги. Генерируй несколько tool_calls за один ответ, если это возможно.',
+      'Ты в автономном режиме. Выполняй этапы плана последовательно. Не спрашивай подтверждения. Один этап — одна законченная итерация: внутри можно делать несколько tool_calls, но коммит и проверка — в конце этапа, а не после каждого файла.',
     );
     expect(buildSystemInstruction(teacher, { autonomous: true })).not.toContain('Ты в автономном режиме');
   });
