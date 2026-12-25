@@ -16,6 +16,8 @@
 | `src/lib/ide/browser/protocol.ts` | `MAX_PLAN_STEPS = 8`, `SNAPSHOT_MAX_CHARS = 1 400`, `STEP_MAX_CHARS = 160`, `SNAPSHOT_MAX_NODES = 400`, mobile 390×844 | константы модуля | экономика DOM-агента |
 | `src/app/api/agent/browser/route.ts` | `PLAN_MAX_TOKENS = 700`, `REPORT_MAX_TOKENS = 400`, `MAX_LOG_LINES = 12` | константы роута | лимиты двух вызовов DOM-агента |
 | `src/lib/core/agent/planner.ts` | шаги/ветки плана — структура, лимит раундов отсутствует | — | план как данные |
+| `src/lib/core/agent/plan-generator.ts` | `MAX_GENERATED_STEPS = 3` | константа модуля | план от результата, один этап = одна итерация |
+| `src/lib/core/agent/runner.ts` | `MAX_GRAPH_CONTEXT_CHARS = 4 000`, `MAX_RUN_COMMITS = 2` | константы модуля | граф в первом контексте; не больше 2 коммитов за запуск |
 | `src/lib/client/editor-state.ts` | нет лимитов; активный файл в памяти вкладки | — | снимок для наставника |
 
 ## Rate limit (env + дефолт в минуту)
@@ -40,7 +42,9 @@
 | Где | Значение | Заметка |
 |---|---|---|
 | `src/lib/ide/folder-access.ts` | `MAX_FOLDER_FILES = 200`, `MAX_FOLDER_FILE_CHARS = 400_000` | импорт папки с диска |
-| `src/lib/ide/persistence.ts` | `MAX_SNAPSHOT_CHARS = 1_500_000`, `MAX_FILE_CHARS = 400_000` | снимок в localStorage |
+| `src/lib/ide/persistence.ts` | `MAX_SNAPSHOT_CHARS = 1_500_000`, `MAX_FILE_CHARS = 400_000`; файлы проекта — `codesage:project:<id>` | снимок в localStorage |
+| `src/hooks/use-ide-engine.ts` | `AUTO_PERSIST_DELAY_MS = 700` | дебаунс автосохранения файлов проекта |
+| `src/lib/client/chat-storage.ts` | `MAX_STORED_CHAT_ITEMS = 100` | локальная история чата |
 | `src/lib/ide/tools/search.ts` | 8 файлов, 4 строки/файл, 2 000 символов ответа | `search_code` |
 | `src/lib/ide/index/symbols.ts` | `SYMBOL_FILES_LIMIT = 400`, `SYMBOL_RESULT_LIMIT = 20`, `SYMBOL_MAX_CHARS = 2_000` | индекс символов |
 | `src/lib/ide/graph.ts` | `GRAPH_MAX_FILES = 80`, `GRAPH_MAX_EDGES = 240` | граф импортов/вызовов |
@@ -57,7 +61,7 @@
 | `src/lib/client/editor-settings.ts` | шрифт 10–24 px (дефолт 13), таб 2–8 (дефолт 2) | `editor-settings` в localStorage |
 | `src/lib/client/editor-tabs.ts` | `MAX_OPEN_TABS = 12` | вкладки редактора |
 | `src/components/workspace/EditorPane.tsx` | `PERSIST_DELAY_MS = 800` | дебаунс снимка |
-| `src/components/workspace/PreviewPane.tsx` | mobile 390×844 (из `protocol.ts`), fullscreen `70dvh` | предпросмотр |
+| `src/components/workspace/PreviewPane.tsx` | mobile 390×844 (из `protocol.ts`), полноэкранный режим — портал `fixed inset-0 h-dvh` | предпросмотр |
 | `src/components/project/ProjectSessionView.tsx` | дебаунс обновления скелета 1 500 мс | панель скелета, не cachePrefix |
 | `src/components/classes/ClassesPanel.tsx` | `COPY_FEEDBACK_MS = 1500` | подпись «Скопирован» у кода приглашения |
 | `src/lib/classes/assignment-logic.ts` | 20 файлов, 40 000 символов/файл, 200 000 всего, 10 тестов, 4 000 символов/тест | задания класса |
