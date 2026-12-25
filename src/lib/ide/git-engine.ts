@@ -1,5 +1,6 @@
 import type { TreeEntry } from 'isomorphic-git';
 
+import { filesLabel } from '@/lib/client/plural';
 import type { VirtualFileSystem } from './vfs';
 
 /**
@@ -172,7 +173,7 @@ export class GitEngine {
 
       return {
         ok: true,
-        message: `Коммит ${oid.slice(0, 7)}: ${changes.length} файл(ов)`,
+        message: `Коммит ${oid.slice(0, 7)}: ${filesLabel(changes.length)}`,
         oid,
         files: changes.map((change) => change.path),
       };
@@ -362,7 +363,7 @@ export class GitEngine {
         ok: true,
         oid,
         files: [...files.keys()],
-        message: `Откат к ${oid.slice(0, 7)}: восстановлено ${files.size} файл(ов)`,
+        message: `Откат к ${oid.slice(0, 7)}: восстановлено ${filesLabel(files.size)}`,
       };
     } catch (error: unknown) {
       return { ok: false, message: `Откат не выполнен: ${toMessage(error)}` };
