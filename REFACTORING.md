@@ -20,9 +20,28 @@
     существующего файла (чтобы «уже есть» не подменялось).
   - `formatToolArgsForLog`: в SSE/события уходят полные `args`, а для битого
     JSON — `rawArgs` + `argumentError`.
-- **Парсер стрима** — `src/lib/core/llm/client.ts`: `AgentStreamToolCall`
-  получил `rawArgs/argumentError`; `request.ts` и `route.ts` их пробрасывают.
-  `path` больше не теряется из-за оборванной строки.
+- **Парсер стрима** — `src/lib/core/agent/tool-call-stream.ts`:
+  `ToolCallAccumulator` копит дельты и валидирует их только в `finalize()`,
+  после закрытия потока и `finish_reason`. `tool_calls` исполняются только при
+  `finish_reason: tool_calls` (или `null` у провайдера без поля); `length` даёт
+  `truncated` без вызова, `stop` с недособранными вызовами — `incomplete`.
+  `AgentStreamToolCall` с `rawArgs/argumentError` реэкспортируется из
+  `llm/client.ts`; `request.ts` и `route.ts` пробрасывают `truncated`.
+- **Лимит файла и `append_file`** — `tool-args.ts`: `MAX_FILE_CHUNK_CHARS =
+  10 000`, `oversizedFileMessage`, `isFileTooLargeError`; `create_file` и
+  `append_file` больше лимита не исполняются. `append_file` добавлен в
+  `fs.ts`, `executor.ts`, `registry.ts`, `types.ts` и только для `dev_solo`
+  (в задании — при `allowCreateFiles`); `looksLikePatch` вынесен в
+  `src/lib/ide/tools/file-guards.ts`.
+- **Лимит вывода и обрыв** — `llm/client.ts`: `agentMaxTokens()` (env
+  `AGENT_MAX_TOKENS`, дефолт 8 000) для стрима и JSON-фолбэка. Раннер при
+  `truncated` один раз (`MAX_TRUNCATION_RETRIES = 1`) просит разбить большой
+  вызов; повтор слишком большого вызова после ошибки валидатора получает
+  `truncationRecoveryMessage()` вместо бесконечного цикла.
+- **`StepState`** — `src/lib/core/agent/step-state.ts`: флаги шага
+  (`hasAction`, `hasProductiveAction`, `lastToolFailed`), счётчики мутаций,
+  предпросмотра/снимка, коммитов, обрывов и повторов собраны в один класс с
+  чистыми переходами; `runner.ts` использует его вместо десяти локальных `let`.
 - **Закрытие шага** — `src/lib/core/agent/runner.ts`: `stepHasAction` ставится
   только после успешного результата, `lastToolFailed` запрещает закрывать шаг
   текстом после ошибки; заглушка дополнительно перепроверяется по VFS после
@@ -52,34 +71,44 @@
 
 Сейчас `runner.ts` ~1300 строк и совмещает пять ролей. Предлагаемое деление:
 
-1. **`agent/tool-args.ts`** (готово) — парсинг/валидация аргументов.
-2. **`agent/loop-guard.ts`** (готово) — чистые детекторы петель.
-3. **`agent/history.ts`** — оставить только гигиену истории и ContextPolicy;
+1. **`agent/tool-args.ts`** (готово) — парсинг/валидация аргументов, лимит
+   `create_file`/`append_file`.
+2. **`agent/tool-call-stream.ts`** (готово) — сборка tool_calls из дельт,
+   `finish_reason`, `truncated/incomplete`.
+3. **`agent/loop-guard.ts`** (готово) — чистые детекторы петель.
+4. **`agent/step-state.ts`** (готово) — флаги шага и счётчики мутаций/повторов
+   с чистыми переходами; `runner.ts` больше не держит их в локальных `let`.
+   `loopRecoveries`/`reasoningHistory` пока остались в замыкании раннера —
+   перенести в `StepState` вместе с `tool-runner`.
+5. **`ide/tools/file-guards.ts`** (готово) — `looksLikePatch`; сюда же
+   переносить следующие чистые проверки файлов.
+6. **`agent/reminders.ts`** (готово) — `AgentPlanStepContext`, формулировки шага
+   и напоминания `buildActionReminder`/`buildReadOnlyReminder`/
+   `buildFailureReminder`; `runner.ts` реэкспортирует тип для прежних импортов.
+7. **`agent/tool-runner.ts`** — следующий шаг: исполнение батча tool_calls,
+   guard'ы (`readPaths`, preview/snapshot, commit limit), обновление `StepState`.
+8. **`agent/history.ts`** — оставить только гигиену истории и ContextPolicy;
    вынести `needsThinkingFallback`/reasoning-политику в `agent/reasoning.ts`
    при следующем касании.
-4. **`agent/run-loop.ts`** — цикл раундов «запрос → текст/tool_calls → recovery»;
+9. **`agent/run-loop.ts`** — цикл раундов «запрос → текст/tool_calls → recovery»;
    без VFS и без UI.
-5. **`agent/tool-runner.ts`** — исполнение батча tool_calls, guard'ы
-   (`readPaths`, preview/snapshot, commit limit), обновление `StepState`.
-6. **`agent/step-state.ts`** — `StepState { hasAction, hasProductiveAction,
-   lastToolFailed, actionRetries, loopRecoveries, reasoningHistory }` с чистыми
-   переходами; сейчас это 10 локальных `let` в `runAgent`.
-7. **`agent/patches.ts`** — применение/сопоставление live-патчей; сейчас
-   `applyOnePatch`/`consumeLivePatches` живут в runner.
-8. **`ide/tools/executor.ts`** — оставить диспетчер; проверки файлов/контента
-   вынести в `ide/tools/file-guards.ts` (чистые функции).
-9. **`app/api/agent/chat/route.ts`** — оставить HTTP/SSE; сборку сообщений,
-   compaction и reasoning-fallback вынести в `server/agent-turn.ts`.
-10. **UI** — `use-agent-chat.ts` уже большой: разделить `submit` на
+10. **`agent/patches.ts`** — применение/сопоставление live-патчей; сейчас
+    `applyOnePatch`/`consumeLivePatches` живут в runner.
+11. **`app/api/agent/chat/route.ts`** — оставить HTTP/SSE; сборку сообщений,
+    compaction и reasoning-fallback вынести в `server/agent-turn.ts`.
+12. **UI** — `use-agent-chat.ts` уже большой: разделить `submit` на
     `prepareTurn`, `runTurn`, `finalizeTurn`.
 
 ## 4. Порядок работ
 
 - **Фаза 0 (сделано):** поведенческие фиксы + регрессии:
-  `tool-args.test.ts`, `loop-guard.test.ts`, `history.test.ts`, новые кейсы
+  `tool-args.test.ts`, `loop-guard.test.ts`, `history.test.ts`,
+  `tool-call-stream.test.ts`, `step-state.test.ts`, новые кейсы
   `runner.test.ts` / `executor.test.ts`.
-- **Фаза 1:** вынести `StepState` и `tool-runner` из `runner.ts` **без изменения
-  поведения**; тесты `runner.test.ts` — единственный критерий. Отдельный коммит.
+- **Фаза 1 (частично):** `StepState`, `tool-call-stream` и `file-guards`
+  вынесены без изменения поведения; `runner.test.ts` — критерий. Осталось
+  вынести `tool-runner` (батч tool_calls и guard'ы) и `patches`. Отдельный
+  коммит.
 - **Фаза 2:** вынести `run-loop` (запрос/recovery/loop) и `patches`; покрыть
   оставшиеся ветки тестами SSE loop/stagnation.
 - **Фаза 3:** `server/agent-turn.ts` для route; убрать дублирование
