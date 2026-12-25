@@ -9,6 +9,7 @@ import {
   normalizeProjectName,
   type ProjectTemplateId,
 } from "@/lib/client/project-templates";
+import { filesLabel } from "@/lib/client/plural";
 import { cn } from "@/lib/utils";
 
 interface ProjectCreateDialogProps {
@@ -125,7 +126,7 @@ export function ProjectCreateDialog({
 
           <details className="rounded-xl border border-border/60 p-3">
             <summary className="cursor-pointer text-xs font-medium">
-              Что попадёт в проект · {preview.files.length} файл(ов)
+              Что попадёт в проект · {filesLabel(preview.files.length)}
             </summary>
             <ul className="mt-2 space-y-1 font-mono text-[10px] leading-4 text-muted-foreground">
               {preview.files.map((file) => (

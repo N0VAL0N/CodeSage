@@ -22,6 +22,7 @@ import {
   subscribeAgentPlan,
 } from "@/lib/client/agent-plan";
 import { clearRemoteHistory, loadRemoteHistory } from "@/lib/client/agent-session";
+import { clearChatItems, loadChatItems, saveChatItems } from "@/lib/client/chat-storage";
 import { getActiveCode } from "@/lib/client/editor-state";
 import { applyPatchEntry } from "@/lib/client/patch-apply";
 import { refreshProjectSkeleton } from "@/lib/client/skeleton-refresh";
@@ -55,7 +56,12 @@ import {
 import { buildContext } from "@/lib/core/context/builder";
 import { patchKey } from "@/lib/core/diff/stream";
 import { patchSummary, toPatchViews, type PatchView } from "@/lib/core/diff/view";
-import type { AssignmentPolicy, ContourId } from "@/lib/core/profiles";
+import {
+  getProfile,
+  resolveAutonomous,
+  type AssignmentPolicy,
+  type ContourId,
+} from "@/lib/core/profiles";
 import type { CodePatch, PlanStep } from "@/lib/core/types";
 
 /** Патч без пути в ответе модели применяется к точке входа — как и в runAgent. */
@@ -134,6 +140,11 @@ export function useAgentChat({
     getAgentSettingsSnapshot,
     getServerAgentSettingsSnapshot,
   );
+  const autonomousActive = resolveAutonomous(
+    getProfile(contour),
+    settings.autonomous,
+    Boolean(assignment),
+  );
 
   // План — внешний стор: его обновляет этот хук, а читает канвас.
   const getPlanSnapshot = useCallback(() => getWorkPlanSnapshot(sessionId), [sessionId]);
@@ -179,9 +190,19 @@ export function useAgentChat({
     if (!enabled) return;
     let cancelled = false;
 
-    // После перезагрузки вкладки диалог продолжается: история приходит из KV.
+    // После перезагрузки вкладки диалог продолжается: история приходит из KV,
+    // а локальный снимок (с событиями инструментов) поднимается сразу.
     void (async () => {
-      const remote = await loadRemoteHistory(sessionId);
+      const remotePromise = loadRemoteHistory(sessionId);
+      await Promise.resolve();
+      if (cancelled) return;
+
+      const local = loadChatItems<ChatItem>(sessionId, "agent");
+      if (local.length > 0) {
+        setItems((previous) => (previous.length > 0 ? previous : local));
+      }
+
+      const remote = await remotePromise;
       if (cancelled || remote.messages.length === 0) return;
 
       historyRef.current = remote.messages;
@@ -209,6 +230,12 @@ export function useAgentChat({
       cancelled = true;
     };
   }, [enabled, sessionId]);
+
+  // Каждое изменение диалога сохраняем локально; пустой чат чистится в reset().
+  useEffect(() => {
+    if (!enabled || items.length === 0) return;
+    saveChatItems(sessionId, "agent", items);
+  }, [enabled, items, sessionId]);
 
   const appendToAgent = useCallback((agentId: string, patch: (item: ChatItem) => ChatItem) => {
     setItems((previous) => previous.map((item) => (item.id === agentId ? patch(item) : item)));
@@ -400,6 +427,12 @@ export function useAgentChat({
         if (pre.exitCode !== 0) setError(pre.output);
 
         const engine = await ide.getEngine();
+        let projectGraph = "";
+        try {
+          projectGraph = await engine.dependencyGraph();
+        } catch {
+          // Граф — подсказка первому контексту; без него агент работает как раньше.
+        }
 
         // Тот же конверт, что у наставника: префикс кэша из скелета и политики,
         // активный файл — в динамической части.
@@ -513,12 +546,15 @@ export function useAgentChat({
           ...(remainingPlanSteps.length > 0 ? { planSteps: remainingPlanSteps } : {}),
           autonomous: settings.autonomous,
           approveTool: (call) => {
-            if (!requiresToolApproval(call.name, settings)) return true;
+            // Автономный режим не спрашивает подтверждений — иначе скрытый
+            // список подтверждений остановил бы прогон.
+            if (autonomousActive || !requiresToolApproval(call.name, settings)) return true;
             return requestApproval(call);
           },
           contour,
           sessionId,
-          patchMode: settings.autoApproveEdits ? "apply" : "propose",
+          patchMode: settings.autoApproveEdits || autonomousActive ? "apply" : "propose",
+          projectGraph,
           signal: controller.signal,
           ...(assignment ? { assignment } : {}),
         });
@@ -666,6 +702,7 @@ export function useAgentChat({
       advanceCompletedSteps,
       appendToAgent,
       assignment,
+      autonomousActive,
       clearApprovals,
       contour,
       enabled,
@@ -758,6 +795,7 @@ export function useAgentChat({
     // «Новая задача» — чистая память и чистый план: старое облако этой сессии
     // больше не нужно, канвас не должен показывать прошлый маршрут.
     clearWorkPlan(sessionId);
+    clearChatItems(sessionId, "agent");
     void resetAgentPlan(sessionId);
     void clearRemoteHistory(sessionId);
   }, [clearApprovals, sessionId]);

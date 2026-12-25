@@ -4,9 +4,13 @@ import {
   MAX_SNAPSHOT_CHARS,
   WORKSPACE_STORAGE_KEY,
   buildSnapshot,
+  clearProjectWorkspace,
   clearWorkspace,
   isWorkspacePath,
+  loadProjectWorkspace,
   loadWorkspace,
+  projectFilesKey,
+  saveProjectWorkspace,
   saveWorkspace,
   type SnapshotStorage,
 } from '../persistence';
@@ -134,5 +138,24 @@ describe('saveWorkspace / loadWorkspace', () => {
     expect(loadWorkspace(null)).toBeNull();
     expect(saveWorkspace({ version: 1, savedAt: 0, files: {} }, null)).toBe(false);
     expect(() => clearWorkspace(null)).not.toThrow();
+  });
+
+  it('хранит файлы проектов под отдельными ключами и не смешивает их', () => {
+    const { storage, map } = memoryStorage();
+    const a = buildSnapshot([['src/App.tsx', 'проект A']], 1).snapshot;
+    const b = buildSnapshot([['src/App.tsx', 'проект B']], 2).snapshot;
+
+    expect(saveProjectWorkspace('project-a', a, storage)).toBe(true);
+    expect(saveProjectWorkspace('project-b', b, storage)).toBe(true);
+
+    expect(projectFilesKey('project-a')).toBe('codesage:project:project-a');
+    expect(loadProjectWorkspace('project-a', storage)?.files['src/App.tsx']).toBe('проект A');
+    expect(loadProjectWorkspace('project-b', storage)?.files['src/App.tsx']).toBe('проект B');
+    expect(loadProjectWorkspace('missing', storage)).toBeNull();
+    expect(map.has(WORKSPACE_STORAGE_KEY)).toBe(false);
+
+    clearProjectWorkspace('project-a', storage);
+    expect(loadProjectWorkspace('project-a', storage)).toBeNull();
+    expect(loadProjectWorkspace('project-b', storage)?.files['src/App.tsx']).toBe('проект B');
   });
 });

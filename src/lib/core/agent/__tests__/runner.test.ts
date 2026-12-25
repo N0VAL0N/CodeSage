@@ -1,5 +1,10 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { runAgent, type AgentToolEvent } from '../runner';
+import {
+  MAX_GRAPH_CONTEXT_CHARS,
+  MAX_RUN_COMMITS,
+  runAgent,
+  type AgentToolEvent,
+} from '../runner';
 import type { CodeSageEngine } from '../../../ide/engine';
 
 interface FakeEngine {
@@ -19,6 +24,7 @@ function createEngine(files: Record<string, string>): FakeEngine {
     },
     runCommand: async () => ({ exitCode: 0, output: '' }),
     getPreviewHtml: async () => '<html></html>',
+    gitCommit: async () => ({ exitCode: 0, output: 'коммит создан' }),
   };
 
   return { engine: engine as unknown as CodeSageEngine, store };
@@ -568,6 +574,119 @@ describe('без лимита шагов', () => {
     expect(requests).toHaveLength(13);
     expect(result.text).toBe('Прочитал всё, правок нет.');
     expect(result).not.toHaveProperty('truncated');
+  });
+
+  it('не читает один и тот же файл повторно в следующих раундах', async () => {
+    const { engine } = createEngine({ 'src/App.tsx': 'большой код App' });
+    const requests = mockChat([
+      {
+        type: 'tool_calls',
+        toolCalls: [{ id: 'r1', name: 'read_file', args: { path: 'src/App.tsx' } }],
+      },
+      {
+        type: 'tool_calls',
+        toolCalls: [{ id: 'r2', name: 'read_file', args: { path: 'src/App.tsx' } }],
+      },
+      { type: 'text', content: 'Файл уже прочитан.' },
+    ]);
+
+    await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'посмотри App',
+      onChunk: () => {},
+    });
+
+    const secondRoundTool = requests[2].history
+      .filter((message) => message.role === 'tool')
+      .find((message) => message.tool_call_id === 'r2');
+    expect(secondRoundTool?.content).toContain('уже прочитан');
+    expect(secondRoundTool?.content).not.toContain('большой код App');
+  });
+
+  it('передаёт граф зависимостей в первом контексте и обрезает его до лимита', async () => {
+    const { engine } = createEngine({ 'src/App.tsx': 'код' });
+    const requests = mockChat([{ type: 'text', content: 'Готово.' }]);
+    const hugeGraph = `src/App.tsx -> src/View.tsx\n${'x'.repeat(MAX_GRAPH_CONTEXT_CHARS + 100)}`;
+
+    await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'проверь',
+      onChunk: () => {},
+      projectGraph: hugeGraph,
+    });
+
+    const user = requests[0].history.find((message) => message.role === 'user');
+    expect(user?.content).toContain('Граф зависимостей проекта');
+    expect(user?.content).toContain('src/App.tsx -> src/View.tsx');
+    expect(user?.content).toContain('граф обрезан');
+    expect(user?.content?.length ?? 0).toBeLessThan(MAX_GRAPH_CONTEXT_CHARS + 500);
+  });
+
+  it('не повторяет start_preview, пока файлы не менялись', async () => {
+    const { engine } = createEngine({ 'src/App.tsx': 'код' });
+    const requests = mockChat([
+      { type: 'tool_calls', toolCalls: [{ id: 'p1', name: 'start_preview', args: {} }] },
+      { type: 'tool_calls', toolCalls: [{ id: 'p2', name: 'start_preview', args: {} }] },
+      { type: 'text', content: 'Готово.' },
+    ]);
+
+    await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'собери',
+      onChunk: () => {},
+    });
+
+    const secondPreview = requests[2].history
+      .filter((message) => message.role === 'tool')
+      .find((message) => message.tool_call_id === 'p2');
+    expect(secondPreview?.content).toContain('уже актуален');
+  });
+
+  it('не повторяет browser_snapshot, пока файлы не менялись', async () => {
+    const { engine } = createEngine({ 'src/App.tsx': 'код' });
+    (engine as unknown as { domSnapshot: () => Promise<string | null> }).domSnapshot = async () =>
+      'viewport: 1280×720\nbody [0]';
+    const requests = mockChat([
+      { type: 'tool_calls', toolCalls: [{ id: 's1', name: 'browser_snapshot', args: {} }] },
+      { type: 'tool_calls', toolCalls: [{ id: 's2', name: 'browser_snapshot', args: {} }] },
+      { type: 'text', content: 'Готово.' },
+    ]);
+
+    await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'посмотри страницу',
+      onChunk: () => {},
+    });
+
+    const secondSnapshot = requests[2].history
+      .filter((message) => message.role === 'tool')
+      .find((message) => message.tool_call_id === 's2');
+    expect(secondSnapshot?.content).toContain('уже актуален');
+  });
+
+  it(`не даёт сделать больше ${MAX_RUN_COMMITS} коммитов за запуск`, async () => {
+    const { engine } = createEngine({ 'src/App.tsx': 'код' });
+    const commits = Array.from({ length: MAX_RUN_COMMITS + 1 }, (_, index) => ({
+      type: 'tool_calls',
+      toolCalls: [{ id: `c${index}`, name: 'git_commit', args: { message: `коммит ${index}` } }],
+    }));
+    const requests = mockChat([...commits, { type: 'text', content: 'Готово.' }]);
+
+    await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'закоммить',
+      onChunk: () => {},
+    });
+
+    const lastCommit = requests[requests.length - 1].history
+      .filter((message) => message.role === 'tool')
+      .find((message) => message.tool_call_id === `c${MAX_RUN_COMMITS}`);
+    expect(lastCommit?.content).toContain('достаточно');
   });
 
   it('пустой tool-ответ не оставляет пользователя без текста', async () => {

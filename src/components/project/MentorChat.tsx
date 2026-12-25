@@ -15,6 +15,7 @@ interface MentorChatProps {
   attempt: MentorAttempt | null;
   onSend: (message: string, stepId?: string | null) => void;
   onStop: () => void;
+  onNewChat?: () => void;
 }
 
 const BASE_SUGGESTIONS = [
@@ -43,6 +44,7 @@ export function MentorChat({
   attempt,
   onSend,
   onStop,
+  onNewChat,
 }: MentorChatProps) {
   const [draft, setDraft] = useState("");
 
@@ -62,11 +64,22 @@ export function MentorChat({
     <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-border/60">
       <div className="flex items-center justify-between gap-2 border-b border-border/60 px-4 py-3">
         <h2 className="text-sm font-medium">Наставник</h2>
-        {isStreaming ? (
-          <p className="text-[11px] text-muted-foreground">стрим идёт…</p>
-        ) : (
-          <p className="text-[11px] text-muted-foreground">сократический режим</p>
-        )}
+        <div className="flex items-center gap-3">
+          {isStreaming ? (
+            <p className="text-[11px] text-muted-foreground">стрим идёт…</p>
+          ) : (
+            <p className="text-[11px] text-muted-foreground">сократический режим</p>
+          )}
+          {onNewChat && messages.length > 0 ? (
+            <button
+              type="button"
+              onClick={onNewChat}
+              className="text-[11px] text-muted-foreground underline underline-offset-4 hover:text-foreground"
+            >
+              Новый чат
+            </button>
+          ) : null}
+        </div>
       </div>
 
       <ChatMessages

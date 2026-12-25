@@ -38,7 +38,15 @@ import { getAgentReportSnapshot } from "@/lib/client/agent-report";
 import { defaultChatTab, type ChatTab } from "@/lib/client/chat-tab";
 import { buildCommands, type Command } from "@/lib/client/commands";
 import { closeEditorTab, openEditorTab } from "@/lib/client/editor-tabs";
+import { filesLabel } from "@/lib/client/plural";
 import { hydrateLearningProgress, recordCompletedStep } from "@/lib/client/progress";
+import {
+  cacheHitRate,
+  estimateCostUsd,
+  formatPercent,
+  formatTokens,
+  formatUsd,
+} from "@/lib/client/usage";
 import { refreshProjectSkeleton } from "@/lib/client/skeleton-refresh";
 import {
   getAgentPlanSnapshot,
@@ -102,7 +110,7 @@ type CenterTab = (typeof CENTER_TABS)[number]["id"];
 export function ProjectSessionView({ session }: { session: ProjectSession }) {
   const chat = useMentorChat(session.sessionId);
   const plan = usePlan(session.sessionId);
-  const ide = useIdeEngine();
+  const ide = useIdeEngine(session.sessionId);
   const { buildPreview, setDomProbe, setPreviewOpener, showLastPreview } = ide;
   const browserAgent = useBrowserAgent();
   const assignment = session.assignment;
@@ -114,6 +122,8 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
   const [centerTab, setCenterTab] = useState<CenterTab>("editor");
   const [leftTab, setLeftTab] = useState<LeftTab>("files");
   const [pane, setPane] = useState<WorkspacePane>("chat");
+  // Правая колонка полного режима: чат — главный, история и терминал — вкладки.
+  const [rightTab, setRightTab] = useState<"chat" | "history" | "terminal">("chat");
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
@@ -228,6 +238,7 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
   const planLabel = activePlanProgress
     ? `План ${activePlanProgress.done}/${activePlanProgress.total}`
     : "План";
+  const mentorTotalTokens = chat.totals.promptTokens + chat.totals.completionTokens;
 
   useEffect(() => {
     if (tutorOnly) return;
@@ -463,9 +474,9 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
         busy: false,
         message:
           tests.length > 0
-            ? `Работа сдана: ${files.length} файлов, скрытые тесты ${passed}/${tests.length}.` +
+            ? `Работа сдана: ${filesLabel(files.length)}, скрытые тесты ${passed}/${tests.length}.` +
               (locked ? " Повторная сдача запрещена преподавателем." : "")
-            : `Работа сдана: ${files.length} файлов.` +
+            : `Работа сдана: ${filesLabel(files.length)}.` +
               (locked ? " Повторная сдача запрещена преподавателем." : " Повторная сдача перезапишет решение."),
         error: false,
         tests,
@@ -735,8 +746,8 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
         onTogglePlan={() => setPlanOpen(true)}
         planLabel={planLabel}
         sessionName={session.name}
-        sessionMeta={`${session.files} файлов · ~${session.estimatedTokens} токенов`}
-        sessionTitle={`Сессия ${session.sessionId.slice(0, 8)} · ${session.files} файлов · префикс ~${session.estimatedTokens} токенов · ${(session.totalBytes / 1024).toFixed(0)} КБ прочитано локально`}
+        sessionMeta={filesLabel(ide.files.length)}
+        sessionTitle={`Сессия ${session.sessionId.slice(0, 8)} · ${filesLabel(ide.files.length)} · кеш-префикс ~${session.estimatedTokens} токенов · ${(session.totalBytes / 1024).toFixed(0)} КБ прочитано локально`}
         status={buildStatus}
         statusError={Boolean(ide.status.error)}
         isBuilding={ide.isBuilding}
@@ -893,79 +904,130 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
               />
             )}
 
-            <TerminalPane logs={ide.logs} onRun={run} />
           </div>
         }
         chat={
-          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
-            <ChatTabs
-              active={chatTab}
-              onChange={handleChatTabChange}
-              allowAgent={!tutorOnly}
-              mentorBadge={chat.messages.length > 0 ? String(chat.messages.length) : null}
-            />
+          <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden">
+            <div
+              role="tablist"
+              aria-label="Правая панель"
+              className="flex shrink-0 items-center gap-1 rounded-xl border border-border/60 p-1"
+            >
+              {(
+                [
+                  { id: "chat", label: "Чат" },
+                  { id: "history", label: "Изменения" },
+                  { id: "terminal", label: "Терминал" },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={rightTab === tab.id}
+                  onClick={() => setRightTab(tab.id)}
+                  className={cn(
+                    "flex-1 rounded-lg px-2 py-1 text-xs transition-colors",
+                    rightTab === tab.id
+                      ? "bg-foreground font-medium text-background"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
 
-            {chatTab === "mentor" ? (
-              <>
-                {tutorOnly ? (
-                  <p className="rounded-xl border border-border/60 bg-muted/40 px-3 py-2 text-[11px] leading-5 text-muted-foreground">
-                    Учебный режим: доступен только наставник. Патчи и SEARCH/REPLACE не
-                    применяются автоматически — готовый код наставник покажет текстом, его можно
-                    скопировать.
-                  </p>
-                ) : defaultChatTab(contour) === "agent" ? (
-                  <p className="rounded-xl border border-border/60 bg-muted/40 px-3 py-2 text-[11px] leading-5 text-muted-foreground">
-                    «Наставник» объясняет и задаёт вопросы, но не пишет код. Готовую фичу
-                    делает вкладка «Агент» — она умеет менять файлы и выдавать диффы.
-                  </p>
-                ) : null}
-                <MentorChat
-                  messages={chat.messages}
-                  isStreaming={chat.isStreaming}
-                  error={chat.error}
-                  step={plan.step}
-                  attempt={chat.attempt}
-                  onSend={(message, stepId) => void send(message, stepId)}
-                  onStop={chat.stop}
+            {rightTab === "history" ? (
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                <HistoryPanel
+                  changes={ide.changes}
+                  commits={ide.commits}
+                  onCheckpoint={checkpoint}
+                  onRollback={rollbackCheckpoint}
+                  onRefresh={refreshGit}
                 />
-                <BudgetMeter
-                  budget={chat.budget}
-                  note="Квота общая с агентом."
-                  className="mt-1"
-                />
-                <UsageMeter
-                  totals={chat.totals}
-                  usageLog={chat.usageLog}
-                  isStreaming={chat.isStreaming}
-                />
-              </>
+              </div>
+            ) : rightTab === "terminal" ? (
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                <TerminalPane logs={ide.logs} onRun={run} defaultOpen />
+              </div>
             ) : (
-              <AgentPanel
-                chat={agentChat}
-                contour={contour}
-                step={plan.step}
-                onOpenPlan={() => setPlanOpen(true)}
-                assignment={
-                  assignment
-                    ? {
-                        id: assignment.id,
-                        title: assignment.title,
-                        description: assignment.description,
-                        allowCreateFiles: assignment.allowCreateFiles,
-                        allowedPaths: assignment.allowedPaths,
-                      }
-                    : undefined
-                }
-              />
-            )}
+              <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden">
+                <ChatTabs
+                  active={chatTab}
+                  onChange={handleChatTabChange}
+                  allowAgent={!tutorOnly}
+                  mentorBadge={chat.messages.length > 0 ? String(chat.messages.length) : null}
+                />
 
-            <HistoryPanel
-              changes={ide.changes}
-              commits={ide.commits}
-              onCheckpoint={checkpoint}
-              onRollback={rollbackCheckpoint}
-              onRefresh={refreshGit}
-            />
+                {chatTab === "mentor" ? (
+                  <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden">
+                    {tutorOnly ? (
+                      <p className="shrink-0 rounded-xl border border-border/60 bg-muted/40 px-3 py-2 text-[11px] leading-5 text-muted-foreground">
+                        Учебный режим: доступен только наставник. Патчи и SEARCH/REPLACE не
+                        применяются автоматически — готовый код наставник покажет текстом, его можно
+                        скопировать.
+                      </p>
+                    ) : defaultChatTab(contour) === "agent" ? (
+                      <p className="shrink-0 rounded-xl border border-border/60 bg-muted/40 px-3 py-2 text-[11px] leading-5 text-muted-foreground">
+                        «Наставник» объясняет и задаёт вопросы, но не пишет код. Готовую фичу
+                        делает вкладка «Агент» — она умеет менять файлы и выдавать диффы.
+                      </p>
+                    ) : null}
+                    <MentorChat
+                      messages={chat.messages}
+                      isStreaming={chat.isStreaming}
+                      error={chat.error}
+                      step={plan.step}
+                      attempt={chat.attempt}
+                      onSend={(message, stepId) => void send(message, stepId)}
+                      onStop={chat.stop}
+                      onNewChat={chat.reset}
+                    />
+                    <BudgetMeter
+                      budget={chat.budget}
+                      note="Квота общая с агентом."
+                      className="shrink-0"
+                    />
+                    {chat.usageLog.length > 0 ? (
+                      <details className="shrink-0 px-1 pb-1 text-[11px] text-muted-foreground">
+                        <summary className="cursor-pointer font-mono">
+                          Токены {formatTokens(mentorTotalTokens)} · кэш{" "}
+                          {formatPercent(cacheHitRate(chat.totals))} ·{" "}
+                          {formatUsd(estimateCostUsd(chat.totals))}
+                        </summary>
+                        <div className="mt-2">
+                          <UsageMeter
+                            totals={chat.totals}
+                            usageLog={chat.usageLog}
+                            isStreaming={chat.isStreaming}
+                          />
+                        </div>
+                      </details>
+                    ) : null}
+                  </div>
+                ) : (
+                  <AgentPanel
+                    chat={agentChat}
+                    contour={contour}
+                    step={plan.step}
+                    onOpenChanges={() => setRightTab("history")}
+                    assignment={
+                      assignment
+                        ? {
+                            id: assignment.id,
+                            title: assignment.title,
+                            description: assignment.description,
+                            allowCreateFiles: assignment.allowCreateFiles,
+                            allowedPaths: assignment.allowedPaths,
+                          }
+                        : undefined
+                    }
+                  />
+                )}
+              </div>
+            )}
           </div>
         }
       />

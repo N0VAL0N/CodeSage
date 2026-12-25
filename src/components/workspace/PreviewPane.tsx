@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { createPortal } from "react-dom";
 
 import { Button } from "@/components/ui/button";
 import type { BrowserAgentApi, BrowserAgentPhase } from "@/hooks/use-browser-agent";
@@ -58,13 +59,18 @@ export function PreviewPane({
   }, [attach, preview]);
 
   useEffect(() => {
-    if (!expanded) return;
+    if (!expanded || !preview) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") setExpanded(false);
     };
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [expanded]);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [expanded, preview]);
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -85,15 +91,16 @@ export function PreviewPane({
     );
   }
 
-  return (
+  const content = (
     <div
       className={cn(
-        "flex min-h-[24rem] flex-1 flex-col gap-2",
-        expanded &&
-          "fixed inset-0 z-50 min-h-0 overflow-y-auto border border-border/60 bg-background p-3 shadow-2xl sm:p-5",
+        "flex flex-col gap-2",
+        expanded
+          ? "fixed inset-0 z-[80] h-dvh min-h-0 w-screen overflow-hidden border border-border/60 bg-background p-3 shadow-2xl sm:p-5"
+          : "min-h-[24rem] flex-1",
       )}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
         <p className="text-[11px] uppercase tracking-wide text-muted-foreground">
           Предпросмотр{expanded ? " · на весь экран" : ""}
         </p>
@@ -142,12 +149,12 @@ export function PreviewPane({
         onLoad={() => attach(frameRef.current?.contentWindow ?? null, frameRef.current)}
         className={cn(
           "w-full flex-1 rounded-2xl border border-border/60 bg-background",
-          expanded ? "min-h-[70dvh]" : "min-h-[22rem]",
+          expanded ? "min-h-0" : "min-h-[22rem]",
         )}
       />
 
       {scenarioEnabled ? (
-        <>
+        <div className="flex shrink-0 flex-col gap-2">
           <form onSubmit={handleSubmit} className="flex flex-wrap items-center gap-2">
             <label htmlFor="browser-scenario" className="sr-only">
               Сценарий проверки
@@ -204,13 +211,21 @@ export function PreviewPane({
               {agent.error}
             </p>
           ) : null}
-        </>
+        </div>
       ) : (
-        <p className="rounded-xl border border-border/60 bg-muted/30 px-3 py-2 text-[11px] leading-5 text-muted-foreground">
+        <p className="shrink-0 rounded-xl border border-border/60 bg-muted/30 px-3 py-2 text-[11px] leading-5 text-muted-foreground">
           Браузерный агент в учебном режиме недоступен: сборка и предпросмотр работают, а
           проверять задание помогает наставник.
         </p>
       )}
     </div>
   );
+
+  // Портал выносит полноэкранный предпросмотр из правой колонки: иначе
+  // фиксированный слой обрезается скроллом минималистичной панели.
+  if (expanded && typeof document !== "undefined") {
+    return createPortal(content, document.body);
+  }
+
+  return content;
 }

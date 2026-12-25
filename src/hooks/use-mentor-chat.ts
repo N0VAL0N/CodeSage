@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
+import { clearChatItems, loadChatItems, saveChatItems } from "@/lib/client/chat-storage";
 import { getActiveCode } from "@/lib/client/editor-state";
 import { drainSse } from "@/lib/client/sse";
 import { readProjectEnvelope } from "@/lib/client/session-storage";
@@ -63,6 +64,31 @@ export function useMentorChat(sessionId: string | null) {
   const messageSeqRef = useRef(0);
   const requestSeqRef = useRef(0);
 
+  useEffect(() => {
+    if (!sessionId) return;
+    let cancelled = false;
+
+    // localStorage читаем после первого рендера: SSR и клиент совпадают,
+    // а диалог восстанавливается следующим тиком.
+    void Promise.resolve().then(() => {
+      if (cancelled) return;
+      const saved = loadChatItems<ChatMessage>(sessionId, "mentor");
+      if (saved.length > 0) {
+        setMessages(saved);
+        messageSeqRef.current = saved.length;
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (!sessionId || messages.length === 0) return;
+    saveChatItems(sessionId, "mentor", messages);
+  }, [messages, sessionId]);
+
   const patchMessage = useCallback((id: string, patch: (message: ChatMessage) => ChatMessage) => {
     setMessages((prev) => prev.map((message) => (message.id === id ? patch(message) : message)));
   }, []);
@@ -82,7 +108,8 @@ export function useMentorChat(sessionId: string | null) {
     setBudget(null);
     setError(null);
     setIsStreaming(false);
-  }, []);
+    if (sessionId) clearChatItems(sessionId, "mentor");
+  }, [sessionId]);
 
   const send = useCallback(
     async (raw: string, stepId?: string | null) => {

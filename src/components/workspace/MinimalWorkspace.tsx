@@ -31,6 +31,7 @@ import {
 } from "@/lib/client/agent-settings";
 import type { ChatTab } from "@/lib/client/chat-tab";
 import type { ProjectSession } from "@/lib/client/session-storage";
+import { filesLabel } from "@/lib/client/plural";
 import { resetLayout } from "@/lib/client/workspace-layout";
 import type { PlanStep } from "@/lib/core/types";
 import type { GitFileStatus } from "@/lib/ide/engine";
@@ -341,6 +342,14 @@ export function MinimalWorkspace({
   const activePanelOpen = panelOpen || previewRequested;
 
   const isAgentMode = chatTab === "agent" && !tutorOnly;
+  // В минималистичном воркспейсе агент доступен только в dev_solo; наставник
+  // и режим задания автономность не включают.
+  const autonomousActive = !tutorOnly && agentSettings.autonomous;
+  const appliedFiles = new Set(
+    agentChat.patches
+      .filter((entry) => entry.status === "applied")
+      .map((entry) => entry.view.filePath),
+  ).size;
   const mentorItems = useMemo(() => toMentorItems(mentorChat.messages), [mentorChat.messages]);
   const items = isAgentMode ? agentChat.items : mentorItems;
   const activeStreaming = isAgentMode ? agentChat.isRunning : mentorChat.isStreaming;
@@ -382,6 +391,11 @@ export function MinimalWorkspace({
       label: "Команды",
       items: [
         { id: "palette", label: "Палитра команд", hint: "⌘K", onSelect: onOpenPalette },
+        {
+          id: "new-chat",
+          label: "Новый чат",
+          onSelect: () => (isAgentMode ? agentChat.reset() : mentorChat.reset()),
+        },
         {
           id: "checkpoint",
           label: "Git-чекпоинт",
@@ -637,33 +651,47 @@ export function MinimalWorkspace({
                 <ChatMessages items={items} className="px-4 py-4" />
 
                 {isAgentMode && agentChat.patches.length > 0 ? (
-                  <div className="max-h-56 shrink-0 space-y-2 overflow-y-auto border-t border-border/60 px-3 py-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-[11px] font-medium">
-                        Правки агента · {agentChat.summary.files.length} файл(ов)
-                        {agentChat.pendingCount === 0 ? " · применено" : ""}
-                      </p>
+                  autonomousActive || agentChat.pendingCount === 0 ? (
+                    <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border/60 px-3 py-2 text-[11px]">
+                      <span className="text-muted-foreground">
+                        Применено {filesLabel(appliedFiles)}
+                      </span>
                       <button
                         type="button"
-                        onClick={() => void agentChat.applyAll()}
-                        disabled={agentChat.pendingCount === 0}
-                        className="text-[11px] text-muted-foreground underline underline-offset-4 hover:text-foreground disabled:opacity-40"
+                        onClick={() => openRightTab("changes")}
+                        className="text-muted-foreground underline underline-offset-4 hover:text-foreground"
                       >
-                        Применить все{agentChat.pendingCount > 0 ? ` (${agentChat.pendingCount})` : ""}
+                        открыть в «Изменениях»
                       </button>
                     </div>
-                    {agentChat.patches.map((entry) => (
-                      <DiffCard
-                        key={entry.view.id}
-                        view={entry.view}
-                        status={entry.status}
-                        error={entry.error}
-                        disabled={agentChat.isRunning}
-                        onApply={(view) => void agentChat.apply(view)}
-                        onReject={agentChat.reject}
-                      />
-                    ))}
-                  </div>
+                  ) : (
+                    <div className="max-h-56 shrink-0 space-y-2 overflow-y-auto border-t border-border/60 px-3 py-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-[11px] font-medium">
+                          Правки агента · {filesLabel(agentChat.summary.files.length)}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => void agentChat.applyAll()}
+                          disabled={agentChat.pendingCount === 0}
+                          className="text-[11px] text-muted-foreground underline underline-offset-4 hover:text-foreground disabled:opacity-40"
+                        >
+                          Применить все{agentChat.pendingCount > 0 ? ` (${agentChat.pendingCount})` : ""}
+                        </button>
+                      </div>
+                      {agentChat.patches.map((entry) => (
+                        <DiffCard
+                          key={entry.view.id}
+                          view={entry.view}
+                          status={entry.status}
+                          error={entry.error}
+                          disabled={agentChat.isRunning}
+                          onApply={(view) => void agentChat.apply(view)}
+                          onReject={agentChat.reject}
+                        />
+                      ))}
+                    </div>
+                  )
                 ) : null}
               </div>
             ) : (
@@ -700,7 +728,7 @@ export function MinimalWorkspace({
                 </p>
               ) : null}
 
-              {isAgentMode ? (
+              {isAgentMode && !autonomousActive ? (
                 <ToolApprovalList
                   approvals={agentChat.approvals}
                   onResolve={agentChat.resolveApproval}

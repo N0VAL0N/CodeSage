@@ -1,6 +1,6 @@
 "use client";
 
-import { ListChecks, Zap } from "lucide-react";
+import { Zap } from "lucide-react";
 
 import { ChatComposer } from "@/components/chat/ChatComposer";
 import { ChatMessages } from "@/components/chat/ChatMessages";
@@ -10,6 +10,14 @@ import { ToolApprovalList } from "@/components/project/ToolApprovalList";
 import { UsageMeter } from "@/components/project/UsageMeter";
 import type { AgentChatApi } from "@/hooks/use-agent-chat";
 import { saveAgentSettings } from "@/lib/client/agent-settings";
+import { filesLabel } from "@/lib/client/plural";
+import {
+  cacheHitRate,
+  estimateCostUsd,
+  formatPercent,
+  formatTokens,
+  formatUsd,
+} from "@/lib/client/usage";
 import {
   getProfile,
   supportsAutonomy,
@@ -29,8 +37,8 @@ interface AgentPanelProps {
   chat: AgentChatApi;
   contour: ContourId;
   step: PlanStep | null;
-  /** Открыть канвас плана: состояние плана живёт в хуке, показ — в ProjectSessionView. */
-  onOpenPlan: () => void;
+  /** Переключить правую панель на вкладку «Изменения» после применённых правок. */
+  onOpenChanges?: () => void;
   /** Режим задания класса: границы файлов и запрет оффтопа. */
   assignment?: AssignmentPolicy;
 }
@@ -44,11 +52,18 @@ export function AgentPanel({
   chat,
   contour,
   step,
-  onOpenPlan,
+  onOpenChanges,
   assignment,
 }: AgentPanelProps) {
   const profile = getProfile(contour);
   const canAutonomous = !assignment && supportsAutonomy(profile);
+  const autonomousActive = canAutonomous && chat.settings.autonomous;
+  const appliedFiles = new Set(
+    chat.patches
+      .filter((entry) => entry.status === "applied")
+      .map((entry) => entry.view.filePath),
+  ).size;
+  const totalTokens = chat.totals.promptTokens + chat.totals.completionTokens;
 
   return (
     <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-border/60">
@@ -86,15 +101,6 @@ export function AgentPanel({
               Автономный режим
             </button>
           ) : null}
-          <button
-            type="button"
-            onClick={onOpenPlan}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-primary/40 bg-primary/10 px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-primary/15"
-            title="План работы агента"
-          >
-            <ListChecks className="size-3.5" aria-hidden="true" />
-            {chat.planLabel}
-          </button>
           {!chat.isRunning && chat.lastPrompt && chat.items.length > 0 ? (
             <button
               type="button"
@@ -110,7 +116,7 @@ export function AgentPanel({
               onClick={chat.reset}
               className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
             >
-              новая задача
+              Новый чат
             </button>
           ) : null}
         </div>
@@ -158,41 +164,64 @@ export function AgentPanel({
       />
 
       {chat.patches.length > 0 ? (
-        <div className="space-y-2 border-t border-border/60 px-4 py-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs font-medium">
-              Предложенные правки · {chat.summary.files.length} файл(ов), −{chat.summary.removed} +{chat.summary.added}
-            </p>
-            <button
-              type="button"
-              onClick={() => void chat.applyAll()}
-              disabled={chat.pendingCount === 0}
-              className="text-[11px] text-muted-foreground underline underline-offset-4 hover:text-foreground disabled:opacity-40"
-            >
-              Применить все{chat.pendingCount > 0 ? ` (${chat.pendingCount})` : ""}
-            </button>
+        autonomousActive || chat.pendingCount === 0 ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 px-4 py-2 text-[11px]">
+            <span className="text-muted-foreground">
+              Применено {filesLabel(appliedFiles)}
+            </span>
+            {onOpenChanges ? (
+              <button
+                type="button"
+                onClick={onOpenChanges}
+                className="text-muted-foreground underline underline-offset-4 hover:text-foreground"
+              >
+                открыть в «Изменениях»
+              </button>
+            ) : null}
           </div>
+        ) : (
+          <div className="space-y-2 border-t border-border/60 px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-medium">
+                Предложенные правки · {filesLabel(chat.summary.files.length)}, −{chat.summary.removed} +{chat.summary.added}
+              </p>
+              <button
+                type="button"
+                onClick={() => void chat.applyAll()}
+                disabled={chat.pendingCount === 0}
+                className="text-[11px] text-muted-foreground underline underline-offset-4 hover:text-foreground disabled:opacity-40"
+              >
+                Применить все{chat.pendingCount > 0 ? ` (${chat.pendingCount})` : ""}
+              </button>
+            </div>
 
-          <div className="max-h-72 space-y-2 overflow-auto pr-1">
-            {chat.patches.map((entry) => (
-              <DiffCard
-                key={entry.view.id}
-                view={entry.view}
-                status={entry.status}
-                error={entry.error}
-                disabled={chat.isRunning}
-                onApply={(view) => void chat.apply(view)}
-                onReject={chat.reject}
-              />
-            ))}
+            <div className="max-h-72 space-y-2 overflow-auto pr-1">
+              {chat.patches.map((entry) => (
+                <DiffCard
+                  key={entry.view.id}
+                  view={entry.view}
+                  status={entry.status}
+                  error={entry.error}
+                  disabled={chat.isRunning}
+                  onApply={(view) => void chat.apply(view)}
+                  onReject={chat.reject}
+                />
+              ))}
+            </div>
           </div>
-        </div>
+        )
       ) : null}
 
       {chat.usageLog.length > 0 ? (
-        <div className="border-t border-border/60 p-3">
-          <UsageMeter totals={chat.totals} usageLog={chat.usageLog} isStreaming={chat.isRunning} />
-        </div>
+        <details className="border-t border-border/60 px-4 py-2 text-[11px] text-muted-foreground">
+          <summary className="cursor-pointer select-none font-mono">
+            Токены {formatTokens(totalTokens)} · кэш {formatPercent(cacheHitRate(chat.totals))} ·{" "}
+            {formatUsd(estimateCostUsd(chat.totals))}
+          </summary>
+          <div className="mt-2">
+            <UsageMeter totals={chat.totals} usageLog={chat.usageLog} isStreaming={chat.isRunning} />
+          </div>
+        </details>
       ) : null}
 
       {chat.error ? (
@@ -201,11 +230,13 @@ export function AgentPanel({
         </p>
       ) : null}
 
-      <ToolApprovalList
-        approvals={chat.approvals}
-        onResolve={chat.resolveApproval}
-        className="mx-4 mb-2 space-y-2"
-      />
+      {!autonomousActive ? (
+        <ToolApprovalList
+          approvals={chat.approvals}
+          onResolve={chat.resolveApproval}
+          className="mx-4 mb-2 space-y-2"
+        />
+      ) : null}
 
       <ChatComposer
         value={chat.draft}
@@ -218,11 +249,7 @@ export function AgentPanel({
             ? "Что сделать в проекте? Правки появятся в редакторе сразу."
             : "Что сделать в проекте? Агент вернёт диффы — применишь сам."
         }
-        footnote={
-          step
-            ? `контекст шага: ${step.title}${chat.planProgress ? ` · план ${chat.planProgress.done}/${chat.planProgress.total}` : ""}`
-            : "без привязки к шагу"
-        }
+        footnote={step ? `контекст шага: ${step.title}` : "без привязки к шагу"}
         submitLabel="Запустить"
         streamingLabel="работаю…"
       />

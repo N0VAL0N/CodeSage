@@ -14,9 +14,12 @@ import {
 } from "@/lib/ide/folder-access";
 import {
   buildSnapshot,
+  clearProjectWorkspace,
   clearWorkspace,
   isWorkspacePath,
+  loadProjectWorkspace,
   loadWorkspace,
+  saveProjectWorkspace,
   saveWorkspace,
 } from "@/lib/ide/persistence";
 import { isProjectImportFormatPath } from "@/lib/core/formats";
@@ -32,6 +35,8 @@ import type { CodeSymbol } from "@/lib/ide/index/symbols";
 import type { CommandResult, IdeStatus } from "@/lib/ide/types";
 
 const IDLE_STATUS: IdeStatus = { isReady: false, isRunning: false, error: null };
+/** Автосохранение файлов проекта: правки уходят в localStorage после паузы. */
+const AUTO_PERSIST_DELAY_MS = 700;
 
 export interface SnapshotInfo {
   savedAt: number;
@@ -74,11 +79,12 @@ function dump(engine: CodeSageEngine): Array<[string, string]> {
  * той же виртуальной ФС. Сам движок тянется динамическим импортом — 12 МБ wasm
  * не попадают в начальный бандл страницы.
  */
-export function useIdeEngine() {
+export function useIdeEngine(projectId?: string | null) {
   const engineRef = useRef<CodeSageEngine | null>(null);
   /** Единственный запуск движка: параллельные вызовы ждут один и тот же промис. */
   const enginePromiseRef = useRef<Promise<CodeSageEngine> | null>(null);
   const folderRef = useRef<DirectoryHandleLike | null>(null);
+  const autoPersistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [status, setStatus] = useState<IdeStatus>(IDLE_STATUS);
   const [files, setFiles] = useState<string[]>([]);
   const [logs, setLogs] = useState<string[]>([]);
@@ -147,69 +153,154 @@ export function useIdeEngine() {
   }, []);
 
   /**
-   * Наполнение песочницы: исходники импортированного проекта важнее снимка —
-   * если они есть, работаем с ними, иначе поднимаем проект из localStorage.
+   * Наполнение песочницы. Приоритет: снимок этого проекта → исходники,
+   * импортированные в память вкладки → старый общий снимок (однократная
+   * миграция). Исходники импорта важны только для нового проекта: иначе
+   * возврат к уже отредактированному проекту затирал бы правки.
    */
   const bootstrap = useCallback(
     async (sources: readonly ProjectSourceFile[]): Promise<BootstrapResult> => {
       const engine = await ensureEngine();
+      const persistEntries = (
+        entries: Array<[string, string]>,
+        savedAt: number,
+      ): SnapshotInfo => {
+        const { snapshot } = buildSnapshot(entries);
+        const saved = projectId
+          ? saveProjectWorkspace(projectId, snapshot)
+          : saveWorkspace(snapshot);
+        const info: SnapshotInfo = {
+          savedAt: snapshot.savedAt || savedAt,
+          files: Object.keys(snapshot.files).length,
+          saved,
+        };
+        setSnapshotInfo(info);
+        return info;
+      };
 
-      if (sources.length > 0) {
-        for (const file of sources) {
-          await engine.writeFile(file.path, file.content);
+      const projectSnapshot = projectId ? loadProjectWorkspace(projectId) : loadWorkspace();
+      const projectEntries = projectSnapshot ? Object.entries(projectSnapshot.files) : [];
+
+      if (projectSnapshot && projectEntries.length > 0) {
+        for (const [path, content] of projectEntries) {
+          await engine.writeFile(path, content);
         }
         syncFiles(engine);
         setRevision((value) => value + 1);
+        setSnapshotInfo({
+          savedAt: projectSnapshot.savedAt,
+          files: projectEntries.length,
+          saved: true,
+        });
+        appendLog(`Проект восстановлен из снимка: ${projectEntries.length} файлов`);
+        return { source: "snapshot", loaded: projectEntries.length, skipped: [] };
+      }
+
+      if (sources.length > 0) {
+        const entries: Array<[string, string]> = [];
+        for (const file of sources) {
+          await engine.writeFile(file.path, file.content);
+          entries.push([file.path, file.content]);
+        }
+        syncFiles(engine);
+        setRevision((value) => value + 1);
+        persistEntries(entries, Date.now());
         appendLog(`Загружено файлов из проекта: ${sources.length}`);
         return { source: "project", loaded: sources.length, skipped: [] };
       }
 
-      const snapshot = loadWorkspace();
-      const entries = snapshot ? Object.entries(snapshot.files) : [];
-
-      if (!snapshot || entries.length === 0) {
-        syncFiles(engine);
-        setRevision((value) => value + 1);
-        appendLog("Песочница пуста: исходников в памяти нет и снимка в браузере тоже.");
-        return { source: "empty", loaded: 0, skipped: [] };
+      // Старый общий снимок: мигрируем в ключ проекта один раз, чтобы он не
+      // «протёк» в другой проект при следующем открытии.
+      if (projectId) {
+        const legacy = loadWorkspace();
+        const legacyEntries = legacy ? Object.entries(legacy.files) : [];
+        if (legacy && legacyEntries.length > 0) {
+          for (const [path, content] of legacyEntries) {
+            await engine.writeFile(path, content);
+          }
+          syncFiles(engine);
+          setRevision((value) => value + 1);
+          persistEntries(legacyEntries, legacy.savedAt);
+          clearWorkspace();
+          appendLog(`Проект восстановлен из старого снимка: ${legacyEntries.length} файлов`);
+          return { source: "snapshot", loaded: legacyEntries.length, skipped: [] };
+        }
       }
 
-      for (const [path, content] of entries) {
-        await engine.writeFile(path, content);
-      }
       syncFiles(engine);
       setRevision((value) => value + 1);
-      setSnapshotInfo({ savedAt: snapshot.savedAt, files: entries.length, saved: true });
-      appendLog(`Проект восстановлен из снимка: ${entries.length} файлов`);
-      return { source: "snapshot", loaded: entries.length, skipped: [] };
+      appendLog("Песочница пуста: исходников в памяти нет и снимка в браузере тоже.");
+      return { source: "empty", loaded: 0, skipped: [] };
     },
-    [appendLog, ensureEngine, syncFiles],
+    [appendLog, ensureEngine, projectId, syncFiles],
   );
 
-  /** Снимок в localStorage: правки переживают перезагрузку вкладки. */
-  const persist = useCallback(
-    (reason: string): SnapshotInfo | null => {
+  const cancelAutoPersist = useCallback(() => {
+    if (!autoPersistTimerRef.current) return;
+    clearTimeout(autoPersistTimerRef.current);
+    autoPersistTimerRef.current = null;
+  }, []);
+
+  /**
+   * Снимок в localStorage: файлы проекта живут под своим ключом, поэтому
+   * переключение проектов не затирает предыдущий. `silent` — автосохранение
+   * без записи в лог и без setState (в том числе при уходе со страницы).
+   */
+  const persistWith = useCallback(
+    (reason: string, silent: boolean): SnapshotInfo | null => {
       const engine = engineRef.current;
       if (!engine) return null;
 
       const { snapshot, skipped } = buildSnapshot(dump(engine));
       const count = Object.keys(snapshot.files).length;
-      const saved = saveWorkspace(snapshot);
+      const saved = projectId
+        ? saveProjectWorkspace(projectId, snapshot)
+        : saveWorkspace(snapshot);
       const info: SnapshotInfo = { savedAt: snapshot.savedAt, files: count, saved };
-      setSnapshotInfo(info);
 
-      appendLog(
-        saved
-          ? `Снимок «${reason}»: ${count} файлов в браузере`
-          : `Снимок «${reason}» не сохранился: localStorage недоступен или переполнен (${count} файлов только в памяти)`,
-      );
-      if (skipped.length > 0) {
-        appendLog(`В снимок не вошли: ${skipped.slice(0, 5).join(", ")}`);
+      if (!silent) {
+        setSnapshotInfo(info);
+        appendLog(
+          saved
+            ? `Снимок «${reason}»: ${count} файлов в браузере`
+            : `Снимок «${reason}» не сохранился: localStorage недоступен или переполнен (${count} файлов только в памяти)`,
+        );
+        if (skipped.length > 0) {
+          appendLog(`В снимок не вошли: ${skipped.slice(0, 5).join(", ")}`);
+        }
       }
 
       return info;
     },
-    [appendLog],
+    [appendLog, projectId],
+  );
+
+  const persist = useCallback(
+    (reason: string): SnapshotInfo | null => {
+      cancelAutoPersist();
+      return persistWith(reason, false);
+    },
+    [cancelAutoPersist, persistWith],
+  );
+
+  const scheduleAutoPersist = useCallback(() => {
+    if (typeof window === "undefined") return;
+    cancelAutoPersist();
+    autoPersistTimerRef.current = setTimeout(() => {
+      autoPersistTimerRef.current = null;
+      persistWith("автосохранение", true);
+    }, AUTO_PERSIST_DELAY_MS);
+  }, [cancelAutoPersist, persistWith]);
+
+  // Уход со страницы в пределах дебаунса не должен терять последнюю правку.
+  useEffect(
+    () => () => {
+      if (!autoPersistTimerRef.current) return;
+      clearTimeout(autoPersistTimerRef.current);
+      autoPersistTimerRef.current = null;
+      persistWith("уход со страницы", true);
+    },
+    [persistWith],
   );
 
   /** Импорт папки с диска: читаем только текст, служебные каталоги пропускаем. */
@@ -340,7 +431,8 @@ export function useIdeEngine() {
     syncFiles(engine);
     setRevision((value) => value + 1);
     void syncGit(engine);
-  }, [syncFiles, syncGit]);
+    scheduleAutoPersist();
+  }, [scheduleAutoPersist, syncFiles, syncGit]);
 
   const refreshGit = useCallback(async () => {
     const engine = await ensureEngine();
@@ -474,8 +566,9 @@ export function useIdeEngine() {
       await engine.writeFile(path, content);
       syncFiles(engine);
       setRevision((value) => value + 1);
+      scheduleAutoPersist();
     },
-    [ensureEngine, syncFiles],
+    [ensureEngine, scheduleAutoPersist, syncFiles],
   );
 
   /** Переименование файла из проводника: VFS и git-панели обновляются сразу. */
@@ -527,9 +620,11 @@ export function useIdeEngine() {
       const result = await engine.runCommand(command);
       appendLog(`$ ${command}\n${result.output}`);
       syncFiles(engine);
+      setRevision((value) => value + 1);
+      scheduleAutoPersist();
       return result;
     },
-    [appendLog, ensureEngine, syncFiles],
+    [appendLog, ensureEngine, scheduleAutoPersist, syncFiles],
   );
 
   const buildPreview = useCallback(async (): Promise<string | null> => {
@@ -555,7 +650,9 @@ export function useIdeEngine() {
 
   /** Сброс песочницы: виртуальная ФС и снимок чисты, папка на диске остаётся подключённой. */
   const reset = useCallback(() => {
+    cancelAutoPersist();
     engineRef.current = null;
+    if (projectId) clearProjectWorkspace(projectId);
     clearWorkspace();
     setStatus(IDLE_STATUS);
     setFiles([]);
@@ -566,7 +663,7 @@ export function useIdeEngine() {
     setCommits([]);
     setBranchInfo({ current: "main", branches: ["main"] });
     setRevision(0);
-  }, []);
+  }, [cancelAutoPersist, projectId]);
 
   return {
     status,

@@ -13,6 +13,12 @@ export interface WorkspaceSnapshot {
 }
 
 export const WORKSPACE_STORAGE_KEY = 'codesage:workspace:v1';
+/**
+ * Файлы конкретного проекта: у каждого проекта свой ключ, поэтому открытие
+ * другого проекта не перетирает предыдущий. Метаданные сессии лежат отдельно
+ * (`codesage:project-meta:<id>` в `projects.ts`).
+ */
+export const PROJECT_FILES_PREFIX = 'codesage:project:';
 /** Бюджет снимка: остальное место в квоте нужно самой странице. */
 export const MAX_SNAPSHOT_CHARS = 1_500_000;
 /** Один файл больше этого в localStorage не кладём — это уже бинарь или бандл. */
@@ -103,10 +109,15 @@ export function getDefaultStorage(): SnapshotStorage | null {
   }
 }
 
+export function projectFilesKey(sessionId: string): string {
+  return `${PROJECT_FILES_PREFIX}${sessionId}`;
+}
+
 /** true — снимок сохранён; false — не влез даже после обрезки (или нет storage). */
 export function saveWorkspace(
   snapshot: WorkspaceSnapshot,
   storage: SnapshotStorage | null = getDefaultStorage(),
+  key: string = WORKSPACE_STORAGE_KEY,
 ): boolean {
   if (!storage) return false;
 
@@ -115,7 +126,7 @@ export function saveWorkspace(
   for (let attempt = 0; attempt < 5; attempt += 1) {
     try {
       storage.setItem(
-        WORKSPACE_STORAGE_KEY,
+        key,
         JSON.stringify({ ...snapshot, files } satisfies WorkspaceSnapshot),
       );
       return true;
@@ -134,10 +145,11 @@ export function saveWorkspace(
 
 export function loadWorkspace(
   storage: SnapshotStorage | null = getDefaultStorage(),
+  key: string = WORKSPACE_STORAGE_KEY,
 ): WorkspaceSnapshot | null {
   if (!storage) return null;
 
-  const raw = storage.getItem(WORKSPACE_STORAGE_KEY);
+  const raw = storage.getItem(key);
   if (!raw) return null;
 
   try {
@@ -159,10 +171,37 @@ export function loadWorkspace(
   }
 }
 
-export function clearWorkspace(storage: SnapshotStorage | null = getDefaultStorage()): void {
+export function clearWorkspace(
+  storage: SnapshotStorage | null = getDefaultStorage(),
+  key: string = WORKSPACE_STORAGE_KEY,
+): void {
   try {
-    storage?.removeItem(WORKSPACE_STORAGE_KEY);
+    storage?.removeItem(key);
   } catch {
     // ignore
   }
+}
+
+/** Сохранить файлы проекта под его собственным ключом. */
+export function saveProjectWorkspace(
+  sessionId: string,
+  snapshot: WorkspaceSnapshot,
+  storage: SnapshotStorage | null = getDefaultStorage(),
+): boolean {
+  return saveWorkspace(snapshot, storage, projectFilesKey(sessionId));
+}
+
+/** Восстановить файлы проекта; `null` — снимка этого проекта ещё нет. */
+export function loadProjectWorkspace(
+  sessionId: string,
+  storage: SnapshotStorage | null = getDefaultStorage(),
+): WorkspaceSnapshot | null {
+  return loadWorkspace(storage, projectFilesKey(sessionId));
+}
+
+export function clearProjectWorkspace(
+  sessionId: string,
+  storage: SnapshotStorage | null = getDefaultStorage(),
+): void {
+  clearWorkspace(storage, projectFilesKey(sessionId));
 }

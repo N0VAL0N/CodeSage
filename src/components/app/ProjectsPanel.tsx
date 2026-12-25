@@ -22,6 +22,7 @@ import {
   saveProjectSession,
   subscribeProjectSession,
 } from "@/lib/client/session-storage";
+import { filesLabel } from "@/lib/client/plural";
 import { cn } from "@/lib/utils";
 
 interface ProjectsPanelProps {
@@ -189,7 +190,7 @@ export function ProjectsPanel({ limit, showHeader = true, layout = "list" }: Pro
                         ) : null}
                       </p>
                       <p className="mt-1.5 font-mono text-[11px] text-muted-foreground">
-                        {record.files} файлов · ~{record.estimatedTokens} токенов ·{" "}
+                        {filesLabel(record.files)} · ~{record.estimatedTokens} токенов ·{" "}
                         {formatSize(record.totalBytes)} · {formatDate(record.openedAt)}
                       </p>
                     </div>

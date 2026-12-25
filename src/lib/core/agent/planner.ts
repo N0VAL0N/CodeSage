@@ -154,7 +154,8 @@ export function buildWorkPlan(input: WorkPlanInput): RealtimePlan {
       [PLAN_NODE_IDS.fix]: {
         id: PLAN_NODE_IDS.fix,
         title: 'Исправление',
-        instruction: 'Предложи минимальный патч: одна причина — один шаг. Правки применяет человек.',
+        instruction:
+          'Сделай результат одним этапом: проанализируй, внеси все нужные правки и проверь один раз в конце. Не дроби на файлы, коммиты и превью.',
         files,
         status: 'pending',
         onSuccess: PLAN_NODE_IDS.verify,
@@ -162,7 +163,8 @@ export function buildWorkPlan(input: WorkPlanInput): RealtimePlan {
       [PLAN_NODE_IDS.verify]: {
         id: PLAN_NODE_IDS.verify,
         title: 'Проверка',
-        instruction: 'Примени правки, собери предпросмотр и проверь, что изменилось ровно то, что нужно.',
+        instruction:
+          'Проверь результат один раз: сборка, предпросмотр и что именно изменилось. Если проверка не проходит — вернись к исправлению.',
         files,
         status: 'pending',
         onFailure: PLAN_NODE_IDS.fix,

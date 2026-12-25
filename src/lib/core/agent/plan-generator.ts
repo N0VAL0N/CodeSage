@@ -23,6 +23,31 @@ export interface GeneratedPlan {
 
 const STEP_TYPES: ReadonlyArray<PlanStep['type']> = ['read', 'debug', 'refactor'];
 
+/**
+ * Один этап — одна законченная итерация. Микро-шаги «создать файл», «коммит»,
+ * «превью» раздувают план и стоимость, поэтому модель ограничена тремя
+ * результатами; для обычной задачи достаточно одного.
+ */
+export const MAX_GENERATED_STEPS = 3;
+
+export const PLAN_SYSTEM_PROMPT = `Ты — архитектор программного обеспечения.
+Твоя задача — сформулировать план от результата, а не от действий.
+Один этап = одна законченная итерация: результат, который пользователь увидит.
+Не дроби задачу на файлы, коммиты, предпросмотр, чтение и мелкие правки.
+Для одной задачи (например, «исправь баг») верни 1 этап; 2–${MAX_GENERATED_STEPS} этапа — только если есть независимые результаты.
+Внутри instruction опиши внутренние детали одним абзацем: что проанализировать, что изменить и как проверить в конце. Коммит и проверка — в конце этапа, а не после каждого файла.
+Не выдумывай факты, цифры, отзывы, логотипы и названия моделей.
+Если результат визуальный (лендинг, страница, интерфейс), сделай его визуально богатым и современным: hero, акценты, градиенты/анимации по запросу, карточки, сетка, адаптивность, плавные переходы. Используй только реальные факты из запроса и проекта; если данных нет — честные тексты без фейков.
+Ты видишь скелет проекта. Максимум ${MAX_GENERATED_STEPS} этапа.
+Верни СТРОГО валидный JSON-массив объектов без markdown-разметки (без \`\`\`json).
+Формат каждого объекта:
+{
+  "seq": 1,
+  "title": "Краткое название результата",
+  "type": "read|debug|refactor",
+  "instruction": "Что должно получиться и какие внутренние шаги для этого сделать"
+}`;
+
 /** Приводим ответ модели к валидным шагам: seq по порядку, тип из перечисления. */
 function normalizeSteps(raw: unknown): GeneratedStep[] {
   if (!Array.isArray(raw)) throw new Error('Модель вернула не массив шагов');
@@ -45,14 +70,14 @@ function normalizeSteps(raw: unknown): GeneratedStep[] {
   });
 
   if (steps.length === 0) throw new Error('Модель вернула шаги без title/instruction');
-  return steps.slice(0, 8);
+  return steps.slice(0, MAX_GENERATED_STEPS);
 }
 
 /**
  * Модель иногда оборачивает JSON в текст или markdown, даже когда её просят
  * этого не делать. Сначала пробуем честный JSON, затем — первый массив в ответе.
  */
-function parseStepsContent(content: string): GeneratedStep[] {
+export function parsePlanStepsContent(content: string): GeneratedStep[] {
   const clean = content.replace(/```json/gi, '').replace(/```/g, '').trim();
   if (!clean) throw new Error('Планировщик вернул пустой ответ');
 
@@ -105,21 +130,11 @@ export async function generateSmartPlan(
 
   const deepseek = new OpenAI({ baseURL: 'https://api.deepseek.com', apiKey });
 
-  const systemPrompt = `Ты — архитектор программного обеспечения.
-Твоя задача — разбить задачу пользователя на четкие, последовательные шаги.
-Ты видишь скелет проекта. Не придумывай лишних шагов: максимум 8.
-Верни СТРОГО валидный JSON-массив объектов без markdown-разметки (без \`\`\`json).
-Формат каждого объекта:
-{
-  "seq": 1,
-  "title": "Краткое название",
-  "type": "read|debug|refactor",
-  "instruction": "Что именно нужно сделать на этом шаге"
-}`;
+  const systemPrompt = PLAN_SYSTEM_PROMPT;
 
   const userPrompt = `ЗАДАЧА ПОЛЬЗОВАТЕЛЯ: ${userTask}
 
-СОСТАВЬ ПЛАН ДЕЙСТВИЙ:`;
+Сформулируй план от результата. Один этап — одна законченная итерация; для обычной задачи достаточно одного этапа.`;
 
   // thinking у deepseek-flash включён по умолчанию и может занять весь лимит
   // ответа, оставив content пустым. Для JSON-плана мышление только мешает.
@@ -142,7 +157,7 @@ export async function generateSmartPlan(
   const content = response.choices[0]?.message.content ?? '';
 
   return {
-    steps: parseStepsContent(content),
+    steps: parsePlanStepsContent(content),
     usage: toPlanUsage(response.usage),
   };
 }

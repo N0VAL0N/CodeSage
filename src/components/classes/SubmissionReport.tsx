@@ -2,6 +2,7 @@
 
 import type { AssignmentFile } from "@/lib/classes/assignment-logic";
 import type { SubmissionReport } from "@/lib/classes/test-results";
+import { filesLabel } from "@/lib/client/plural";
 import { cn } from "@/lib/utils";
 
 /**
@@ -266,7 +267,7 @@ export function SubmissionReportView({ submission }: SubmissionReportViewProps) 
         )}
       </Section>
 
-      <Section title="Решение" meta={`${submission.files.length} файл(ов)`}>
+      <Section title="Решение" meta={filesLabel(submission.files.length)}>
         {submission.files.length === 0 ? (
           <p className="text-muted-foreground">Файлы не сохранены.</p>
         ) : (

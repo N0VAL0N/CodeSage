@@ -95,6 +95,35 @@ describe('create_file', () => {
     expect(looksLikePatch('<<<<<<< SEARCH\nold\n=======\nnew\n>>>>>>> REPLACE')).toBe(true);
   });
 
+  it('ловит неполный патч: одного маркера SEARCH или REPLACE уже достаточно', () => {
+    expect(looksLikePatch('<<<<<<< SEARCH\nold code')).toBe(true);
+    expect(looksLikePatch('new code\n>>>>>>> REPLACE')).toBe(true);
+    expect(looksLikePatch('const a = 1;\n=======\nconst b = 2;')).toBe(false);
+  });
+
+  it('отклоняет патч в markdown-обёртке и с путём перед блоком при overwrite: true', async () => {
+    const { engine, store } = createEngine({ 'src/Layout.tsx': 'старый Layout' });
+    const patch = [
+      'src/Layout.tsx',
+      '```tsx',
+      '<<<<<<< SEARCH',
+      'старый Layout',
+      '=======',
+      'новый Layout',
+      '>>>>>>> REPLACE',
+      '```',
+    ].join('\n');
+
+    const result = await executeIdeTool(
+      'create_file',
+      { path: 'src/Layout.tsx', content: patch, overwrite: true },
+      engine,
+    );
+
+    expect(result).toContain('это патч, а не файл');
+    expect(store['src/Layout.tsx']).toBe('старый Layout');
+  });
+
   it('в режиме задания не перезаписывает файл вне списка задания', async () => {
     const { engine, store } = createEngine({
       'src/App.tsx': 'код задания',

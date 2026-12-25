@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { changesLabel, commitsLabel, filesLabel } from "@/lib/client/plural";
 import type { GitCommitInfo, GitFileStatus } from "@/lib/ide/engine";
 
 const STATE_MARK: Record<GitFileStatus["state"], string> = {
@@ -49,7 +50,7 @@ export function HistoryPanel({
     setNote(null);
 
     try {
-      const text = message.trim() || `Чекпоинт: ${changes.length} файл(ов)`;
+      const text = message.trim() || `Чекпоинт: ${filesLabel(changes.length)}`;
       const result = await onCheckpoint(text);
       setNote(result.output);
       if (result.exitCode === 0) setMessage("");
@@ -85,7 +86,7 @@ export function HistoryPanel({
         <div className="min-w-0">
           <h2 className="text-sm font-medium">История</h2>
           <p className="mt-1 text-[11px] leading-4 text-muted-foreground">
-            git в песочнице: {changes.length} изменений · {commits.length} коммитов
+            git в песочнице: {changesLabel(changes.length)} · {commitsLabel(commits.length)}
           </p>
         </div>
         <button

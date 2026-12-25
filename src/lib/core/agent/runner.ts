@@ -31,6 +31,14 @@ import { requestAgent } from './request';
 const DEFAULT_PATCH_FILE = 'src/App.tsx';
 
 /**
+ * Граф зависимостей — первый контекст задачи. Больше 4 000 символов модели не
+ * нужно: он всё равно читает конкретные файлы, а не весь граф целиком.
+ */
+export const MAX_GRAPH_CONTEXT_CHARS = 4_000;
+/** На задачу достаточно двух коммитов: коммит — в конце этапа, а не после файла. */
+export const MAX_RUN_COMMITS = 2;
+
+/**
  * Что сказать модели, когда она вернула пустой ответ без вызова инструментов.
  * Отчёт стоит одного дешёвого запроса, но пользователь получает результат
  * вместо пустого экрана.
@@ -179,6 +187,11 @@ export interface AgentRunnerOptions {
    * разрешения преподавателя, а сервер дополнительно проверяет оффтоп.
    */
   assignment?: AssignmentPolicy;
+  /**
+   * Граф зависимостей проекта (из `engine.dependencyGraph()`). Уходит в первое
+   * сообщение задачи вместе со скелетом: модель видит связи без повторных чтений.
+   */
+  projectGraph?: string;
 }
 
 function toMessage(error: unknown): string {
@@ -450,6 +463,7 @@ export async function runAgent({
   planSteps,
   autonomous: requestedAutonomous,
   assignment,
+  projectGraph,
   signal,
 }: AgentRunnerOptions): Promise<AgentRunResult> {
   const baseProfile = getProfile(contour);
@@ -459,6 +473,22 @@ export async function runAgent({
     : undefined;
   // Автономность — свойство контура: в наставнике и задании флаг игнорируется.
   const autonomous = resolveAutonomous(profile, requestedAutonomous, Boolean(assignment));
+  // Файлы, уже прочитанные в этом запуске: повторное чтение — баг, а не экономия.
+  const readPaths = new Set<string>();
+  // Сколько раз файлы менялись: по нему понимаем, нужен ли новый предпросмотр.
+  let mutationCount = 0;
+  let commitCount = 0;
+  let previewCount = 0;
+  let lastPreviewMutation = -1;
+  let snapshotCount = 0;
+  let lastSnapshotMutation = -1;
+  const notePatch = (event: AgentPatchEvent) => {
+    if (event.ok) {
+      readPaths.delete(event.filePath);
+      mutationCount += 1;
+    }
+    onPatch?.(event);
+  };
   const orderedSteps: AgentPlanStepContext[] = autonomous
     ? planSteps && planSteps.length > 0
       ? planSteps
@@ -480,12 +510,23 @@ export async function runAgent({
   ];
 
   if (userMessage) {
+    const graphText = projectGraph?.trim() ?? '';
+    const graphNote = graphText
+      ? [
+          'Граф зависимостей проекта — обязательный первый контекст. Не перечитывай файлы зря:',
+          graphText.length > MAX_GRAPH_CONTEXT_CHARS
+            ? `${graphText.slice(0, MAX_GRAPH_CONTEXT_CHARS)}\n… граф обрезан`
+            : graphText,
+        ].join('\n')
+      : '';
+
     // Шаг общего плана — часть формулировки, а не системного префикса:
     // кэш-префикс остаётся байт-в-байт, даже когда план двигается.
     if (autonomous && orderedSteps.length > 0) {
       const first = orderedSteps[0];
       const stepNote = [
         userMessage,
+        ...(graphNote ? ['', graphNote] : []),
         '',
         'Общий план работы — выполни все шаги последовательно, не останавливайся между ними:',
         ...orderedSteps.map(
@@ -502,12 +543,13 @@ export async function runAgent({
       const stepNote = planStep
         ? [
             userMessage,
+            ...(graphNote ? ['', graphNote] : []),
             '',
             `Общий план работы, шаг ${planStep.seq} из ${planStep.total}: «${planStep.title}».`,
             planStep.instruction,
             'Выполни этот шаг. Если запрос пользователя ему противоречит — следуй запросу.',
           ].join('\n')
-        : userMessage;
+        : [userMessage, ...(graphNote ? ['', graphNote] : [])].join('\n');
 
       messages.push({ role: 'user', content: stepNote });
     }
@@ -582,7 +624,7 @@ export async function runAgent({
       { budget, usage },
       onTool,
       scope,
-      { emitText: !streamed, live: roundLive, onPatch },
+      { emitText: !streamed, live: roundLive, onPatch: notePatch },
     );
 
     texts.push(outcome.text);
@@ -616,6 +658,8 @@ export async function runAgent({
   // или пользователь не нажмёт «Стоп». Автономный режим дополнительно проходит
   // все шаги общего плана подряд. Стоимость стережёт недельная квота токенов.
   for (;;) {
+    // После сжатия старые чтения выпадают из истории — их можно прочитать снова.
+    if (messages.length > COMPACT_TRIGGER) readPaths.clear();
     messages = prepareHistory(messages);
 
     // Потоковый разбор: как только очередной SEARCH/REPLACE-блок закрылся,
@@ -642,7 +686,7 @@ export async function runAgent({
 
           const outcome = await applyOnePatch(engine, patch, onChunk, onTool, scope);
           roundLive.push({ patch, outcome });
-          onPatch?.({
+          notePatch({
             patch,
             filePath: outcome.filePath,
             applied: true,
@@ -679,6 +723,7 @@ export async function runAgent({
     if (data.compacted) {
       const split = splitForCompaction(messages);
       if (split) messages = buildCompacted(split.head, data.compacted.summary, split.keep);
+      readPaths.clear();
     }
 
     if (data.type === 'text') {
@@ -729,6 +774,8 @@ export async function runAgent({
       })),
     });
 
+    const batchReadPaths: string[] = [];
+
     for (const call of toolCalls) {
       // Неразрешённый контуром инструмент не спрашиваем у пользователя: движок
       // сам вернёт модели отказ. Подтверждение нужно только для валидных вызовов.
@@ -753,9 +800,73 @@ export async function runAgent({
         continue;
       }
 
-      const result = await runTool(profile, call, engine, scope);
+      const path = typeof call.args.path === 'string' ? call.args.path : '';
+      let result: string;
+
+      if (call.name === 'read_file' && path && readPaths.has(path)) {
+        // Повторное чтение уже прочитанного файла — лишние токены и раунд.
+        result = `[read_file ${path}: файл уже прочитан в этом запуске, актуальное содержимое выше. Не читай его повторно.]`;
+      } else if (call.name === 'git_commit' && commitCount >= MAX_RUN_COMMITS) {
+        result = `Ошибка: достаточно ${MAX_RUN_COMMITS} коммитов на задачу — коммить в конце этапа, а не после каждого файла.`;
+      } else if (
+        call.name === 'start_preview' &&
+        previewCount > 0 &&
+        lastPreviewMutation === mutationCount
+      ) {
+        result = 'Предпросмотр уже актуален: файлы не менялись с прошлой сборки. Не вызывай start_preview без новых правок.';
+      } else if (
+        call.name === 'browser_snapshot' &&
+        snapshotCount > 0 &&
+        lastSnapshotMutation === mutationCount
+      ) {
+        result = 'Снимок DOM уже актуален: файлы не менялись с прошлого снимка. Не вызывай browser_snapshot без новых правок.';
+      } else {
+        result = await runTool(profile, call, engine, scope);
+
+        if (
+          call.name === 'read_file' &&
+          path &&
+          !/^Файл .+ не найден\./.test(result) &&
+          !result.startsWith('Ошибка')
+        ) {
+          batchReadPaths.push(path);
+        }
+
+        if (call.name === 'create_file' && result.startsWith('Успех:')) {
+          if (path) readPaths.delete(path);
+          mutationCount += 1;
+        }
+
+        if (call.name === 'run_terminal_command' && result.startsWith('Успех:')) {
+          readPaths.clear();
+          mutationCount += 1;
+        }
+
+        if (call.name === 'git_commit' && result.startsWith('Успех:')) {
+          commitCount += 1;
+        }
+
+        if (call.name === 'start_preview' && result.startsWith('Успех:')) {
+          previewCount += 1;
+          lastPreviewMutation = mutationCount;
+        }
+
+        if (
+          call.name === 'browser_snapshot' &&
+          result.length > 0 &&
+          !result.startsWith('Ошибка')
+        ) {
+          snapshotCount += 1;
+          lastSnapshotMutation = mutationCount;
+        }
+      }
+
       notifyTool({ kind: 'tool', name: call.name, detail: result }, onTool, onChunk);
       messages.push({ role: 'tool', tool_call_id: call.id, content: result });
     }
+
+    // В одном батче дубликаты чтений допустимы (их схлопнет история), а на
+    // следующих раундах повторное чтение уже считается ошибкой.
+    for (const path of batchReadPaths) readPaths.add(path);
   }
 }

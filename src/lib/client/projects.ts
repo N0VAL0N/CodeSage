@@ -1,4 +1,5 @@
 import type { ProjectSession } from "@/lib/client/session-storage";
+import { clearProjectWorkspace } from "@/lib/ide/persistence";
 
 /**
  * Список проектов на устройстве.
@@ -15,7 +16,14 @@ import type { ProjectSession } from "@/lib/client/session-storage";
  */
 
 export const PROJECTS_STORAGE_KEY = "codesage:projects:v1";
-export const PROJECT_SESSION_PREFIX = "codesage:project:";
+/** Метаданные сессии проекта (скелет, маски, политика) — отдельно от файлов. */
+export const PROJECT_META_PREFIX = "codesage:project-meta:";
+/**
+ * Старые метаданные лежали под `codesage:project:<id>`, но этот префикс теперь
+ * занят снимком файлов проекта (`src/lib/ide/persistence.ts`). Читаем старый
+ * ключ и переносим запись при первом обращении.
+ */
+export const LEGACY_PROJECT_META_PREFIX = "codesage:project:";
 /** Больше не держим: старые скелеты съедают квоту, а открывают их редко. */
 export const MAX_PROJECTS = 8;
 
@@ -138,30 +146,22 @@ function persist(items: ProjectRecord[]): ProjectRecord[] {
   return cachedItems;
 }
 
-function sessionKey(sessionId: string): string {
-  return `${PROJECT_SESSION_PREFIX}${sessionId}`;
+function metaKey(sessionId: string): string {
+  return `${PROJECT_META_PREFIX}${sessionId}`;
 }
 
-/** Скелет проекта для повторного открытия: тела файлов тут не хранятся. */
-export function saveProjectSnapshot(session: ProjectSession): void {
-  if (typeof window === "undefined") return;
-
-  try {
-    window.localStorage.setItem(sessionKey(session.sessionId), JSON.stringify(session));
-  } catch {
-    // Квота кончилась: проект останется активным, но в список не попадёт.
-  }
+function legacyMetaKey(sessionId: string): string {
+  return `${LEGACY_PROJECT_META_PREFIX}${sessionId}`;
 }
 
-export function loadProjectSnapshot(sessionId: string): ProjectSession | null {
-  if (typeof window === "undefined") return null;
+function parseSession(raw: string | null): ProjectSession | null {
+  if (!raw) return null;
 
   try {
-    const raw = window.localStorage.getItem(sessionKey(sessionId));
-    if (!raw) return null;
-
     const parsed = JSON.parse(raw) as Partial<ProjectSession>;
-    if (!parsed.sessionId || typeof parsed.skeletonText !== "string") return null;
+    if (!parsed || typeof parsed.skeletonText !== "string" || typeof parsed.sessionId !== "string") {
+      return null;
+    }
 
     return {
       sessionId: parsed.sessionId,
@@ -180,14 +180,57 @@ export function loadProjectSnapshot(sessionId: string): ProjectSession | null {
   }
 }
 
+/** Старый ключ мог содержать и метаданные, и снимок файлов — трогаем только метаданные. */
+function readLegacySession(sessionId: string): ProjectSession | null {
+  try {
+    const raw = window.localStorage.getItem(legacyMetaKey(sessionId));
+    const session = parseSession(raw);
+    if (!session) return null;
+
+    window.localStorage.setItem(metaKey(sessionId), JSON.stringify(session));
+    window.localStorage.removeItem(legacyMetaKey(sessionId));
+    return session;
+  } catch {
+    return null;
+  }
+}
+
+/** Скелет проекта для повторного открытия: тела файлов тут не хранятся. */
+export function saveProjectSnapshot(session: ProjectSession): void {
+  if (typeof window === "undefined") return;
+
+  try {
+    window.localStorage.setItem(metaKey(session.sessionId), JSON.stringify(session));
+    // Переносим старую запись, чтобы она не осталась под ключом файлов проекта.
+    const legacy = parseSession(window.localStorage.getItem(legacyMetaKey(session.sessionId)));
+    if (legacy) window.localStorage.removeItem(legacyMetaKey(session.sessionId));
+  } catch {
+    // Квота кончилась: проект останется активным, но в список не попадёт.
+  }
+}
+
+export function loadProjectSnapshot(sessionId: string): ProjectSession | null {
+  if (typeof window === "undefined") return null;
+
+  try {
+    const current = parseSession(window.localStorage.getItem(metaKey(sessionId)));
+    if (current) return current;
+    return readLegacySession(sessionId);
+  } catch {
+    return null;
+  }
+}
+
 export function removeProjectSnapshot(sessionId: string): void {
   if (typeof window === "undefined") return;
 
   try {
-    window.localStorage.removeItem(sessionKey(sessionId));
+    window.localStorage.removeItem(metaKey(sessionId));
+    window.localStorage.removeItem(legacyMetaKey(sessionId));
   } catch {
     // ignore
   }
+  clearProjectWorkspace(sessionId);
 }
 
 /**

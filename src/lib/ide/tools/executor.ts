@@ -22,11 +22,15 @@ function asText(value: unknown): string {
  * должен блокировать создание файла.
  */
 export function looksLikePatch(content: string): boolean {
-  return (
-    /<{7}\s*SEARCH\b/.test(content) &&
-    /(^|\n)\s*={7}\s*(\r?\n|$)/.test(content) &&
-    /(^|\n)\s*>{7}\s*REPLACE\b/.test(content)
-  );
+  const hasSearch = /<{7}\s*SEARCH\b/.test(content);
+  const hasReplace = /(^|\n)\s*>{7}\s*REPLACE\b/.test(content);
+  const hasSeparator = /(^|\n)\s*={7}\s*(\r?\n|$)/.test(content);
+
+  // Достаточно любого из маркеров SEARCH/REPLACE: модель иногда присылает
+  // только половину блока, но в файл такой текст всё равно попадать не должен.
+  if (hasSearch || hasReplace) return true;
+  // Одиночный `=======` — обычный разделитель в коде/README, его не трогаем.
+  return hasSeparator && (/<{7}/.test(content) || /(^|\n)\s*>{7}/.test(content));
 }
 
 /** Возвращает текст отказа или null, если путь можно трогать. */

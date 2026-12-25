@@ -58,7 +58,10 @@ export function WorkspaceLayout({
 
   const paneClass = (pane: WorkspacePane) =>
     cn(
-      "min-h-0 min-w-0 flex-col gap-3 overflow-y-auto pb-1",
+      "min-h-0 min-w-0 flex-col gap-3 pb-1",
+      // Чат скроллится внутри сообщений, а не всей колонкой: иначе поле ввода
+      // и кнопки уезжают за экран, а карточки правок обрезаются.
+      pane === "chat" ? "overflow-hidden" : "overflow-y-auto",
       mobilePane === pane ? "flex" : "hidden",
       "lg:flex",
     );
