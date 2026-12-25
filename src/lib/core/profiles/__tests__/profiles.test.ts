@@ -173,6 +173,16 @@ describe('системный промпт контура', () => {
     expect(teacher).not.toContain('create_file с overwrite: true');
   });
 
+  it('учит делить большой файл на create_file + append_file и не обещает это наставнику', () => {
+    const dev = buildSystemInstruction(getProfile('dev_solo'));
+    const teacher = buildSystemInstruction(getProfile('learn_with_teacher'));
+
+    expect(dev).toContain('не больше 10000 символов');
+    expect(dev).toContain('create_file с первой частью');
+    expect(dev).toContain('append_file с остальными частями');
+    expect(teacher).not.toContain('append_file');
+  });
+
   it('автономный режим доступен только разработке и дописывает её правила в промпт', () => {
     const dev = getProfile('dev_solo');
     const teacher = getProfile('learn_with_teacher');

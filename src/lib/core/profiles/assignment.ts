@@ -32,7 +32,7 @@ const ASSIGNMENT_TOOL_ALLOWLIST: readonly AgentToolName[] = [
 
 export function withAssignmentPolicy(base: ProfilePolicy, assignment: AssignmentPolicy): ProfilePolicy {
   const tools = base.tools.filter((tool) => {
-    if (tool === 'create_file') return assignment.allowCreateFiles;
+    if (tool === 'create_file' || tool === 'append_file') return assignment.allowCreateFiles;
     return ASSIGNMENT_TOOL_ALLOWLIST.includes(tool);
   });
 

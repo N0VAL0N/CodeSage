@@ -7,6 +7,9 @@ import {
 import { isDeviceMode } from '../browser/protocol';
 import { executeGraphTool } from './graph';
 import { executeSearchTool } from './search';
+import { looksLikePatch } from './file-guards';
+
+export { looksLikePatch };
 
 /** Границы файлов в режиме задания: приходят из политики преподавателя. */
 export interface ToolScope {
@@ -16,25 +19,6 @@ export interface ToolScope {
 
 function asText(value: unknown): string {
   return typeof value === 'string' ? value : '';
-}
-
-/**
- * Модель иногда кладёт SEARCH/REPLACE-блок в `create_file` вместо ответа с
- * патчем. Если записать такой текст в файл, исходник превращается в мусор, а
- * модель тратит ещё раунд на чтение и исправление. Проверяем все три маркера:
- * одиночный `=======` в обычном коде (например, комментарий-разделитель) не
- * должен блокировать создание файла.
- */
-export function looksLikePatch(content: string): boolean {
-  const hasSearch = /<{7}\s*SEARCH\b/.test(content);
-  const hasReplace = /(^|\n)\s*>{7}\s*REPLACE\b/.test(content);
-  const hasSeparator = /(^|\n)\s*={7}\s*(\r?\n|$)/.test(content);
-
-  // Достаточно любого из маркеров SEARCH/REPLACE: модель иногда присылает
-  // только половину блока, но в файл такой текст всё равно попадать не должен.
-  if (hasSearch || hasReplace) return true;
-  // Одиночный `=======` — обычный разделитель в коде/README, его не трогаем.
-  return hasSeparator && (/<{7}/.test(content) || /(^|\n)\s*>{7}/.test(content));
 }
 
 /** Возвращает текст отказа или null, если путь можно трогать. */
@@ -107,6 +91,30 @@ export async function executeIdeTool(
         return existing !== null
           ? `Успех: файл ${path} перезаписан (overwrite: true).`
           : `Успех: файл ${path} создан.`;
+      }
+
+      case "append_file": {
+        const path = asText(args.path).trim();
+        const content = asText(args.content);
+
+        // Дописываем только в существующий файл: иначе модель должна сначала
+        // создать его через create_file с первой частью.
+        const existing = await engine.readFile(path);
+        if (existing === null) {
+          return `Ошибка: файл ${path} не найден — сначала создай его через create_file с первой частью, затем дописывай остальные части через append_file.`;
+        }
+
+        const denied = guardPath(path, scope, 'write');
+        if (denied) return denied;
+
+        if (looksLikePatch(content)) {
+          return 'Ошибка: это патч, а не часть файла; используй patch-инструмент (SEARCH/REPLACE-блок), а не append_file.';
+        }
+
+        const res = await engine.writeFile(path, `${existing}${content}`);
+        if (res.exitCode !== 0) return `Ошибка: ${res.output}`;
+
+        return `Успех: в файл ${path} дописано ${content.length} символов.`;
       }
 
       case "delete_file": {

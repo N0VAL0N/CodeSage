@@ -6,6 +6,7 @@ import {
   type AgentToolEvent,
 } from '../runner';
 import { MAX_REASONING_CHARS } from '../action-guard';
+import { MAX_FILE_CHUNK_CHARS } from '../tool-args';
 import type { CodeSageEngine } from '../../../ide/engine';
 
 interface FakeEngine {
@@ -1334,6 +1335,122 @@ describe('валидация инструментов и закрытие шаг
     expect(tools.some((event) => event.name === 'loop_detected')).toBe(true);
     expect(store['src/New.tsx']).toBe('export const value = 1;');
     expect(store['src/Other.tsx']).toBe('export const other = 2;');
+    expect(result.text).toBe('Готово.');
+  });
+
+  it('отклоняет большой create_file и собирает файл из create_file + append_file', async () => {
+    const { engine, store } = createEngine({ 'src/App.tsx': 'код' });
+    const requests = mockChat([
+      {
+        type: 'tool_calls',
+        toolCalls: [
+          {
+            id: 'big-1',
+            name: 'create_file',
+            args: { path: 'src/Big.tsx', content: 'a'.repeat(MAX_FILE_CHUNK_CHARS + 1) },
+          },
+        ],
+      },
+      {
+        type: 'tool_calls',
+        toolCalls: [
+          {
+            id: 'part-1',
+            name: 'create_file',
+            args: { path: 'src/Big.tsx', content: 'export const part1 = 1;\n' },
+          },
+          {
+            id: 'part-2',
+            name: 'append_file',
+            args: { path: 'src/Big.tsx', content: 'export const part2 = 2;\n' },
+          },
+        ],
+      },
+      { type: 'text', content: 'Готово.' },
+    ]);
+
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'создай Big',
+      onChunk: () => {},
+    });
+
+    expect(requests).toHaveLength(3);
+    expect('src/Big.tsx' in store).toBe(true);
+    expect(store['src/Big.tsx']).toBe('export const part1 = 1;\nexport const part2 = 2;\n');
+    const firstTool = requests[1].history.find(
+      (message) => message.role === 'tool' && message.tool_call_id === 'big-1',
+    );
+    expect(firstTool?.content).toContain('Файл слишком большой для одного вызова');
+    expect(firstTool?.content).toContain('append_file');
+    expect(result.text).toBe('Готово.');
+  });
+
+  it('после обрыва по лимиту просит разбить вызов, а со второго обрыва останавливает шаг', async () => {
+    const { engine } = createEngine({ 'src/App.tsx': 'код' });
+    const requests = mockChat([
+      { type: 'text', content: '', truncated: true },
+      { type: 'text', content: '', truncated: true },
+    ]);
+
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'создай большой файл',
+      onChunk: () => {},
+    });
+
+    expect(requests).toHaveLength(2);
+    const reminder = requests[1].history.filter((message) => message.role === 'user').at(-1);
+    expect(reminder?.content).toContain('Твой вызов слишком большой');
+    expect(reminder?.content).toContain('Разбей на части');
+    expect(result.incompleteStep).toBe(true);
+    expect(result.text).toContain('Разбей на части');
+  });
+
+  it('не даёт бесконечно повторять слишком большой вызов после ошибки валидатора', async () => {
+    const { engine, store } = createEngine({ 'src/App.tsx': 'код' });
+    const oversized = {
+      id: 'big-1',
+      name: 'create_file',
+      args: { path: 'src/Big.tsx', content: 'a'.repeat(MAX_FILE_CHUNK_CHARS + 1) },
+    };
+    const requests = mockChat([
+      { type: 'tool_calls', toolCalls: [oversized] },
+      { type: 'tool_calls', toolCalls: [{ ...oversized, id: 'big-2' }] },
+      {
+        type: 'tool_calls',
+        toolCalls: [
+          {
+            id: 'part-1',
+            name: 'create_file',
+            args: { path: 'src/Big.tsx', content: 'export const part1 = 1;\n' },
+          },
+          {
+            id: 'part-2',
+            name: 'append_file',
+            args: { path: 'src/Big.tsx', content: 'export const part2 = 2;\n' },
+          },
+        ],
+      },
+      { type: 'text', content: 'Готово.' },
+    ]);
+
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'создай Big',
+      onChunk: () => {},
+    });
+
+    expect(requests).toHaveLength(4);
+    const blocked = requests[2].history.find(
+      (message) => message.role === 'tool' && message.tool_call_id === 'big-2',
+    );
+    expect(blocked?.content).toContain('Твой вызов слишком большой');
+    expect(requests[2].history.at(-1)?.content).toContain('Разбей на части');
+    expect(store['src/Big.tsx']).toBe('export const part1 = 1;\nexport const part2 = 2;\n');
     expect(result.text).toBe('Готово.');
   });
 

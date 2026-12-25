@@ -13,14 +13,15 @@
 | `src/lib/core/diff/applier.ts` | `SEARCH_RECOMMENDED_LINES = 10` | промпт (отдельный коммит) | рекомендация размера SEARCH; жёсткого лимита строк нет |
 | `src/lib/server/chat-store.ts` | история 120 сообщений, TTL 7 дней, 5 фактов, 8 000 символов/сообщение, 500 символов/факт | константы модуля | память диалога в KV |
 | `src/lib/core/agent/history.ts` | compact trigger 40 сообщений, keep recent 12, stub 40 символов; ContextPolicy `window = 48`, `maxChars = 8 000`, `reasoning_content ≤ 12 000` | константы модуля | Auto Compact, обрезка окна и reasoning в истории |
-| `src/lib/core/agent/tool-args.ts` | `MIN_FILE_CONTENT_CHARS = 10` | константа модуля | `create_file` не принимает `placeholder` и файл короче 10 символов |
+| `src/lib/core/agent/tool-args.ts` | `MIN_FILE_CONTENT_CHARS = 10`, `MAX_FILE_CHUNK_CHARS = 10 000` | константа модуля | `create_file`/`append_file` не принимают заглушку и файл больше 10 000 символов за один вызов — большой файл делится на части |
 | `src/lib/core/agent/loop-guard.ts` | suffix 80/100 символов, semantic 3 повтора (абзац ≥ 40), stagnation 4 хода / 0.85, проверка стрима каждые 50 символов, чтений файла ≤ 20, recovery ≤ 2 | константы модуля | детекторы петель и защита от бесконечных повторов |
+| `src/lib/core/llm/client.ts` | `DEFAULT_AGENT_MAX_TOKENS = 8 000` | env `AGENT_MAX_TOKENS` | лимит вывода одного раунда агента; `finish_reason: length` считается обрывом, а не валидным tool_call |
 | `src/lib/ide/browser/protocol.ts` | `MAX_PLAN_STEPS = 8`, `SNAPSHOT_MAX_CHARS = 1 400`, `STEP_MAX_CHARS = 160`, `SNAPSHOT_MAX_NODES = 400`, mobile 390×844 | константы модуля | экономика DOM-агента |
 | `src/app/api/agent/browser/route.ts` | `PLAN_MAX_TOKENS = 700`, `REPORT_MAX_TOKENS = 400`, `MAX_LOG_LINES = 12` | константы роута | лимиты двух вызовов DOM-агента |
 | `src/lib/core/agent/planner.ts` | шаги/ветки плана — структура, лимит раундов отсутствует | — | план как данные |
 | `src/lib/core/agent/plan-generator.ts` | `MAX_GENERATED_STEPS = 3`, `MAX_SUBSTEPS = 5` | константы модуля | общий план 1–3 этапа, внутри этапа 2–5 микро-шагов |
 | `src/lib/core/agent/runner.ts` | `MAX_GRAPH_CONTEXT_CHARS = 4 000`, `MAX_RUN_COMMITS = 2` | константы модуля | граф в первом контексте; не больше 2 коммитов за запуск |
-| `src/lib/core/agent/action-guard.ts` | `MAX_REASONING_CHARS = 6 000`, `MAX_REASONING_LINES = 120`, `MAX_ACTION_RETRIES = 1` | константы модуля | обрыв «философии» без tool_call; один повтор «сейчас же вызови инструмент» |
+| `src/lib/core/agent/action-guard.ts` | `MAX_REASONING_CHARS = 6 000`, `MAX_REASONING_LINES = 120`, `MAX_ACTION_RETRIES = 1`, `MAX_TRUNCATION_RETRIES = 1` | константы модуля | обрыв «философии» без tool_call; один повтор «сейчас же вызови инструмент»; один повтор после обрыва вывода |
 | `src/lib/client/editor-state.ts` | нет лимитов; активный файл в памяти вкладки | — | снимок для наставника |
 
 ## Rate limit (env + дефолт в минуту)

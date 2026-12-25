@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import OpenAI from 'openai';
 import { ideTools } from '@/lib/ide/tools';
-import { askAgentStream, type DeepSeekUsage } from '@/lib/core/llm/client';
+import { agentMaxTokens, askAgentStream, type DeepSeekUsage } from '@/lib/core/llm/client';
 import type { AgentChatResponse } from '@/types/agent';
 import { compressHistory, type ChatMessage } from '@/lib/core/agent/memory';
 import {
@@ -15,6 +15,7 @@ import {
   type AgentMessage,
 } from '@/lib/core/agent/history';
 import { parseToolArguments } from '@/lib/core/agent/tool-args';
+import { isFinalToolCallFinish } from '@/lib/core/agent/tool-call-stream';
 import { safeCheckRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
 import { getSessionUser, GUEST_PLAN } from '@/lib/server/auth';
 import {
@@ -370,6 +371,7 @@ export async function POST(req: Request) {
                 message: result.loopMessage,
               });
             }
+            if (result.truncated) send('truncated', {});
 
             if (result.toolCalls.length > 0) {
               const producedCalls = result.toolCalls.map((call) => ({
@@ -397,9 +399,9 @@ export async function POST(req: Request) {
               // В SSE уходят полные args (и rawArgs/argumentError для битого
               // JSON): по логу видно, что именно прислала модель.
               send('tool_calls', { toolCalls: result.toolCalls });
-            } else if (result.reasoningLimitHit || result.loopDetected) {
-              // Рассуждение оборвано до действия или зациклилось: не сохраняем
-              // пустой/зацикленный ход, раннер попросит следующий шаг.
+            } else if (result.reasoningLimitHit || result.loopDetected || result.truncated) {
+              // Рассуждение оборвано до действия, поток зациклился или ответ
+              // оборван по лимиту вывода: не сохраняем неполный ход.
             } else if (result.content || !result.aborted) {
               await persistTurn(sessionId, history, [
                 {
@@ -417,6 +419,7 @@ export async function POST(req: Request) {
               ...(result.reasoningLimitHit ? { reasoningLimitHit: true } : {}),
               ...(result.loopDetected ? { loopDetected: result.loopDetected } : {}),
               ...(result.loopMessage ? { loopMessage: result.loopMessage } : {}),
+              ...(result.truncated ? { truncated: true } : {}),
               ...(budget ? { budget } : {}),
             });
           } catch (error: unknown) {
@@ -449,13 +452,16 @@ export async function POST(req: Request) {
       tools,
       tool_choice: isFinal ? 'none' : 'auto',
       temperature: 0.1,
-      max_tokens: 2000,
+      max_tokens: agentMaxTokens(),
       ...(thinkingDisabled ? { thinking: { type: 'disabled' as const } } : {}),
     } as OpenAI.Chat.ChatCompletionCreateParamsNonStreaming & {
       thinking?: { type: 'disabled' };
     });
 
-    const message = response.choices[0].message as OpenAI.Chat.ChatCompletionMessage & {
+    const choice = response.choices[0];
+    const finishReason = choice.finish_reason;
+    const truncated = finishReason === 'length';
+    const message = choice.message as OpenAI.Chat.ChatCompletionMessage & {
       reasoning_content?: string | null;
     };
 
@@ -469,8 +475,27 @@ export async function POST(req: Request) {
         });
     const budgetField = charged ? { budget: charged } : {};
 
-    // Если модель хочет вызвать инструменты
-    if (message.tool_calls && message.tool_calls.length > 0) {
+    // Обрыв по лимиту вывода: не отдаём модель-вызов и не сохраняем неполный
+    // ход. Раннер попросит разбить большой вызов на части.
+    if (truncated) {
+      return NextResponse.json({
+        type: 'text',
+        content: '',
+        truncated: true,
+        ...(prepared.compacted ? { compacted: prepared.compacted } : {}),
+        usage: toAgentUsage(response.usage),
+        ...budgetField,
+      } satisfies AgentChatResponse);
+    }
+
+    // Если модель хочет вызвать инструменты. Валидируем только финальный
+    // ответ: finish_reason должен быть tool_calls (null — совместимость с
+    // провайдерами, которые его не присылают).
+    if (
+      message.tool_calls &&
+      message.tool_calls.length > 0 &&
+      isFinalToolCallFinish(finishReason)
+    ) {
       const toolCalls: NonNullable<AgentChatResponse['toolCalls']> = [];
 
       for (const call of message.tool_calls) {

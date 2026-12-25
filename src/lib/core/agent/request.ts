@@ -85,6 +85,7 @@ async function readStream(
   let reasoningLimitHit = false;
   let loopDetected: LoopKind | undefined;
   let loopMessage: string | undefined;
+  let truncated = false;
   let stopped = false;
 
   const handle = (event: string, data: string) => {
@@ -133,6 +134,11 @@ async function readStream(
       return;
     }
 
+    if (event === 'truncated') {
+      truncated = true;
+      return;
+    }
+
     if (event === 'loop_detected' || event === 'stagnation') {
       const payload = parseJson<{ kind?: unknown; message?: string }>(data);
       const kind = parseLoopKind(payload?.kind);
@@ -149,10 +155,12 @@ async function readStream(
         reasoningLimitHit?: boolean;
         loopDetected?: unknown;
         loopMessage?: string;
+        truncated?: boolean;
         budget?: BudgetState;
       }>(data);
       stopped = payload?.aborted === true;
       if (payload?.reasoningLimitHit === true) reasoningLimitHit = true;
+      if (payload?.truncated === true) truncated = true;
       const kind = parseLoopKind(payload?.loopDetected);
       if (kind) loopDetected = kind;
       if (typeof payload?.loopMessage === 'string' && payload.loopMessage.length > 0) {
@@ -199,6 +207,7 @@ async function readStream(
     ...(reasoningLimitHit ? { reasoningLimitHit: true } : {}),
     ...(loopDetected ? { loopDetected } : {}),
     ...(loopMessage ? { loopMessage } : {}),
+    ...(truncated ? { truncated: true } : {}),
     ...(toolCalls.length > 0 ? { toolCalls } : {}),
     ...(usage ? { usage } : {}),
     ...(budget ? { budget } : {}),

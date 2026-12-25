@@ -29,8 +29,13 @@ describe('режим задания', () => {
       ...assignment,
       allowCreateFiles: true,
     });
+    const forbidden = withAssignmentPolicy(getProfile('dev_solo'), assignment);
 
     expect(allowed.tools).toContain('create_file');
+    expect(allowed.tools).toContain('append_file');
+    // Без разрешения на новые файлы append_file тоже недоступен: он пишет в файл.
+    expect(forbidden.tools).not.toContain('create_file');
+    expect(forbidden.tools).not.toContain('append_file');
   });
 
   it('правила задания стабильны и попадают в промпт', () => {

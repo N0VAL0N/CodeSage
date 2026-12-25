@@ -1,4 +1,5 @@
 import type { AgentMessage } from '../agent/history';
+import { MAX_FILE_CHUNK_CHARS } from '../agent/tool-args';
 import { SEARCH_RECOMMENDED_LINES } from '../diff/applier';
 import type { ProfilePolicy } from './types';
 
@@ -46,6 +47,12 @@ export function buildSystemInstruction(
   if (allowed.has('create_file')) {
     rules.push(
       'Файла ещё нет — используй create_file (всё, кроме конфигов, кладём в src/). Существующий файл целиком — только create_file с overwrite: true.',
+    );
+  }
+
+  if (allowed.has('create_file') && allowed.has('append_file')) {
+    rules.push(
+      `Один вызов create_file или append_file — не больше ${MAX_FILE_CHUNK_CHARS} символов. Большой файл не пиши целиком: create_file с первой частью, затем append_file с остальными частями по порядку (или SEARCH/REPLACE-патчи для существующего файла).`,
     );
   }
 

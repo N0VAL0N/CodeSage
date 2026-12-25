@@ -1,3 +1,5 @@
+import { MAX_FILE_CHUNK_CHARS } from './tool-args';
+
 /**
  * Жёсткие правила поведения агента: план → действие в том же ответе и лимит
  * рассуждений без вызова инструмента.
@@ -19,6 +21,18 @@ export const MAX_REASONING_LINES = 120;
  * ошибку «сначала сделай, потом думай» и не закрывать шаг плана.
  */
 export const MAX_ACTION_RETRIES = 1;
+
+/**
+ * Сколько раз подряд модель может упереться в лимит вывода, прежде чем раннер
+ * остановит шаг. Один повтор допустим: модель успевает разбить большой вызов на
+ * части; второй обрыв подряд — это уже цикл, а не работа.
+ */
+export const MAX_TRUNCATION_RETRIES = 1;
+
+/** Сообщение модели после обрыва по лимиту вывода или повтора слишком большого вызова. */
+export function truncationRecoveryMessage(): string {
+  return `Твой ответ оборвался по лимиту вывода. Твой вызов слишком большой. Разбей на части: create_file — первая часть до ${MAX_FILE_CHUNK_CHARS} символов, затем append_file — остальные части по порядку (или SEARCH/REPLACE-патчи для существующего файла). Не повторяй тот же большой вызов целиком.`;
+}
 
 export function reasoningExceedsLimit(reasoning: string | null | undefined): boolean {
   if (!reasoning) return false;

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { executeIdeTool, looksLikePatch } from '../executor';
+import { MAX_FILE_CHUNK_CHARS } from '@/lib/core/agent/tool-args';
 import type { CodeSageEngine } from '../../engine';
 
 interface FakeEngine {
@@ -70,6 +71,20 @@ describe('create_file', () => {
 
     expect(result).toContain('создан');
     expect(store['src/useCount.ts']).toBe(content);
+  });
+
+  it('не принимает слишком большой файл одним вызовом', async () => {
+    const { engine, store } = createEngine({});
+
+    const result = await executeIdeTool(
+      'create_file',
+      { path: 'src/Big.tsx', content: 'a'.repeat(MAX_FILE_CHUNK_CHARS + 1) },
+      engine,
+    );
+
+    expect(result).toContain('Файл слишком большой для одного вызова');
+    expect(result).toContain('append_file');
+    expect(store).toEqual({});
   });
 
   it('не перезаписывает существующий файл и просит патч', async () => {
@@ -178,6 +193,71 @@ describe('create_file', () => {
 
     expect(result).toContain('не входит в задание');
     expect(store['src/Other.tsx']).toBe('чужой код');
+  });
+});
+
+describe('append_file', () => {
+  it('дописывает часть в существующий файл ровно как передано', async () => {
+    const { engine, store } = createEngine({ 'src/Big.tsx': 'export const part1 = 1;\n' });
+
+    const result = await executeIdeTool(
+      'append_file',
+      { path: 'src/Big.tsx', content: 'export const part2 = 2;\n' },
+      engine,
+    );
+
+    expect(result).toContain('дописано');
+    expect(store['src/Big.tsx']).toBe('export const part1 = 1;\nexport const part2 = 2;\n');
+  });
+
+  it('без существующего файла просит сначала create_file', async () => {
+    const { engine } = createEngine({});
+
+    const result = await executeIdeTool(
+      'append_file',
+      { path: 'src/Ghost.tsx', content: 'export const x = 1;' },
+      engine,
+    );
+
+    expect(result).toContain('не найден');
+    expect(result).toContain('create_file');
+  });
+
+  it('в режиме задания не дописывает файл вне списка задания', async () => {
+    const { engine, store } = createEngine({
+      'src/App.tsx': 'код задания',
+      'src/Other.tsx': 'чужой код',
+    });
+    const scope = { allowCreateFiles: true, allowedPaths: ['src/App.tsx'] };
+
+    const result = await executeIdeTool(
+      'append_file',
+      { path: 'src/Other.tsx', content: '\n// дописка' },
+      engine,
+      scope,
+    );
+
+    expect(result).toContain('не входит в задание');
+    expect(store['src/Other.tsx']).toBe('чужой код');
+  });
+
+  it('не дописывает патч и слишком большой кусок', async () => {
+    const { engine, store } = createEngine({ 'src/Big.tsx': 'export const x = 1;\n' });
+
+    const patch = await executeIdeTool(
+      'append_file',
+      { path: 'src/Big.tsx', content: '<<<<<<< SEARCH\nold\n=======\nnew\n>>>>>>> REPLACE' },
+      engine,
+    );
+    const oversized = await executeIdeTool(
+      'append_file',
+      { path: 'src/Big.tsx', content: 'a'.repeat(MAX_FILE_CHUNK_CHARS + 1) },
+      engine,
+    );
+
+    expect(patch).toContain('это патч, а не часть файла');
+    expect(oversized).toContain('Файл слишком большой для одного вызова');
+    expect(store['src/Big.tsx']).toBe('export const x = 1;\n');
   });
 });
 

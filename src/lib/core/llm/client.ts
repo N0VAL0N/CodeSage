@@ -10,7 +10,13 @@ import {
   loopRecoveryMessage,
   type LoopKind,
 } from '../agent/loop-guard';
-import { parseToolArguments } from '../agent/tool-args';
+import {
+  ToolCallAccumulator,
+  type AgentStreamToolCall,
+  type ToolCallDelta,
+} from '../agent/tool-call-stream';
+
+export type { AgentStreamToolCall } from '../agent/tool-call-stream';
 
 /**
  * Чат наставника идёт в контуре «учёба с преподавателем»: роль, формат ответа и
@@ -140,16 +146,6 @@ export async function askMentorStream(
   return stream;
 }
 
-export interface AgentStreamToolCall {
-  id: string;
-  name: string;
-  args: Record<string, unknown>;
-  /** Сырой JSON, если аргументы пришли неполными: нужен для диагностики и повтора. */
-  rawArgs?: string;
-  /** Аргументы не разобраны как полный JSON-объект — вызов нельзя исполнять. */
-  argumentError?: string;
-}
-
 export interface AgentStreamResult {
   content: string;
   /** Промежуточные рассуждения модели (DeepSeek `reasoning_content`). */
@@ -163,6 +159,10 @@ export interface AgentStreamResult {
   /** Петля в thinking/visible-ответе: поток оборван, раннеру нужен recovery. */
   loopDetected?: LoopKind;
   loopMessage?: string;
+  /** Поток закрылся с finish_reason: length — ответ оборван лимитом вывода. */
+  truncated?: boolean;
+  /** Финальная причина остановки потока провайдером. */
+  finishReason?: string | null;
 }
 
 export interface AgentStreamOptions {
@@ -181,6 +181,19 @@ export interface AgentStreamOptions {
 }
 
 /**
+ * Лимит вывода одного раунда агента. Раньше было 2 000 токенов: большой файл
+ * (например, CSS на 10K токенов) физически не влезал, JSON обрывался. Теперь по
+ * умолчанию 8 000 (как non-thinking режим DeepSeek), а дробить файлы всё равно
+ * обязаны create_file/append_file. Значение можно переопределить env.
+ */
+export const DEFAULT_AGENT_MAX_TOKENS = 8_000;
+
+export function agentMaxTokens(): number {
+  const raw = Number(process.env.AGENT_MAX_TOKENS);
+  return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : DEFAULT_AGENT_MAX_TOKENS;
+}
+
+/**
  * Один раунд агента потоком. Текст уходит в `onText` по мере поступления,
  * tool calls собираются из дельт (имя приходит первым чанком, аргументы —
  * фрагментами) и отдаются вызывающему только после закрытия потока.
@@ -191,7 +204,7 @@ export async function askAgentStream(
   options: AgentStreamOptions = {},
 ): Promise<AgentStreamResult> {
   const deepseek = getClient();
-  const partials = new Map<number, { id: string; name: string; args: string }>();
+  const accumulator = new ToolCallAccumulator();
   let content = '';
   let reasoningContent = '';
   let usage: DeepSeekUsage | undefined;
@@ -218,7 +231,7 @@ export async function askAgentStream(
         tools,
         tool_choice: options.final ? 'none' : 'auto',
         temperature: 0.1,
-        max_tokens: 2000,
+        max_tokens: agentMaxTokens(),
         stream: true,
         stream_options: { include_usage: true },
         ...(options.thinkingDisabled ? { thinking: { type: 'disabled' as const } } : {}),
@@ -229,15 +242,12 @@ export async function askAgentStream(
     );
 
     for await (const chunk of stream) {
-      const delta = chunk.choices[0]?.delta as
+      const choice = chunk.choices[0];
+      const delta = choice?.delta as
         | {
             content?: string | null;
             reasoning_content?: string | null;
-            tool_calls?: Array<{
-              index?: number;
-              id?: string;
-              function?: { name?: string; arguments?: string };
-            }>;
+            tool_calls?: ToolCallDelta[];
           }
         | undefined;
 
@@ -249,7 +259,7 @@ export async function askAgentStream(
         // «философия»: обрываем поток и заставляем раннер требовать действие.
         if (
           !reasoningLimitHit &&
-          partials.size === 0 &&
+          !accumulator.hasPartials &&
           content.length === 0 &&
           reasoningExceedsLimit(reasoningContent)
         ) {
@@ -265,19 +275,18 @@ export async function askAgentStream(
       }
 
       for (const call of delta?.tool_calls ?? []) {
-        const index = call.index ?? 0;
-        const current = partials.get(index) ?? { id: '', name: '', args: '' };
-        if (call.id) current.id = call.id;
-        if (call.function?.name) current.name = call.function.name;
-        if (call.function?.arguments) current.args += call.function.arguments;
-        partials.set(index, current);
+        accumulator.pushDelta(call);
       }
+
+      // finish_reason — финальный сигнал провайдера. До него tool_calls не
+      // валидируются: аргументы ещё могут прийти следующими дельтами.
+      if (choice?.finish_reason) accumulator.setFinishReason(choice.finish_reason);
 
       // Петли проверяем не на каждом символе, а раз в 50 новых: дешево и
       // успевает оборвать поток до того, как модель потратит весь лимит.
       if (
         !loopDetected &&
-        partials.size === 0 &&
+        !accumulator.hasPartials &&
         reasoningContent.length + content.length >= nextLoopCheck
       ) {
         nextLoopCheck =
@@ -304,29 +313,20 @@ export async function askAgentStream(
     options.signal?.removeEventListener('abort', forwardAbort);
   }
 
-  const toolCalls = [...partials.entries()]
-    .sort(([left], [right]) => left - right)
-    .flatMap(([, call], index): AgentStreamToolCall[] => {
-      if (!call.name) return [];
-      const parsed = parseToolArguments(call.args);
-      return [
-        {
-          id: call.id || `stream-call-${index}`,
-          name: call.name,
-          args: parsed.args,
-          ...(parsed.ok ? {} : { rawArgs: parsed.raw, argumentError: parsed.error }),
-        },
-      ];
-    });
+  const finalized = accumulator.finalize({
+    interrupted: aborted || reasoningLimitHit || Boolean(loopDetected),
+  });
 
   return {
     content,
     reasoningContent,
-    toolCalls,
+    toolCalls: finalized.toolCalls,
     usage,
     aborted,
     ...(reasoningLimitHit ? { reasoningLimitHit: true } : {}),
     ...(loopDetected ? { loopDetected } : {}),
     ...(loopMessage ? { loopMessage } : {}),
+    ...(finalized.truncated ? { truncated: true } : {}),
+    finishReason: finalized.finishReason,
   };
 }

@@ -15,6 +15,7 @@ export const CONTOUR_IDS: readonly ContourId[] = ['dev_solo', 'learn_with_teache
 export type AgentToolName =
   | 'read_file'
   | 'create_file'
+  | 'append_file'
   | 'delete_file'
   | 'run_terminal_command'
   | 'start_preview'
@@ -33,6 +34,7 @@ export type AgentToolName =
 export const ALL_TOOL_NAMES: readonly AgentToolName[] = [
   'read_file',
   'create_file',
+  'append_file',
   'delete_file',
   'start_preview',
   'run_terminal_command',

@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  FILE_TOO_LARGE_MARKER,
+  MAX_FILE_CHUNK_CHARS,
   MIN_FILE_CONTENT_CHARS,
   formatToolArgsForLog,
+  isFileTooLargeError,
   isPlaceholderContent,
   parseToolArguments,
   validateToolCallBeforeExecution,
@@ -45,6 +48,43 @@ describe('validateToolCallBeforeExecution', () => {
       'read_file без path',
     );
     expect(validateToolCallBeforeExecution('read_file', { path: 'src/A.tsx' })).toBeNull();
+  });
+
+  it('отклоняет create_file больше лимита и велит разбить файл на части', () => {
+    const message = validateToolCallBeforeExecution('create_file', {
+      path: 'src/styles.css',
+      content: 'a'.repeat(MAX_FILE_CHUNK_CHARS + 1),
+    });
+
+    expect(message).toContain(FILE_TOO_LARGE_MARKER);
+    expect(message).toContain('Разбей на части');
+    expect(message).toContain('append_file');
+    expect(message).toContain('SEARCH/REPLACE');
+    expect(isFileTooLargeError(message)).toBe(true);
+    expect(
+      validateToolCallBeforeExecution('create_file', {
+        path: 'src/ok.ts',
+        content: 'a'.repeat(MAX_FILE_CHUNK_CHARS),
+      }),
+    ).toBeNull();
+  });
+
+  it('проверяет аргументы append_file: path, непустой content и лимит части', () => {
+    expect(validateToolCallBeforeExecution('append_file', { content: 'x' })).toContain(
+      'append_file без path',
+    );
+    expect(validateToolCallBeforeExecution('append_file', { path: 'src/A.tsx', content: '  ' })).toContain(
+      'content обязателен',
+    );
+    expect(
+      validateToolCallBeforeExecution('append_file', {
+        path: 'src/A.tsx',
+        content: 'a'.repeat(MAX_FILE_CHUNK_CHARS + 1),
+      }),
+    ).toContain(FILE_TOO_LARGE_MARKER);
+    expect(
+      validateToolCallBeforeExecution('append_file', { path: 'src/A.tsx', content: 'export const a = 1;' }),
+    ).toBeNull();
   });
 });
 

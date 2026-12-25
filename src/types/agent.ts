@@ -44,6 +44,8 @@ export interface AgentChatResponse {
   loopDetected?: LoopKind;
   /** Recovery-подсказка для раннера после петли. */
   loopMessage?: string;
+  /** Ответ модели оборван по лимиту вывода: tool_calls не исполнять. */
+  truncated?: boolean;
   toolCalls?: AgentToolCallResult[]; // Если type === 'tool_calls'
   /** Сервер сам сжал старую часть истории: клиенту нужно заменить её этим фактом. */
   compacted?: {

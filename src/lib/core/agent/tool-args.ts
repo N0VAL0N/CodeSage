@@ -12,6 +12,20 @@
 /** Минимальная длина реального содержимого файла: короче — заглушка. */
 export const MIN_FILE_CONTENT_CHARS = 10;
 
+/**
+ * Максимум символов в одном вызове create_file/append_file.
+ *
+ * Один вызов = один кусок файла. Модель физически не может надёжно вернуть
+ * большой файл одним JSON-аргументом: ответ обрывается по лимиту вывода, JSON
+ * остаётся неполным, а инструмент не исполняется. Поэтому большой файл
+ * собирается из частей: create_file (первая) → append_file (остальные) или
+ * SEARCH/REPLACE-патчи.
+ */
+export const MAX_FILE_CHUNK_CHARS = 10_000;
+
+/** Маркер ошибки размера: по нему раннер понимает, что модель повторила большой вызов. */
+export const FILE_TOO_LARGE_MARKER = 'Файл слишком большой для одного вызова';
+
 /** Явные маркеры заглушки: даже если строка длиннее лимита. */
 const PLACEHOLDER_CONTENT =
   /^(?:(?:\/\/|\/\*|#|<!--)\s*)?(?:placeholder|todo|tbd|fixme|заглушка)(?:\s*(?:\*\/|-->))?$/iu;
@@ -70,6 +84,16 @@ function text(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }
 
+/** Файл не влезает в один вызов — говорим модели, как разбить его на части. */
+export function oversizedFileMessage(toolName: string, length: number): string {
+  return `Ошибка: ${FILE_TOO_LARGE_MARKER} (${toolName}: ${length} символов, максимум ${MAX_FILE_CHUNK_CHARS}). Разбей на части: создай файл с первой частью (до ${MAX_FILE_CHUNK_CHARS} символов), затем дополняй через append_file или патчи (SEARCH/REPLACE).`;
+}
+
+/** Текст ошибки говорит, что вызов слишком большой и его нужно разбить. */
+export function isFileTooLargeError(message: string | null | undefined): boolean {
+  return Boolean(message && message.includes(FILE_TOO_LARGE_MARKER));
+}
+
 /** Содержимое файла — заглушка, а не рабочий результат. */
 export function isPlaceholderContent(content: string): boolean {
   const trimmed = content.trim();
@@ -94,6 +118,22 @@ export function validateToolCallBeforeExecution(
     }
     if (typeof args.content !== 'string') {
       return 'Ошибка: create_file: content обязателен; повтори вызов с path и content.';
+    }
+    if (args.content.length > MAX_FILE_CHUNK_CHARS) {
+      return oversizedFileMessage(toolName, args.content.length);
+    }
+    return null;
+  }
+
+  if (toolName === 'append_file') {
+    if (!path) {
+      return 'Ошибка: Ты вызвал append_file без path. Укажи path первым аргументом и повтори вызов.';
+    }
+    if (typeof args.content !== 'string' || !args.content.trim()) {
+      return 'Ошибка: append_file: content обязателен и не может быть пустым; повтори вызов с path и content.';
+    }
+    if (args.content.length > MAX_FILE_CHUNK_CHARS) {
+      return oversizedFileMessage(toolName, args.content.length);
     }
     return null;
   }
