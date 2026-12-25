@@ -20,7 +20,8 @@
 | `src/app/api/agent/browser/route.ts` | `PLAN_MAX_TOKENS = 700`, `REPORT_MAX_TOKENS = 400`, `MAX_LOG_LINES = 12` | константы роута | лимиты двух вызовов DOM-агента |
 | `src/lib/core/agent/planner.ts` | шаги/ветки плана — структура, лимит раундов отсутствует | — | план как данные |
 | `src/lib/core/agent/plan-generator.ts` | `MAX_GENERATED_STEPS = 3`, `MAX_SUBSTEPS = 5` | константы модуля | общий план 1–3 этапа, внутри этапа 2–5 микро-шагов |
-| `src/lib/core/agent/runner.ts` | `MAX_GRAPH_CONTEXT_CHARS = 4 000`, `MAX_RUN_COMMITS = 2` | константы модуля | граф в первом контексте; не больше 2 коммитов за запуск |
+| `src/lib/core/agent/runner.ts` | `MAX_GRAPH_CONTEXT_CHARS = 4 000` | константа модуля | граф в первом контексте |
+| `src/lib/core/agent/tool-runner.ts` | `MAX_RUN_COMMITS = 2` | константа модуля | не больше 2 коммитов за запуск; guard'ы батча инструментов (readPaths, preview/snapshot, лимит чтений) |
 | `src/lib/core/agent/action-guard.ts` | `MAX_REASONING_CHARS = 6 000`, `MAX_REASONING_LINES = 120`, `MAX_ACTION_RETRIES = 1`, `MAX_TRUNCATION_RETRIES = 1` | константы модуля | обрыв «философии» без tool_call; один повтор «сейчас же вызови инструмент»; один повтор после обрыва вывода |
 | `src/lib/client/editor-state.ts` | нет лимитов; активный файл в памяти вкладки | — | снимок для наставника |
 

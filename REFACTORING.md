@@ -69,7 +69,8 @@
 
 ## 3. Целевая архитектура (куда распиливать)
 
-Сейчас `runner.ts` ~1300 строк и совмещает пять ролей. Предлагаемое деление:
+После Phase 1 `runner.ts` — ~890 строк (было ~1300) и по-прежнему держит цикл
+раундов, сборку истории и финализацию текста. Предлагаемое деление:
 
 1. **`agent/tool-args.ts`** (готово) — парсинг/валидация аргументов, лимит
    `create_file`/`append_file`.
@@ -78,25 +79,31 @@
 3. **`agent/loop-guard.ts`** (готово) — чистые детекторы петель.
 4. **`agent/step-state.ts`** (готово) — флаги шага и счётчики мутаций/повторов
    с чистыми переходами; `runner.ts` больше не держит их в локальных `let`.
-   `loopRecoveries`/`reasoningHistory` пока остались в замыкании раннера —
-   перенести в `StepState` вместе с `tool-runner`.
+   `loopRecoveries`/`reasoningHistory`/`previousToolSignature` пока остались в
+   замыкании раннера — перенести вместе с `run-loop`.
 5. **`ide/tools/file-guards.ts`** (готово) — `looksLikePatch`; сюда же
    переносить следующие чистые проверки файлов.
 6. **`agent/reminders.ts`** (готово) — `AgentPlanStepContext`, формулировки шага
    и напоминания `buildActionReminder`/`buildReadOnlyReminder`/
    `buildFailureReminder`; `runner.ts` реэкспортирует тип для прежних импортов.
-7. **`agent/tool-runner.ts`** — следующий шаг: исполнение батча tool_calls,
-   guard'ы (`readPaths`, preview/snapshot, commit limit), обновление `StepState`.
-8. **`agent/history.ts`** — оставить только гигиену истории и ContextPolicy;
+7. **`agent/tool-events.ts`** (готово) — `AgentToolEvent`, `AgentToolCall` и
+   `notifyTool`; `runner.ts` реэкспортирует типы для прежних импортов.
+8. **`agent/tool-runner.ts`** (готово) — исполнение батча tool_calls, guard'ы
+   (`readPaths`, preview/snapshot, commit limit, file read ceiling), обновление
+   `StepState`; `MAX_RUN_COMMITS` живёт здесь, `runner.ts` реэкспортирует.
+   `runner.test.ts` + `tool-runner.test.ts` — критерий поведения.
+9. **`agent/history.ts`** — оставить только гигиену истории и ContextPolicy;
    вынести `needsThinkingFallback`/reasoning-политику в `agent/reasoning.ts`
    при следующем касании.
-9. **`agent/run-loop.ts`** — цикл раундов «запрос → текст/tool_calls → recovery»;
-   без VFS и без UI.
-10. **`agent/patches.ts`** — применение/сопоставление live-патчей; сейчас
-    `applyOnePatch`/`consumeLivePatches` живут в runner.
-11. **`app/api/agent/chat/route.ts`** — оставить HTTP/SSE; сборку сообщений,
+10. **`agent/run-loop.ts`** — цикл раундов «запрос → текст/tool_calls → recovery»;
+    без VFS и без UI.
+11. **`agent/patches.ts`** (готово) — `DEFAULT_PATCH_FILE`, `applyOnePatch`,
+    `applyPatches`, `consumeLivePatches`, типы `AppliedPatch`/`AgentPatchEvent`/
+    `LivePatchApplication`; `runner.ts` реэкспортирует публичные типы.
+    `patches.test.ts` + `runner.test.ts` — критерий поведения.
+12. **`app/api/agent/chat/route.ts`** — оставить HTTP/SSE; сборку сообщений,
     compaction и reasoning-fallback вынести в `server/agent-turn.ts`.
-12. **UI** — `use-agent-chat.ts` уже большой: разделить `submit` на
+13. **UI** — `use-agent-chat.ts` уже большой: разделить `submit` на
     `prepareTurn`, `runTurn`, `finalizeTurn`.
 
 ## 4. Порядок работ
@@ -105,12 +112,13 @@
   `tool-args.test.ts`, `loop-guard.test.ts`, `history.test.ts`,
   `tool-call-stream.test.ts`, `step-state.test.ts`, новые кейсы
   `runner.test.ts` / `executor.test.ts`.
-- **Фаза 1 (частично):** `StepState`, `tool-call-stream` и `file-guards`
-  вынесены без изменения поведения; `runner.test.ts` — критерий. Осталось
-  вынести `tool-runner` (батч tool_calls и guard'ы) и `patches`. Отдельный
-  коммит.
-- **Фаза 2:** вынести `run-loop` (запрос/recovery/loop) и `patches`; покрыть
-  оставшиеся ветки тестами SSE loop/stagnation.
+- **Фаза 1 (сделано):** `StepState`, `tool-call-stream`, `tool-events`,
+  `tool-runner` (батч tool_calls и guard'ы), `patches`, `reminders` и
+  `file-guards` вынесены без изменения поведения; `runner.test.ts`,
+  `tool-runner.test.ts` и `patches.test.ts` — критерий.
+- **Фаза 2:** вынести `run-loop` (запрос/recovery/loop,
+  `loopRecoveries`/`reasoningHistory` в `StepState`); покрыть оставшиеся ветки
+  тестами SSE loop/stagnation.
 - **Фаза 3:** `server/agent-turn.ts` для route; убрать дублирование
   `parseToolArguments`/`needsThinkingFallback`/`applyContextPolicy`.
 - **Фаза 4:** `use-agent-chat` — выделить `prepareTurn/runTurn/finalizeTurn`;
