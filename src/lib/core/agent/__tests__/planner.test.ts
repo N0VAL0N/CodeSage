@@ -61,6 +61,12 @@ describe('generateRealtimePlan', () => {
     expect(plan.nodes.research.instruction).toContain('проект пуст');
     expect(plan.nodes.research.instruction).toContain('разобраться в проекте');
   });
+
+  it('хранит одну общую цель плана, но не включает её в отпечаток', () => {
+    const plan = buildWorkPlan({ task: 'почини корзину', files: ['src/App.tsx'] });
+    expect(plan.goal).toBe('почини корзину');
+    expect(planDigest({ ...plan, goal: 'другая цель' })).toBe(planDigest(plan));
+  });
 });
 
 describe('getNextStep', () => {

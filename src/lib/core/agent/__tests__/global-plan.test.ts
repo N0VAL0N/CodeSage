@@ -23,11 +23,17 @@ describe('agentPlanView', () => {
     const view = agentPlanView(document());
 
     expect(view.sessionId).toBe('session-1');
+    expect(view.goal).toBeNull();
     expect(view.steps).toHaveLength(2);
     expect(view.currentStep?.title).toBe('Прочитать App');
     expect(view.progress).toMatchObject({ done: 0, total: 2, current: 1 });
     expect(view.updatedAt).toBe(123);
     expect(currentPlanStep(view)?.id).toBe(view.steps[0].id);
+  });
+
+  it('отдаёт общую цель плана для шапки канваса', () => {
+    const doc = { ...document(), goal: 'Сделать лендинг с тарифами' };
+    expect(agentPlanView(doc).goal).toBe('Сделать лендинг с тарифами');
   });
 
   it('после закрытия шага текущим становится следующий', () => {

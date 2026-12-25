@@ -47,6 +47,8 @@ export interface PlanBranchNode {
 }
 
 export interface RealtimePlan {
+  /** Одна общая цель текущего запроса: шапка канваса, в отпечаток не входит. */
+  goal?: string;
   nodes: Record<string, PlanNode>;
   startNodeId: string;
   /** Ветки исправления по id `fix:<nodeId>`; в сериализацию плана входят как есть. */
@@ -78,6 +80,7 @@ export async function generateRealtimePlan(
   const heavyText = heaviest.length > 0 ? heaviest.join(', ') : 'проект пуст';
 
   return {
+    goal: task,
     nodes: {
       [PLAN_NODE_IDS.research]: {
         id: PLAN_NODE_IDS.research,
@@ -142,6 +145,7 @@ export function buildWorkPlan(input: WorkPlanInput): RealtimePlan {
   const fileText = files.length > 0 ? files.join(', ') : 'файлы проекта';
 
   return {
+    goal: task,
     nodes: {
       [PLAN_NODE_IDS.research]: {
         id: PLAN_NODE_IDS.research,

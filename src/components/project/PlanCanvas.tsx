@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useSyncExternalStore, type ReactNode } from "react";
+import { Fragment, useEffect, useSyncExternalStore, type ReactNode } from "react";
 
 import {
   advanceAgentPlan,
@@ -59,11 +59,17 @@ const STATUS_BADGE: Record<PlanNodeStatus, string> = {
   pending: "border-[var(--timeline-border)] text-muted-foreground",
 };
 
-const STATUS_DOT: Record<PlanNodeStatus, string> = {
-  done: "border-success bg-success",
-  failed: "border-destructive bg-destructive",
-  active: "border-foreground bg-background",
-  pending: "border-[var(--timeline-line)] bg-[var(--timeline-card)]",
+const STATUS_RAIL: Record<PlanNodeStatus, string> = {
+  done: "border-success bg-success text-background",
+  failed: "border-destructive bg-destructive text-background",
+  active: "border-foreground bg-background text-foreground ring-2 ring-foreground/10",
+  pending: "border-[var(--timeline-line)] bg-[var(--timeline-card)] text-muted-foreground",
+};
+
+const TYPE_LABEL: Record<string, string> = {
+  read: "исследование",
+  debug: "отладка",
+  refactor: "правка",
 };
 
 function ActionButton({
@@ -91,99 +97,314 @@ function ActionButton({
   );
 }
 
-function TimelineCard({
-  card,
+interface CanvasStep {
+  id: string;
+  title: string;
+  instruction: string;
+  status: PlanNodeStatus;
+  substeps?: string[];
+  files?: string[];
+  /** Подпись типа этапа: «исследование», «отладка», «правка» или «шаг». */
+  kind?: string;
+}
+
+function ProgressBar({ done, total }: { done: number; total: number }) {
+  const percent = Math.round((done / Math.max(total, 1)) * 100);
+  return (
+    <div className="h-2 flex-1 overflow-hidden rounded-full bg-muted">
+      <div
+        className="h-full rounded-full bg-foreground transition-[width] duration-500"
+        style={{ width: `${percent}%` }}
+      />
+    </div>
+  );
+}
+
+function StatusBadge({ status }: { status: PlanNodeStatus }) {
+  return (
+    <span
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] uppercase tracking-wide",
+        STATUS_BADGE[status],
+      )}
+    >
+      <span aria-hidden="true">{STATUS_MARK[status]}</span>
+      {STATUS_LABEL[status]}
+    </span>
+  );
+}
+
+/**
+ * Шапка канваса: одна общая цель и прогресс к ней. Раньше цель терялась в
+ * подписи «Общий план задачи», а шаги выглядели отдельными блоками без пути.
+ */
+function GoalBanner({
+  goal,
+  done,
+  total,
+  currentTitle,
+  digest,
+}: {
+  goal: string;
+  done: number;
+  total: number;
+  currentTitle?: string | null;
+  digest?: string | null;
+}) {
+  const complete = total > 0 && done >= total;
+  const percent = Math.round((done / Math.max(total, 1)) * 100);
+
+  return (
+    <section className="relative overflow-hidden rounded-3xl border border-[var(--timeline-border)] bg-[var(--timeline-card)] p-5">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -right-16 -top-20 size-56 rounded-full bg-foreground/[0.04] blur-2xl"
+      />
+      <div className="relative flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0 flex-1">
+          <p className="font-mono text-[10px] uppercase tracking-[0.24em] text-muted-foreground">
+            цель задачи
+          </p>
+          <h3 className="mt-2 max-w-3xl text-xl font-semibold leading-7 tracking-tight">
+            {goal}
+          </h3>
+        </div>
+        <span className="rounded-full border border-[var(--timeline-border)] px-2.5 py-1 font-mono text-[10px] uppercase tracking-wide text-muted-foreground">
+          {complete ? "цель достигнута" : `${done} / ${total} этапов`}
+        </span>
+      </div>
+
+      <div className="relative mt-4 flex items-center gap-3">
+        <ProgressBar done={done} total={total} />
+        <span className="font-mono text-xs text-muted-foreground">{percent}%</span>
+      </div>
+
+      <div className="relative mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[11px] leading-5 text-muted-foreground">
+        {currentTitle ? (
+          <span>
+            сейчас: <span className="text-foreground">{currentTitle}</span>
+          </span>
+        ) : complete ? (
+          <span>все этапы закрыты — можно начинать новую задачу</span>
+        ) : (
+          <span>этапы ещё не начаты</span>
+        )}
+        {digest ? <span className="font-mono">digest {digest}</span> : null}
+      </div>
+    </section>
+  );
+}
+
+function PathStep({
+  step,
+  index,
+  total,
+  current = false,
   branch = false,
   onDone,
   onFail,
   onFixResolved,
   onFixFailed,
   onRetryFix,
+  onCloseStep,
 }: {
-  card: PlanTimelineCard;
+  step: CanvasStep;
+  index: number;
+  total: number;
+  current?: boolean;
   branch?: boolean;
   onDone?: () => void;
   onFail?: () => void;
   onFixResolved?: () => void;
   onFixFailed?: () => void;
   onRetryFix?: () => void;
+  onCloseStep?: () => void;
 }) {
+  const label = branch ? "fix-ветка" : step.kind ?? (index === total - 1 ? "финиш" : "этап");
+
   return (
-    <article
-      className={cn(
-        "relative rounded-2xl border p-3 transition-colors",
-        branch ? "bg-[var(--timeline-branch-bg)]" : "bg-[var(--timeline-card)]",
-        STATUS_CARD[card.status],
-      )}
-    >
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
-            {branch ? "fix-ветка" : card.kind === "fix" ? "fix" : "шаг"}
-          </p>
-          <h3 className="mt-1 text-sm font-semibold leading-5">{card.title}</h3>
-        </div>
+    <li className={cn("relative flex gap-4", branch && "ml-1")}>
+      <div className="flex w-8 shrink-0 flex-col items-center">
         <span
           className={cn(
-            "inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] uppercase tracking-wide",
-            STATUS_BADGE[card.status],
+            "relative z-10 flex size-8 items-center justify-center rounded-full border-2 font-mono text-[11px] font-semibold transition-colors",
+            STATUS_RAIL[step.status],
           )}
+          aria-hidden="true"
         >
-          <span aria-hidden="true">{STATUS_MARK[card.status]}</span>
-          {STATUS_LABEL[card.status]}
+          {step.status === "done"
+            ? "✓"
+            : step.status === "failed"
+              ? "✕"
+              : step.status === "active"
+                ? "●"
+                : index + 1}
         </span>
+        {index < total - 1 ? (
+          <span
+            aria-hidden="true"
+            className={cn(
+              "my-1 w-px flex-1",
+              step.status === "done" ? "bg-success/60" : "bg-[var(--timeline-line)]",
+            )}
+          />
+        ) : null}
       </div>
 
-      <p className="mt-2 line-clamp-3 text-xs leading-5 text-muted-foreground">{card.instruction}</p>
+      <div className="min-w-0 flex-1 pb-4">
+        <article
+          className={cn(
+            "relative rounded-2xl border p-4 transition-colors",
+            branch ? "bg-[var(--timeline-branch-bg)]" : "bg-[var(--timeline-card)]",
+            STATUS_CARD[step.status],
+            current && "ring-1 ring-foreground/15",
+          )}
+        >
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0">
+              <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
+                {branch ? label : `${index + 1} / ${total} · ${label}`}
+              </p>
+              <h3 className="mt-1 text-sm font-semibold leading-5">{step.title}</h3>
+            </div>
+            <StatusBadge status={step.status} />
+          </div>
 
-      {card.files.length > 0 ? (
-        <p className="mt-2 truncate font-mono text-[10px] text-muted-foreground/80">
-          файлы: {card.files.join(", ")}
-        </p>
-      ) : null}
+          <p className="mt-2 text-xs leading-5 text-muted-foreground">{step.instruction}</p>
 
-      {branch && card.status === "active" ? (
-        <div className="mt-3 flex flex-wrap gap-2">
-          <ActionButton onClick={() => onFixResolved?.()}>Исправлено</ActionButton>
-          <ActionButton muted onClick={() => onFixFailed?.()}>
-            Не помогло
-          </ActionButton>
-        </div>
-      ) : null}
+          {step.substeps && step.substeps.length > 0 ? (
+            <ol className="mt-3 space-y-1.5 border-t border-[var(--timeline-border)]/70 pt-3">
+              {step.substeps.map((substep, substepIndex) => (
+                <li
+                  key={`${step.id}-${substepIndex}`}
+                  className="flex items-start gap-2 text-[11px] leading-4 text-muted-foreground"
+                >
+                  <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border border-[var(--timeline-border)] font-mono text-[9px]">
+                    {substepIndex + 1}
+                  </span>
+                  <span>{substep}</span>
+                </li>
+              ))}
+            </ol>
+          ) : null}
 
-      {branch && card.status === "failed" ? (
-        <div className="mt-3 flex flex-wrap gap-2">
-          <ActionButton onClick={() => onRetryFix?.()}>Повторить fix</ActionButton>
-        </div>
-      ) : null}
+          {step.files && step.files.length > 0 ? (
+            <p className="mt-3 truncate font-mono text-[10px] text-muted-foreground/80">
+              файлы: {step.files.join(", ")}
+            </p>
+          ) : null}
 
-      {branch && card.status === "done" ? (
-        <p className="mt-3 font-mono text-[10px] leading-4 text-muted-foreground">
-          возврат к основной линии
-        </p>
-      ) : null}
+          {branch && step.status === "active" ? (
+            <div className="mt-3 flex flex-wrap gap-2">
+              <ActionButton onClick={() => onFixResolved?.()}>Исправлено</ActionButton>
+              <ActionButton muted onClick={() => onFixFailed?.()}>
+                Не помогло
+              </ActionButton>
+            </div>
+          ) : null}
 
-      {!branch && card.status === "active" ? (
-        <div className="mt-3 flex flex-wrap gap-2">
-          <ActionButton onClick={() => onDone?.()}>Готово</ActionButton>
-          <ActionButton muted onClick={() => onFail?.()}>
-            Ошибка
-          </ActionButton>
-        </div>
-      ) : null}
-    </article>
+          {branch && step.status === "failed" ? (
+            <div className="mt-3 flex flex-wrap gap-2">
+              <ActionButton onClick={() => onRetryFix?.()}>Повторить fix</ActionButton>
+            </div>
+          ) : null}
+
+          {branch && step.status === "done" ? (
+            <p className="mt-3 font-mono text-[10px] leading-4 text-muted-foreground">
+              возврат к основной линии
+            </p>
+          ) : null}
+
+          {!branch && step.status === "active" && onDone && onFail ? (
+            <div className="mt-3 flex flex-wrap gap-2">
+              <ActionButton onClick={onDone}>Готово</ActionButton>
+              <ActionButton muted onClick={onFail}>
+                Ошибка
+              </ActionButton>
+            </div>
+          ) : null}
+
+          {!branch && step.status === "active" && onCloseStep ? (
+            <div className="mt-3 flex flex-wrap gap-2">
+              <ActionButton onClick={onCloseStep}>закрыть шаг</ActionButton>
+            </div>
+          ) : null}
+        </article>
+      </div>
+    </li>
+  );
+}
+
+function WorkPath({
+  sessionId,
+  timeline,
+  branchesByParent,
+}: {
+  sessionId: string;
+  timeline: { main: PlanTimelineCard[]; branches: PlanTimelineCard[] };
+  branchesByParent: Map<string, PlanTimelineCard[]>;
+}) {
+  return (
+    <ol className="mt-4">
+      {timeline.main.map((card, index) => {
+        const branches = branchesByParent.get(card.nodeId) ?? [];
+        return (
+          <Fragment key={card.id}>
+            <PathStep
+              step={{
+                id: card.id,
+                title: card.title,
+                instruction: card.instruction,
+                status: card.status,
+                files: card.files,
+                kind: card.kind === "fix" ? "fix" : "шаг",
+              }}
+              index={index}
+              total={timeline.main.length}
+              current={card.status === "active"}
+              onDone={() => advanceWorkPlan(sessionId, card.nodeId, true)}
+              onFail={() => advanceWorkPlan(sessionId, card.nodeId, false)}
+            />
+            {branches.length > 0 ? (
+              <li className="list-none pb-3 pl-12">
+                <ol className="space-y-3 border-l border-dashed border-[var(--timeline-line)] pl-4">
+                  {branches.map((branch, branchIndex) => (
+                    <PathStep
+                      key={branch.id}
+                      branch
+                      step={{
+                        id: branch.id,
+                        title: branch.title,
+                        instruction: branch.instruction,
+                        status: branch.status,
+                        files: branch.files,
+                      }}
+                      index={branchIndex}
+                      total={branches.length}
+                      onFixResolved={() => resolveWorkPlanBranch(sessionId, branch.id, true)}
+                      onFixFailed={() => resolveWorkPlanBranch(sessionId, branch.id, false)}
+                      onRetryFix={() => setWorkPlanNode(sessionId, branch.nodeId, "failed")}
+                    />
+                  ))}
+                </ol>
+              </li>
+            ) : null}
+          </Fragment>
+        );
+      })}
+    </ol>
   );
 }
 
 /**
- * Канвас плана: горизонтальный ретро-таймлайн «что агент собирается сделать и
- * что уже сделал».
+ * Канвас плана: единый путь «цель → этапы → результат».
  *
- * План — локальные данные (`src/lib/client/work-plan.ts`): каждый шаг
- * помечается здесь, без вызова модели. Ошибка шага раскрывает fix-ветку под
- * карточкой; успешный fix возвращает на основную линию. На сервер уходит только
- * хеш плана (`planDigest`), поэтому обновление плана не стоит токенов и не
- * меняет кэш-префикс.
+ * Раньше здесь были два независимых блока (общий план из KV и локальный план
+ * запроса), которые выглядели как «один блок сверху и три снизу». Теперь у
+ * канваса одна шапка с общей целью и один вертикальный маршрут: этапы соединены
+ * линией, активный шаг подсвечен, fix-ветки растут под упавшим шагом. План —
+ * локальные данные (`work-plan.ts`) и KV (`agent-plan.ts`): обновление статусов
+ * не вызывает модель и не меняет кэш-префикс.
  */
 export function PlanCanvas({ sessionId, onClose }: PlanCanvasProps) {
   const plan = useSyncExternalStore(
@@ -211,10 +432,11 @@ export function PlanCanvas({ sessionId, onClose }: PlanCanvasProps) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onClose]);
 
-  const progress = plan ? planProgressOf(plan) : null;
-  const digest = plan ? getWorkPlanDigest(sessionId) : null;
+  const workProgress = plan ? planProgressOf(plan) : null;
   const timeline = plan ? buildPlanTimeline(plan) : null;
+  const digest = plan ? getWorkPlanDigest(sessionId) : null;
   const globalProgress = globalPlan?.progress ?? null;
+  const currentGlobalId = globalPlan?.currentStep?.id ?? null;
 
   const branchesByParent = new Map<string, PlanTimelineCard[]>();
   for (const branch of timeline?.branches ?? []) {
@@ -223,6 +445,31 @@ export function PlanCanvas({ sessionId, onClose }: PlanCanvasProps) {
     list.push(branch);
     branchesByParent.set(branch.parentId, list);
   }
+
+  const globalSteps: CanvasStep[] = (globalPlan?.steps ?? []).map((step) => ({
+    id: step.id,
+    title: step.title,
+    instruction: step.instruction,
+    status: step.status === "pending" && step.id === currentGlobalId ? "active" : step.status,
+    substeps: step.substeps,
+    kind: TYPE_LABEL[step.type] ?? "этап",
+  }));
+  const hasGlobalPath = globalSteps.length > 0;
+  const hasWorkPath = Boolean(plan && timeline && workProgress);
+  const hasAny = hasGlobalPath || hasWorkPath;
+
+  const goal =
+    globalPlan?.goal?.trim() ||
+    plan?.goal?.trim() ||
+    globalSteps[0]?.title ||
+    "Цель задачи ещё не сформулирована";
+  const done = hasGlobalPath ? (globalProgress?.done ?? 0) : (workProgress?.done ?? 0);
+  const total = hasGlobalPath
+    ? (globalProgress?.total ?? globalSteps.length)
+    : (workProgress?.total ?? 0);
+  const currentTitle = hasGlobalPath
+    ? (globalPlan?.currentStep?.title ?? null)
+    : (workProgress?.current?.title ?? null);
 
   return (
     <div
@@ -233,20 +480,15 @@ export function PlanCanvas({ sessionId, onClose }: PlanCanvasProps) {
       onClick={onClose}
     >
       <div
-        className="w-full max-w-5xl rounded-3xl border border-[var(--timeline-border)] bg-[var(--timeline-bg)] p-5 text-foreground shadow-2xl"
+        className="w-full max-w-4xl rounded-3xl border border-[var(--timeline-border)] bg-[var(--timeline-bg)] p-5 text-foreground shadow-2xl"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-muted-foreground">
-              plan timeline
+              plan canvas
             </p>
-            <h2 className="mt-1 text-lg font-semibold tracking-tight">План работы</h2>
-            <p className="mt-1 max-w-2xl text-xs leading-5 text-muted-foreground">
-              Статусы шагов обновляются на устройстве в реальном времени. Ошибка открывает
-              fix-ветку, успешное исправление возвращает на основную линию. Хеш
-              {digest ? ` ${digest}` : " не нужен"} — модель маршрут не пересказывает.
-            </p>
+            <h2 className="mt-1 text-lg font-semibold tracking-tight">Путь к цели</h2>
           </div>
           <button
             type="button"
@@ -257,205 +499,77 @@ export function PlanCanvas({ sessionId, onClose }: PlanCanvasProps) {
           </button>
         </div>
 
+        <div className="mt-4 space-y-4">
+          {hasAny ? (
+            <GoalBanner
+              goal={goal}
+              done={done}
+              total={total}
+              currentTitle={currentTitle}
+              digest={hasGlobalPath ? null : digest}
+            />
+          ) : null}
 
-        <section className="mt-4 rounded-2xl border border-[var(--timeline-border)] bg-[var(--timeline-card)] p-4">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h3 className="text-sm font-medium">Общий план задачи</h3>
-            <span className="font-mono text-[10px] uppercase tracking-wide text-muted-foreground">
-              KV · {globalProgress ? `${globalProgress.done} / ${globalProgress.total}` : "—"}
-            </span>
-          </div>
-
-          {globalPlan && globalProgress ? (
-            <>
-              <div className="mt-3 flex items-center gap-3">
-                <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
-                  <div
-                    className="h-full rounded-full bg-foreground transition-[width] duration-300"
-                    style={{
-                      width: `${Math.round((globalProgress.done / Math.max(globalProgress.total, 1)) * 100)}%`,
-                    }}
-                  />
-                </div>
+          {hasGlobalPath ? (
+            <section className="rounded-3xl border border-[var(--timeline-border)] bg-[var(--timeline-card)] p-5">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h3 className="text-sm font-medium">Этапы пути</h3>
+                <span className="font-mono text-[10px] uppercase tracking-wide text-muted-foreground">
+                  {globalSteps.length} этапов · KV
+                </span>
               </div>
+              <ol className="mt-4">
+                {globalSteps.map((step, index) => {
+                  const isCurrent = step.id === currentGlobalId;
+                  return (
+                    <PathStep
+                      key={step.id}
+                      step={step}
+                      index={index}
+                      total={globalSteps.length}
+                      current={isCurrent}
+                      onCloseStep={
+                        isCurrent && step.status !== "done"
+                          ? () => void advanceAgentPlan(sessionId, step.id)
+                          : undefined
+                      }
+                    />
+                  );
+                })}
+              </ol>
+            </section>
+          ) : null}
 
-              <div className="mt-4 overflow-x-auto pb-2">
-                <ol className="relative flex min-w-max items-start gap-4 px-1">
-                  <span
-                    aria-hidden="true"
-                    className="absolute left-4 right-4 top-2.5 h-px bg-[var(--timeline-line)]"
-                  />
-                  {globalPlan.steps.map((step, index) => {
-                    const isCurrent = globalPlan.currentStep?.id === step.id;
-                    return (
-                      <li key={step.id} className="relative z-10 flex w-56 shrink-0 flex-col">
-                        <div className="flex h-5 items-center justify-center">
-                          <span
-                            className={cn(
-                              "size-3 rounded-full border-2",
-                              STATUS_DOT[step.status],
-                            )}
-                          />
-                        </div>
-                        <article
-                          className={cn(
-                            "mt-2 rounded-2xl border bg-[var(--timeline-card)] p-3",
-                            STATUS_CARD[step.status],
-                            isCurrent ? "ring-1 ring-foreground/20" : "",
-                          )}
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <p className="text-sm font-medium leading-5">
-                              {index + 1}. {step.title}
-                            </p>
-                            <span
-                              className={cn(
-                                "inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 font-mono text-[9px] uppercase",
-                                STATUS_BADGE[step.status],
-                              )}
-                            >
-                              <span aria-hidden="true">{STATUS_MARK[step.status]}</span>
-                              {STATUS_LABEL[step.status]}
-                            </span>
-                          </div>
-                          <p className="mt-1 line-clamp-3 text-xs leading-5 text-muted-foreground">
-                            {step.instruction}
-                          </p>
-                          {step.substeps && step.substeps.length > 0 ? (
-                            <ol className="mt-2 space-y-0.5 text-[11px] leading-4 text-muted-foreground">
-                              {step.substeps.map((substep, substepIndex) => (
-                                <li key={`${step.id}-${substepIndex}`}>
-                                  {substepIndex + 1}. {substep}
-                                </li>
-                              ))}
-                            </ol>
-                          ) : null}
-                          {isCurrent && step.status !== "done" ? (
-                            <div className="mt-3">
-                              <ActionButton
-                                muted
-                                onClick={() => void advanceAgentPlan(sessionId, step.id)}
-                              >
-                                закрыть шаг
-                              </ActionButton>
-                            </div>
-                          ) : null}
-                        </article>
-                      </li>
-                    );
-                  })}
-                </ol>
+          {!hasGlobalPath && hasWorkPath && timeline && workProgress ? (
+            <section className="rounded-3xl border border-[var(--timeline-border)] bg-[var(--timeline-card)] p-5">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h3 className="text-sm font-medium">Этапы пути</h3>
+                <span className="font-mono text-[10px] uppercase tracking-wide text-muted-foreground">
+                  {workProgress.done} / {workProgress.total} · запрос
+                </span>
               </div>
+              <WorkPath sessionId={sessionId} timeline={timeline} branchesByParent={branchesByParent} />
+            </section>
+          ) : null}
 
-              <p className="mt-3 text-[11px] leading-5 text-muted-foreground">
-                {globalPlan.currentStep
-                  ? "Следующий запрос агента получит текущий шаг как часть задачи."
-                  : "Все шаги закрыты. Новая задача начнёт новый план."}
-              </p>
-            </>
-          ) : (
-            <p className="mt-3 rounded-xl border border-dashed border-[var(--timeline-border)] p-4 text-xs leading-5 text-muted-foreground">
-              Общего плана пока нет: он появится после первой задачи. Планировщик вызывается один
-              раз, дальше план читается из KV.
+          {hasGlobalPath && hasWorkPath && timeline && workProgress ? (
+            <details className="group rounded-2xl border border-[var(--timeline-border)] bg-[var(--timeline-card)] p-4">
+              <summary className="cursor-pointer list-none text-xs font-medium text-muted-foreground transition-colors hover:text-foreground">
+                Маршрут текущего запроса · {workProgress.done} / {workProgress.total}
+              </summary>
+              <div className="mt-2">
+                <WorkPath sessionId={sessionId} timeline={timeline} branchesByParent={branchesByParent} />
+              </div>
+            </details>
+          ) : null}
+
+          {!hasAny ? (
+            <p className="rounded-2xl border border-dashed border-[var(--timeline-border)] bg-[var(--timeline-card)] p-5 text-xs leading-5 text-muted-foreground">
+              Плана пока нет: он появится после первой задачи. Планировщик вызывается один раз,
+              дальше план читается из KV и не тратит токены.
             </p>
-          )}
-        </section>
-
-
-        <section className="mt-4 rounded-2xl border border-[var(--timeline-border)] bg-[var(--timeline-card)] p-4">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h3 className="text-sm font-medium">План текущего запроса</h3>
-            <span className="font-mono text-[10px] uppercase tracking-wide text-muted-foreground">
-              {progress ? `${progress.done} / ${progress.total}` : "—"}
-            </span>
-          </div>
-
-          {plan && timeline && progress ? (
-            <>
-              <div className="mt-3 flex items-center gap-3">
-                <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
-                  <div
-                    className="h-full rounded-full bg-foreground transition-[width] duration-300"
-                    style={{
-                      width: `${Math.round((progress.done / Math.max(progress.total, 1)) * 100)}%`,
-                    }}
-                  />
-                </div>
-              </div>
-
-              <div className="mt-4 overflow-x-auto pb-2">
-                <ol className="relative flex min-w-max items-start gap-4 px-1">
-                  <span
-                    aria-hidden="true"
-                    className="absolute left-6 right-6 top-2.5 h-px bg-[var(--timeline-line)]"
-                  />
-                  {timeline.main.map((card) => {
-                    const branches = branchesByParent.get(card.nodeId) ?? [];
-                    return (
-                      <li key={card.id} className="relative z-10 flex w-60 shrink-0 flex-col">
-                        <div className="flex h-5 items-center justify-center">
-                          <span
-                            className={cn(
-                              "size-3.5 rounded-full border-2",
-                              STATUS_DOT[card.status],
-                            )}
-                          />
-                        </div>
-
-                        <TimelineCard
-                          card={card}
-                          onDone={() => advanceWorkPlan(sessionId, card.nodeId, true)}
-                          onFail={() => advanceWorkPlan(sessionId, card.nodeId, false)}
-                        />
-
-                        {branches.length > 0 ? (
-                          <div className="relative ml-5 mt-4 pl-5">
-                            <span
-                              aria-hidden="true"
-                              className="absolute -left-5 top-0 h-7 w-5 rounded-bl-2xl border-b border-l border-[var(--timeline-line)]"
-                            />
-                            <span
-                              aria-hidden="true"
-                              className="absolute -left-5 top-7 h-[calc(100%-1.75rem)] w-px bg-[var(--timeline-line)]"
-                            />
-                            <div className="space-y-3">
-                              {branches.map((branch) => (
-                                <TimelineCard
-                                  key={branch.id}
-                                  card={branch}
-                                  branch
-                                  onFixResolved={() =>
-                                    resolveWorkPlanBranch(sessionId, branch.id, true)
-                                  }
-                                  onFixFailed={() =>
-                                    resolveWorkPlanBranch(sessionId, branch.id, false)
-                                  }
-                                  onRetryFix={() =>
-                                    setWorkPlanNode(sessionId, branch.nodeId, "failed")
-                                  }
-                                />
-                              ))}
-                            </div>
-                          </div>
-                        ) : null}
-                      </li>
-                    );
-                  })}
-                </ol>
-              </div>
-
-              <p className="mt-3 text-[11px] leading-5 text-muted-foreground">
-                План — подсказка, а не догма: если агент пошёл иначе, отметьте шаг сами. Активный
-                шаг можно закрыть или отправить в ошибку — тогда появится fix-ветка с возвратом на
-                основную линию.
-              </p>
-            </>
-          ) : (
-            <p className="mt-3 rounded-xl border border-dashed border-[var(--timeline-border)] p-4 text-xs leading-5 text-muted-foreground">
-              План текущего запроса появится после запуска задачи.
-            </p>
-          )}
-        </section>
+          ) : null}
+        </div>
       </div>
     </div>
   );

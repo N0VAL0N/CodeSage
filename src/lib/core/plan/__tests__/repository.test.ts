@@ -184,11 +184,26 @@ describe('PlanRepository', () => {
     ]);
 
     expect(plan.source).toBe('llm');
+    expect(plan.goal).toBeNull();
     expect(plan.unitId).toBeNull();
     expect(plan.steps.map((step) => step.title)).toEqual(['Первый', 'Второй']);
     expect(plan.steps.map((step) => step.seq)).toEqual([1, 2]);
     expect(plan.steps.every((step) => step.xp === DEFAULT_STEP_XP)).toBe(true);
     expect(plan.steps.every((step) => step.key === null)).toBe(true);
+  });
+
+  it('сохраняет общую цель плана в KV и возвращает её после холодного старта', async () => {
+    const agent = createPlanRepository(storage, Date.now, AGENT_PLAN_KEY_PREFIX);
+    await agent.startFromGenerated(
+      sessionId,
+      [{ seq: 1, title: 'Собрать страницу', instruction: 'Сделай лендинг', type: 'refactor' }],
+      { goal: 'Сделать лендинг с тарифами' },
+    );
+
+    const restored = await createPlanRepository(storage, Date.now, AGENT_PLAN_KEY_PREFIX).getPlan(
+      sessionId,
+    );
+    expect(restored?.goal).toBe('Сделать лендинг с тарифами');
   });
 
   it('сохраняет микро-план этапа в KV и возвращает его без изменений', async () => {

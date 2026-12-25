@@ -11,6 +11,8 @@ import type { PlanStep } from '../types';
  */
 export interface AgentPlanView {
   sessionId: string;
+  /** Одна общая цель плана: её показывает канвас над маршрутом. */
+  goal: string | null;
   steps: PlanStep[];
   /** Первый незакрытый шаг: именно он подмешивается к запросу агента. */
   currentStep: PlanStep | null;
@@ -21,6 +23,7 @@ export interface AgentPlanView {
 export function agentPlanView(doc: PlanDocument): AgentPlanView {
   return {
     sessionId: doc.sessionId,
+    goal: doc.goal ?? null,
     steps: doc.steps,
     currentStep: nextStepOf(doc),
     progress: planProgress(doc),

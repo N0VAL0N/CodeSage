@@ -270,7 +270,7 @@ export async function POST(req: Request) {
   try {
     // Гонка двух первых запросов: второй не перезаписывает уже сохранённый план.
     const raced = await repository.getPlan(sessionId);
-    doc = raced ?? (await repository.startFromGenerated(sessionId, generated.steps));
+    doc = raced ?? (await repository.startFromGenerated(sessionId, generated.steps, { goal: task }));
     created = !raced;
   } catch (error: unknown) {
     console.error('[Agent Plan] Не удалось сохранить план в KV:', error);

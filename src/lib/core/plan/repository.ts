@@ -51,6 +51,8 @@ export interface PlanDocument {
   trackId: string;
   unitId: string | null;
   source: PlanSource;
+  /** Общая цель плана: для агентского плана — задача пользователя. */
+  goal?: string | null;
   steps: PlanStep[];
   updatedAt: number;
 }
@@ -68,6 +70,8 @@ export interface GeneratedPlanStep {
 export interface StartPlanOptions {
   trackId?: string;
   unitId?: string | null;
+  /** Общая цель плана (для канваса и формулировки задачи). */
+  goal?: string | null;
 }
 
 export interface PlanProgress {
@@ -239,6 +243,7 @@ function parseDocument(raw: string | null): PlanDocument | null {
       trackId: parsed.trackId ?? DEFAULT_TRACK_ID,
       unitId: parsed.unitId ?? null,
       source: parsed.source === 'llm' ? 'llm' : 'curriculum',
+      goal: typeof parsed.goal === 'string' ? parsed.goal : null,
       steps: parsed.steps,
       updatedAt: parsed.updatedAt ?? 0,
     };
@@ -265,8 +270,18 @@ export function createPlanRepository(
     source: PlanSource,
     steps: PlanStep[],
     trackId: string,
+    goal: string | null,
   ): PlanDocument {
-    return { version: 1, sessionId, trackId, unitId, source, steps, updatedAt: now() };
+    return {
+      version: 1,
+      sessionId,
+      trackId,
+      unitId,
+      source,
+      goal,
+      steps,
+      updatedAt: now(),
+    };
   }
 
   async function getPlan(sessionId: string): Promise<PlanDocument | null> {
@@ -280,14 +295,28 @@ export function createPlanRepository(
       const trackId = options.trackId ?? DEFAULT_TRACK_ID;
       const unit =
         (options.unitId ? getUnit(options.unitId, trackId) : undefined) ?? firstUnit(trackId);
-      const doc = buildDocument(sessionId, unit.id, 'curriculum', planStepsFromUnit(unit), trackId);
+      const doc = buildDocument(
+        sessionId,
+        unit.id,
+        'curriculum',
+        planStepsFromUnit(unit),
+        trackId,
+        options.goal ?? unit.title,
+      );
 
       return save(doc);
     },
 
     async startFromGenerated(sessionId, steps, options = {}) {
       const trackId = options.trackId ?? getTrack().id;
-      const doc = buildDocument(sessionId, null, 'llm', planStepsFromGenerated(steps), trackId);
+      const doc = buildDocument(
+        sessionId,
+        null,
+        'llm',
+        planStepsFromGenerated(steps),
+        trackId,
+        options.goal ?? null,
+      );
 
       return save(doc);
     },
