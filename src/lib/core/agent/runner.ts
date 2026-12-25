@@ -7,6 +7,7 @@ import { applyPatch } from '../diff/applier';
 import { PatchStreamTracker, patchKey } from '../diff/stream';
 import {
   COMPACT_TRIGGER,
+  applyContextPolicy,
   buildCompacted,
   compactLocally,
   dedupeFileReads,
@@ -32,6 +33,22 @@ import {
   looksLikePlanOnly,
   reasoningExceedsLimit,
 } from './action-guard';
+import {
+  LOOP_STAGNATION_TURNS,
+  MAX_FILE_READS_PER_PATH,
+  MAX_LOOP_RECOVERIES,
+  detectStagnation,
+  isReDerivedReasoning,
+  loopEventName,
+  loopRecoveryMessage,
+  toolCallSignature,
+  type LoopKind,
+} from './loop-guard';
+import {
+  formatToolArgsForLog,
+  isPlaceholderContent,
+  validateToolCallBeforeExecution,
+} from './tool-args';
 
 /** Патч без указанного файла применяем к точке входа демо-проекта. */
 const DEFAULT_PATCH_FILE = 'src/App.tsx';
@@ -67,12 +84,20 @@ export interface AgentToolEvent {
   kind: 'tool' | 'patch';
   name: string;
   detail: string;
+  /** Полные аргументы вызова: по логу видно, что именно прислала модель. */
+  args?: Record<string, unknown>;
+  /** Сырой JSON аргументов, если он не разобрался. */
+  rawArgs?: string;
+  /** Ошибка разбора аргументов (битый/неполный JSON). */
+  argumentError?: string;
 }
 
 /** Вызов инструмента, который можно попросить подтвердить у пользователя. */
 export interface AgentToolCall {
   name: string;
   args: Record<string, unknown>;
+  rawArgs?: string;
+  argumentError?: string;
 }
 
 /**
@@ -139,6 +164,8 @@ export interface AgentRunResult {
   budget?: BudgetState;
   /** Токены всех раундов прогона: шкала «токены и кэш» в чате агента. */
   usage?: AgentUsage;
+  /** Накопленный reasoning всех раундов: его нужно вернуть в историю DeepSeek. */
+  reasoning?: string;
   /** Автономный прогон: какие шаги общего плана пройдены и что получилось. */
   completedPlanSteps?: CompletedPlanStep[];
   /**
@@ -273,6 +300,17 @@ function buildReadOnlyReminder(step: AgentPlanStepContext | undefined): string {
   ].join('\n');
 }
 
+function buildFailureReminder(step: AgentPlanStepContext | undefined): string {
+  const micro = step ? formatSubsteps(step) : '';
+
+  return [
+    'Последний вызов инструмента завершился ошибкой. Не отвечай «готово», пока ошибка не исправлена.',
+    ...(step ? stepMessage(step) : []),
+    ...(micro ? [`Микро-план: ${micro}.`] : []),
+    'Повтори действие с корректными аргументами (path/content) или исправь причину ошибки. Не пересказывай общий план.',
+  ].join('\n');
+}
+
 /**
  * Служебное событие идёт в структурный канал `onTool`; старые вызовы без него
  * получают прежнюю строку в `onChunk`. Так UI агента не смешивает шаги с
@@ -303,8 +341,34 @@ function notifyTool(
  */
 function prepareHistory(messages: AgentMessage[]): AgentMessage[] {
   const deduped = dedupeFileReads(messages);
-  if (deduped.length <= COMPACT_TRIGGER) return [...deduped];
-  return compactLocally(deduped);
+  const compacted = deduped.length > COMPACT_TRIGGER ? compactLocally(deduped) : [...deduped];
+  // ContextPolicy применяем последней: окно и max_chars не должны трогать
+  // leading system-префикс и уже собранную сводку сжатия.
+  return applyContextPolicy(compacted);
+}
+
+/**
+ * Результат инструмента — ошибка исполнения, а не служебный отказ guard'а
+ * (повторное чтение, лимит коммитов, уже актуальный предпросмотр). Только
+ * настоящая ошибка не даёт закрыть шаг.
+ */
+function isToolFailure(result: string): boolean {
+  return (
+    result.startsWith('Ошибка') ||
+    result.startsWith('Пользователь отклонил') ||
+    (result.startsWith('Инструмент ') && result.includes('недоступен')) ||
+    /^Файл .+ не найден\.$/.test(result)
+  );
+}
+
+/** Машинный аргумент ошибки для модели: что именно пришло и что делать. */
+function malformedArgumentsError(call: AgentToolCall): string {
+  const raw = call.rawArgs && call.rawArgs.trim() ? ` Прислано: ${formatToolArgsForLog(undefined, call.rawArgs, 400)}` : '';
+  return `Ошибка: аргументы вызова ${call.name} пришли неполным или невалидным JSON (${call.argumentError ?? 'не удалось разобрать'}).${raw} Повтори вызов целиком с корректным JSON-объектом.`;
+}
+
+function loopErrorText(kind: LoopKind, detail?: string): string {
+  return `${loopEventName(kind)} [${kind}]: ${loopRecoveryMessage(kind)}${detail ? ` (${detail})` : ''}`;
 }
 
 /** Применяет один патч к VFS песочницы и рассказывает об этом в лог. */
@@ -550,6 +614,17 @@ export async function runAgent({
   const autonomous = resolveAutonomous(profile, requestedAutonomous, Boolean(assignment));
   // Файлы, уже прочитанные в этом запуске: повторное чтение — баг, а не экономия.
   const readPaths = new Set<string>();
+  // Сколько раз читали каждый файл за запуск: отдельный потолок на случай
+  // сброса readPaths после сжатия истории.
+  const readCounts = new Map<string, number>();
+  // Последний tool_call завершился ошибкой: текстом шаг закрывать нельзя.
+  let lastToolFailed = false;
+  // Петли и застой: сколько recovery уже выдали и что думала модель.
+  let loopRecoveries = 0;
+  let reasoningHistory: string[] = [];
+  let lastLoopReasoning = '';
+  let previousToolSignature = '';
+  let repeatedToolRounds = 0;
   // Сколько раз файлы менялись: по нему понимаем, нужен ли новый предпросмотр.
   let mutationCount = 0;
   let commitCount = 0;
@@ -568,8 +643,37 @@ export async function runAgent({
       mutationCount += 1;
       stepHasAction = true;
       stepHasProductiveAction = true;
+      lastToolFailed = false;
     }
     onPatch?.(event);
+  };
+
+  const announceLoop = (kind: LoopKind, detail?: string) => {
+    notifyTool(
+      {
+        kind: 'tool',
+        name: loopEventName(kind),
+        detail: loopErrorText(kind, detail),
+      },
+      onTool,
+      onChunk,
+    );
+  };
+
+  /**
+   * Копит reasoning по ходам и ищет застой/повтор после детекта. Возвращает вид
+   * петли, если модель повторяется; решение о recovery принимает цикл раундов.
+   */
+  const observeReasoning = (reasoning: string | undefined): LoopKind | null => {
+    const clean = reasoning?.trim() ?? '';
+    if (!clean) return null;
+
+    const rederived = Boolean(lastLoopReasoning) && isReDerivedReasoning(lastLoopReasoning, clean);
+    const stagnant = detectStagnation([...reasoningHistory, clean]);
+    reasoningHistory = [...reasoningHistory, clean].slice(-LOOP_STAGNATION_TURNS * 2);
+    if (rederived) return 're_derived_reasoning';
+    if (stagnant) return 'stagnation';
+    return null;
   };
   const orderedSteps: AgentPlanStepContext[] = autonomous
     ? planSteps && planSteps.length > 0
@@ -583,6 +687,7 @@ export async function runAgent({
   const collectedApplied: AppliedPatch[] = [];
   const collectedPatches: CodePatch[] = [];
   const texts: string[] = [];
+  const reasonings: string[] = [];
   // Живое применение: только когда контур разрешает правки и включён режим apply.
   const liveApply = patchMode === 'apply' && profile.fileAccess !== 'suggest';
 
@@ -671,6 +776,7 @@ export async function runAgent({
     patches: [...collectedPatches],
     budget,
     usage,
+    ...(reasonings.length > 0 ? { reasoning: reasonings.join('\n') } : {}),
     ...(completedPlanSteps.length > 0 ? { completedPlanSteps } : {}),
   });
 
@@ -682,6 +788,7 @@ export async function runAgent({
     ...combineLive(roundLive),
     budget,
     usage,
+    ...(reasonings.length > 0 ? { reasoning: reasonings.join('\n') } : {}),
     stopped: true,
     ...(completedPlanSteps.length > 0 ? { completedPlanSteps } : {}),
   });
@@ -695,6 +802,7 @@ export async function runAgent({
     content: string,
     streamed: boolean,
     roundLive: LivePatchApplication[],
+    reasoning?: string,
   ): Promise<AgentRunResult | null> => {
     const outcome = await finishWithText(
       content,
@@ -714,6 +822,7 @@ export async function runAgent({
     if (outcome.applied.length > 0 || outcome.patches.length > 0) {
       stepHasAction = true;
       stepHasProductiveAction = true;
+      lastToolFailed = false;
     }
 
     if (autonomous && stepIndex < orderedSteps.length) {
@@ -724,7 +833,11 @@ export async function runAgent({
       if (stepIndex < orderedSteps.length) {
         const next = orderedSteps[stepIndex];
         const micro = formatSubsteps(next);
-        messages.push({ role: 'assistant', content: content || outcome.text });
+        messages.push({
+          role: 'assistant',
+          content: content || outcome.text,
+          ...(reasoning ? { reasoning_content: reasoning } : {}),
+        });
         messages.push({
           role: 'user',
           content: [
@@ -736,6 +849,7 @@ export async function runAgent({
         });
         stepHasAction = false;
         stepHasProductiveAction = false;
+        lastToolFailed = false;
         actionRetries = 0;
         return null;
       }
@@ -803,6 +917,8 @@ export async function runAgent({
     collectUsage(data.usage);
     // JSON-фолбэк без SSE: reasoning приходит одним полем в ответе.
     if (data.reasoning && !data.streamed) onThinking?.(data.reasoning);
+    const roundReasoning = data.reasoning ?? '';
+    if (roundReasoning) reasonings.push(roundReasoning);
 
     // «Стоп» — не ошибка и не повод слать ещё один платный запрос.
     if (data.stopped) {
@@ -816,6 +932,31 @@ export async function runAgent({
       readPaths.clear();
     }
 
+    // Петля в стриме: не закрываем шаг и не сохраняем зацикленный ответ —
+    // просим модель сделать конкретный шаг. Это recovery, а не «стоп навсегда».
+    if (data.loopDetected && (data.toolCalls ?? []).length === 0) {
+      const kind = data.loopDetected;
+      announceLoop(kind, data.loopMessage);
+      lastLoopReasoning = roundReasoning;
+      loopRecoveries += 1;
+
+      if (loopRecoveries > MAX_LOOP_RECOVERIES) {
+        texts.push(loopErrorText(kind, 'recovery исчерпан'));
+        return { ...finalResult(), incompleteStep: true };
+      }
+
+      messages.push({ role: 'user', content: loopRecoveryMessage(kind) });
+      continue;
+    }
+
+    const reasoningLoop = data.loopDetected
+      ? null
+      : observeReasoning(roundReasoning);
+    if (reasoningLoop) {
+      lastLoopReasoning = roundReasoning;
+      announceLoop(reasoningLoop);
+    }
+
     if (data.type === 'text') {
       const content = data.content ?? '';
       const overthought = Boolean(data.reasoningLimitHit) || reasoningExceedsLimit(data.reasoning);
@@ -827,54 +968,89 @@ export async function runAgent({
         ? stepHasProductiveAction
         : stepHasAction;
       const readOnlyOnly = stepHasAction && !enoughAction;
+      const parsed = parseAIResponse(content);
+      const hasPatch = parsed.patches.length > 0;
+
+      // Застой/повтор рассуждения без результата: recovery вместо закрытия шага.
+      if (reasoningLoop && !enoughAction && !hasPatch) {
+        loopRecoveries += 1;
+        if (loopRecoveries > MAX_LOOP_RECOVERIES) {
+          texts.push(loopErrorText(reasoningLoop));
+          return { ...finalResult(), incompleteStep: true };
+        }
+        if (content.trim()) {
+          messages.push({
+            role: 'assistant',
+            content,
+            ...(roundReasoning ? { reasoning_content: roundReasoning } : {}),
+          });
+        }
+        reasoningHistory = roundReasoning ? [roundReasoning] : [];
+        messages.push({ role: 'user', content: loopRecoveryMessage(reasoningLoop) });
+        continue;
+      }
 
       // Модель оборвала рассуждение уже после действий: не теряем шаг из-за
       // пустого итога, но и не зовём её рассуждать дальше — фиксируем «шаг выполнен».
-      if (data.reasoningLimitHit && enoughAction && !content.trim()) {
-        const finished = await completeText('Шаг выполнен.', false, roundLive);
+      if (data.reasoningLimitHit && enoughAction && !content.trim() && !lastToolFailed) {
+        const finished = await completeText('Шаг выполнен.', false, roundLive, roundReasoning);
         if (finished) return finished;
         continue;
       }
 
-      const parsed = parseAIResponse(content);
       const guardActive =
         profile.fileAccess === 'edit' &&
         (Boolean(planStep) || (autonomous && orderedSteps.length > 0));
-      const hasPatch = parsed.patches.length > 0;
+      const failureNeedsAction = lastToolFailed && profile.fileAccess === 'edit' && !hasPatch;
       const needsAction =
-        guardActive &&
-        !enoughAction &&
-        !hasPatch &&
-        (overthought ||
-          readOnlyOnly ||
-          (autonomous && orderedSteps.length > 0) ||
-          looksLikePlanOnly(content));
+        failureNeedsAction ||
+        (guardActive &&
+          !enoughAction &&
+          !hasPatch &&
+          (overthought ||
+            readOnlyOnly ||
+            (autonomous && orderedSteps.length > 0) ||
+            looksLikePlanOnly(content)));
 
       if (needsAction) {
         if (actionRetries >= MAX_ACTION_RETRIES) {
           texts.push(
-            overthought
-              ? `${OVER_THINK_NOTE}: рассуждение превысило лимит, инструмент для шага не вызван.`
-              : readOnlyOnly
-                ? `${OVER_THINK_NOTE}: файлы прочитаны, но правок нет — шаг не выполнен.`
-                : `${OVER_THINK_NOTE}: не удалось перейти к действию — модель описала план текстом, но не вызвала инструменты. Повторите запрос.`,
+            failureNeedsAction
+              ? 'Ошибка: последний вызов инструмента завершился ошибкой — шаг не выполнен. Исправь ошибку и повтори действие.'
+              : overthought
+                ? `${OVER_THINK_NOTE}: рассуждение превысило лимит, инструмент для шага не вызван.`
+                : readOnlyOnly
+                  ? `${OVER_THINK_NOTE}: файлы прочитаны, но правок нет — шаг не выполнен.`
+                  : `${OVER_THINK_NOTE}: не удалось перейти к действию — модель описала план текстом, но не вызвала инструменты. Повторите запрос.`,
           );
           return { ...finalResult(), incompleteStep: true };
         }
 
-        if (content.trim()) messages.push({ role: 'assistant', content });
+        if (content.trim()) {
+          messages.push({
+            role: 'assistant',
+            content,
+            ...(roundReasoning ? { reasoning_content: roundReasoning } : {}),
+          });
+        }
         actionRetries += 1;
         messages.push({
           role: 'user',
-          content:
-            readOnlyOnly && !overthought
+          content: failureNeedsAction
+            ? buildFailureReminder(currentStep)
+            : readOnlyOnly && !overthought
               ? buildReadOnlyReminder(currentStep)
               : buildActionReminder(currentStep, overthought),
         });
         continue;
       }
 
-      const finished = await completeText(content, Boolean(data.streamed), roundLive);
+      const finished = await completeText(
+        content,
+        Boolean(data.streamed),
+        roundLive,
+        roundReasoning,
+      );
       if (finished) return finished;
       continue;
     }
@@ -910,7 +1086,18 @@ export async function runAgent({
       continue;
     }
 
+    // Повтор одинаковой последовательности вызовов ловим по отпечатку
+    // «имя + нормализованные аргументы».
+    const signature = toolCallSignature(toolCalls);
+    if (signature === previousToolSignature) repeatedToolRounds += 1;
+    else {
+      repeatedToolRounds = 0;
+      previousToolSignature = signature;
+    }
+    const sequenceRepeated = repeatedToolRounds >= 1;
+
     // Модель должна увидеть свой же вызов, иначе второй запрос будет невалидным.
+    // reasoning_content возвращаем обратно: DeepSeek в thinking-режиме этого ждёт.
     messages.push({
       role: 'assistant',
       content: null,
@@ -919,22 +1106,29 @@ export async function runAgent({
         type: 'function' as const,
         function: { name: call.name, arguments: JSON.stringify(call.args) },
       })),
+      ...(roundReasoning ? { reasoning_content: roundReasoning } : {}),
     });
 
-    // Любой вызов инструмента — уже действие: шаг больше не «только текст».
-    // Счётчик напоминаний сбрасывает только закрытие шага: чтение без правки
-    // не даёт бесконечно «думать» между раундами.
-    stepHasAction = true;
-
     const batchReadPaths: string[] = [];
+    let loopBlockedAny = false;
 
     for (const call of toolCalls) {
       // Неразрешённый контуром инструмент не спрашиваем у пользователя: движок
       // сам вернёт модели отказ. Подтверждение нужно только для валидных вызовов.
       const allowed = isToolAllowed(profile, call.name);
+      const preflightError = !allowed
+        ? null
+        : call.argumentError
+          ? malformedArgumentsError(call)
+          : validateToolCallBeforeExecution(call.name, call.args);
       const approved =
-        allowed && approveTool
-          ? await approveTool({ name: call.name, args: call.args })
+        allowed && !preflightError && approveTool
+          ? await approveTool({
+              name: call.name,
+              args: call.args,
+              ...(call.rawArgs ? { rawArgs: call.rawArgs } : {}),
+              ...(call.argumentError ? { argumentError: call.argumentError } : {}),
+            })
           : true;
 
       if (signal?.aborted) {
@@ -944,7 +1138,12 @@ export async function runAgent({
       if (!approved) {
         const denied = `Пользователь отклонил инструмент ${call.name}. Не вызывай его снова без явной просьбы.`;
         notifyTool(
-          { kind: 'tool', name: call.name, detail: 'отклонён пользователем' },
+          {
+            kind: 'tool',
+            name: call.name,
+            detail: 'отклонён пользователем',
+            args: call.args,
+          },
           onTool,
           onChunk,
         );
@@ -952,12 +1151,26 @@ export async function runAgent({
         continue;
       }
 
-      const path = typeof call.args.path === 'string' ? call.args.path : '';
+      const path = typeof call.args.path === 'string' ? call.args.path.trim() : '';
       let result: string;
+      let callFailed = false;
 
-      if (call.name === 'read_file' && path && readPaths.has(path)) {
+      if (preflightError) {
+        // Битый JSON, пустой path или отсутствие content: не исполняем и
+        // говорим модели точный следующий шаг.
+        result = preflightError;
+        callFailed = true;
+      } else if (call.name === 'read_file' && path && readPaths.has(path)) {
         // Повторное чтение уже прочитанного файла — лишние токены и раунд.
         result = `[read_file ${path}: файл уже прочитан в этом запуске, актуальное содержимое выше. Не читай его повторно.]`;
+      } else if (
+        call.name === 'read_file' &&
+        path &&
+        (readCounts.get(path) ?? 0) >= MAX_FILE_READS_PER_PATH
+      ) {
+        result = loopErrorText('file_read_ceiling', path);
+        callFailed = true;
+        announceLoop('file_read_ceiling', path);
       } else if (call.name === 'git_commit' && commitCount >= MAX_RUN_COMMITS) {
         result = `Ошибка: достаточно ${MAX_RUN_COMMITS} коммитов на задачу — коммить в конце этапа, а не после каждого файла.`;
       } else if (
@@ -972,22 +1185,32 @@ export async function runAgent({
         lastSnapshotMutation === mutationCount
       ) {
         result = 'Снимок DOM уже актуален: файлы не менялись с прошлого снимка. Не вызывай browser_snapshot без новых правок.';
+      } else if (sequenceRepeated && call.name !== 'read_file') {
+        // У read_file свой лимит и дедупликация: после сжатия истории файл
+        // можно перечитать один раз, это не петля.
+        result = loopErrorText('tool_call_loop', call.name);
+        callFailed = true;
+        loopBlockedAny = true;
+        announceLoop('tool_call_loop', call.name);
       } else {
         result = await runTool(profile, call, engine, scope);
+        callFailed = isToolFailure(result);
 
-        if (
-          call.name === 'read_file' &&
-          path &&
-          !/^Файл .+ не найден\./.test(result) &&
-          !result.startsWith('Ошибка')
-        ) {
+        if (call.name === 'read_file' && path && !callFailed) {
           batchReadPaths.push(path);
+          readCounts.set(path, (readCounts.get(path) ?? 0) + 1);
         }
 
         if (call.name === 'create_file' && result.startsWith('Успех:')) {
-          if (path) readPaths.delete(path);
-          mutationCount += 1;
-          stepHasProductiveAction = true;
+          const written = path ? engine.readFileSync(path) : null;
+          if (written !== null && isPlaceholderContent(written)) {
+            result = `Ошибка: файл ${path} содержит заглушку вместо кода — шаг не выполнен. Напиши рабочий файл целиком.`;
+            callFailed = true;
+          } else {
+            if (path) readPaths.delete(path);
+            mutationCount += 1;
+            stepHasProductiveAction = true;
+          }
         }
 
         if (call.name === 'delete_file' && result.startsWith('Успех:')) {
@@ -1023,8 +1246,45 @@ export async function runAgent({
         }
       }
 
-      notifyTool({ kind: 'tool', name: call.name, detail: result }, onTool, onChunk);
+      if (callFailed) {
+        lastToolFailed = true;
+      } else {
+        stepHasAction = true;
+        lastToolFailed = false;
+      }
+
+      notifyTool(
+        {
+          kind: 'tool',
+          name: call.name,
+          detail: result,
+          args: call.args,
+          ...(call.rawArgs ? { rawArgs: call.rawArgs } : {}),
+          ...(call.argumentError ? { argumentError: call.argumentError } : {}),
+        },
+        onTool,
+        onChunk,
+      );
       messages.push({ role: 'tool', tool_call_id: call.id, content: result });
+    }
+
+    // Recovery после повторов: не «стоп навсегда», а требование следующего шага.
+    if (loopBlockedAny) {
+      loopRecoveries += 1;
+      if (loopRecoveries > MAX_LOOP_RECOVERIES) {
+        texts.push(loopErrorText('tool_call_loop'));
+        return { ...finalResult(), incompleteStep: true };
+      }
+      reasoningHistory = roundReasoning ? [roundReasoning] : reasoningHistory;
+      messages.push({ role: 'user', content: loopRecoveryMessage('tool_call_loop') });
+    } else if (reasoningLoop) {
+      loopRecoveries += 1;
+      if (loopRecoveries > MAX_LOOP_RECOVERIES) {
+        texts.push(loopErrorText(reasoningLoop));
+        return { ...finalResult(), incompleteStep: true };
+      }
+      reasoningHistory = roundReasoning ? [roundReasoning] : [];
+      messages.push({ role: 'user', content: loopRecoveryMessage(reasoningLoop) });
     }
 
     // В одном батче дубликаты чтений допустимы (их схлопнет история), а на

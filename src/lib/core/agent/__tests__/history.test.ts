@@ -1,8 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import {
+  DEFAULT_CONTEXT_POLICY,
+  MAX_MESSAGE_REASONING_CHARS,
+  applyContextPolicy,
   buildCompacted,
   compactLocally,
   dedupeFileReads,
+  needsThinkingFallback,
   sanitizeHistory,
   splitForCompaction,
   summarizeDropped,
@@ -287,6 +291,133 @@ describe('sanitizeHistory', () => {
     ];
 
     expect(sanitizeHistory(raw)).toBeNull();
+  });
+
+  it('сохраняет reasoning_content assistant-сообщений и режет слишком длинный', () => {
+    const parsed = sanitizeHistory([
+      { role: 'user', content: 'проверь' },
+      {
+        role: 'assistant',
+        content: null,
+        reasoning_content: 'думаю про App',
+        tool_calls: [
+          {
+            id: 'call-1',
+            type: 'function',
+            function: { name: 'read_file', arguments: '{"path":"src/App.tsx"}' },
+          },
+        ],
+      },
+    ]);
+
+    expect(parsed?.[1].reasoning_content).toBe('думаю про App');
+
+    const huge = sanitizeHistory([
+      { role: 'user', content: 'проверь' },
+      { role: 'assistant', content: 'ответ', reasoning_content: 'x'.repeat(MAX_MESSAGE_REASONING_CHARS + 10) },
+    ]);
+    expect(huge?.[1].reasoning_content).toHaveLength(MAX_MESSAGE_REASONING_CHARS);
+  });
+});
+
+describe('ContextPolicy', () => {
+  it('оставляет ведущий system-префикс и режет только хвост диалога', () => {
+    const messages: AgentMessage[] = [PREFIX, INSTRUCTION];
+
+    for (let index = 0; index < 10; index += 1) {
+      messages.push({ role: 'user', content: `задача ${index}` });
+      messages.push({ role: 'assistant', content: `ответ ${index}` });
+    }
+
+    const result = applyContextPolicy(messages, {
+      window: 4,
+      maxChars: 8_000,
+      hideOwnStatements: false,
+    });
+
+    expect(result[0]).toBe(PREFIX);
+    expect(result[1]).toBe(INSTRUCTION);
+    expect(result).toHaveLength(6);
+    expect(result[2].content).toBe('задача 8');
+    expect(result.at(-1)?.content).toBe('ответ 9');
+  });
+
+  it('не оставляет tool-результат без assistant(tool_calls) на границе окна', () => {
+    const messages: AgentMessage[] = [
+      PREFIX,
+      PREFIX,
+      { role: 'user', content: 'старт' },
+      readCall('c1', 'src/App.tsx'),
+      toolResult('c1', 'код App'),
+      { role: 'assistant', content: 'итог' },
+    ];
+
+    const result = applyContextPolicy(messages, {
+      window: 2,
+      maxChars: 8_000,
+      hideOwnStatements: false,
+    });
+
+    expect(result.slice(2).map((message) => message.role)).toEqual([
+      'assistant',
+      'tool',
+      'assistant',
+    ]);
+    expect(result[3].content).toBe('код App');
+  });
+
+  it('обрезает длинные исторические сообщения и умеет скрывать старые реплики', () => {
+    const long = 'x'.repeat(120);
+    const messages: AgentMessage[] = [
+      PREFIX,
+      { role: 'user', content: 'первый вопрос' },
+      { role: 'assistant', content: 'старый ответ' },
+      { role: 'user', content: 'второй вопрос' },
+      { role: 'assistant', content: 'новый ответ' },
+      readCall('c1', 'src/App.tsx'),
+      toolResult('c1', long),
+    ];
+
+    const result = applyContextPolicy(messages, {
+      window: 0,
+      maxChars: 50,
+      hideOwnStatements: true,
+    });
+
+    expect(result[0]).toBe(PREFIX);
+    expect(result.some((message) => message.content === 'старый ответ')).toBe(false);
+    expect(result.some((message) => message.content === 'новый ответ')).toBe(true);
+    expect(result.at(-1)?.content).toBe(`${'x'.repeat(50)}…`);
+    expect(DEFAULT_CONTEXT_POLICY.window).toBeGreaterThan(0);
+    expect(DEFAULT_CONTEXT_POLICY.hideOwnStatements).toBe(false);
+  });
+});
+
+describe('needsThinkingFallback', () => {
+  it('не выключает thinking, пока tool_calls в истории нет', () => {
+    expect(needsThinkingFallback([{ role: 'user', content: 'привет' }])).toBe(false);
+  });
+
+  it('выключает thinking, если assistant(tool_calls) без reasoning_content', () => {
+    const messages: AgentMessage[] = [
+      { role: 'user', content: 'прочитай' },
+      {
+        role: 'assistant',
+        content: null,
+        tool_calls: [
+          {
+            id: 'call-1',
+            type: 'function',
+            function: { name: 'read_file', arguments: '{"path":"src/App.tsx"}' },
+          },
+        ],
+      },
+    ];
+
+    expect(needsThinkingFallback(messages)).toBe(true);
+    expect(
+      needsThinkingFallback([{ ...messages[1], reasoning_content: 'думаю' }, ...messages.slice(0, 1)]),
+    ).toBe(false);
   });
 });
 

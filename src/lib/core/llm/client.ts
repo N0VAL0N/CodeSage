@@ -4,6 +4,13 @@ import { buildContext } from '../context/builder';
 import { getProfile, type ContourId } from '../profiles';
 import { buildMentorInstruction } from '../profiles/instruction';
 import { reasoningExceedsLimit } from '../agent/action-guard';
+import {
+  LOOP_STREAM_CHECK_INTERVAL,
+  detectStreamLoop,
+  loopRecoveryMessage,
+  type LoopKind,
+} from '../agent/loop-guard';
+import { parseToolArguments } from '../agent/tool-args';
 
 /**
  * Чат наставника идёт в контуре «учёба с преподавателем»: роль, формат ответа и
@@ -137,6 +144,10 @@ export interface AgentStreamToolCall {
   id: string;
   name: string;
   args: Record<string, unknown>;
+  /** Сырой JSON, если аргументы пришли неполными: нужен для диагностики и повтора. */
+  rawArgs?: string;
+  /** Аргументы не разобраны как полный JSON-объект — вызов нельзя исполнять. */
+  argumentError?: string;
 }
 
 export interface AgentStreamResult {
@@ -149,28 +160,24 @@ export interface AgentStreamResult {
   aborted: boolean;
   /** Рассуждение превысило лимит до tool_call — поток оборван сервером. */
   reasoningLimitHit?: boolean;
+  /** Петля в thinking/visible-ответе: поток оборван, раннеру нужен recovery. */
+  loopDetected?: LoopKind;
+  loopMessage?: string;
 }
 
 export interface AgentStreamOptions {
   /** Отчёт после исчерпания раундов: инструменты модели не отдаются. */
   final?: boolean;
   signal?: AbortSignal;
+  /**
+   * В истории есть assistant-сообщения без reasoning_content: DeepSeek в
+   * thinking-режиме может ответить 400. На этот раунд честно выключаем thinking.
+   */
+  thinkingDisabled?: boolean;
   /** Живой текст ответа: сервер отдаёт его SSE-событиями. */
   onText?: (text: string) => void;
   /** Живые рассуждения модели: отдельное SSE-событие, не итоговый ответ. */
   onReasoning?: (text: string) => void;
-}
-
-function parseArguments(raw: string): Record<string, unknown> {
-  try {
-    const parsed: unknown = JSON.parse(raw || '{}');
-    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
-    }
-  } catch {
-    // Модель могла оборвать JSON: инструмент сам скажет, что аргументов нет.
-  }
-  return {};
 }
 
 /**
@@ -190,9 +197,12 @@ export async function askAgentStream(
   let usage: DeepSeekUsage | undefined;
   let aborted = false;
   let reasoningLimitHit = false;
+  let loopDetected: LoopKind | undefined;
+  let loopMessage: string | undefined;
+  let nextLoopCheck = LOOP_STREAM_CHECK_INTERVAL;
 
-  // Свой контроллер нужен, чтобы оборвать поток модели по лимиту рассуждения,
-  // сохранив внешний AbortSignal пользователя (кнопка «Стоп»).
+  // Свой контроллер нужен, чтобы оборвать поток модели по лимиту рассуждения
+  // или петле, сохранив внешний AbortSignal пользователя (кнопка «Стоп»).
   const controller = new AbortController();
   const forwardAbort = () => controller.abort();
   if (options.signal) {
@@ -211,6 +221,9 @@ export async function askAgentStream(
         max_tokens: 2000,
         stream: true,
         stream_options: { include_usage: true },
+        ...(options.thinkingDisabled ? { thinking: { type: 'disabled' as const } } : {}),
+      } as OpenAI.Chat.ChatCompletionCreateParamsStreaming & {
+        thinking?: { type: 'disabled' };
       },
       { signal: controller.signal },
     );
@@ -260,13 +273,31 @@ export async function askAgentStream(
         partials.set(index, current);
       }
 
+      // Петли проверяем не на каждом символе, а раз в 50 новых: дешево и
+      // успевает оборвать поток до того, как модель потратит весь лимит.
+      if (
+        !loopDetected &&
+        partials.size === 0 &&
+        reasoningContent.length + content.length >= nextLoopCheck
+      ) {
+        nextLoopCheck =
+          reasoningContent.length + content.length + LOOP_STREAM_CHECK_INTERVAL;
+        const detected = detectStreamLoop(reasoningContent, content);
+        if (detected) {
+          loopDetected = detected;
+          loopMessage = loopRecoveryMessage(detected);
+          controller.abort();
+          break;
+        }
+      }
+
       if (chunk.usage) usage = chunk.usage as DeepSeekUsage;
     }
   } catch (error: unknown) {
     // Отмена — штатный путь: уже полученный текст сохраняем, новый запрос не шлём.
     if (options.signal?.aborted) {
       aborted = true;
-    } else if (!reasoningLimitHit) {
+    } else if (!reasoningLimitHit && !loopDetected) {
       throw error;
     }
   } finally {
@@ -277,11 +308,13 @@ export async function askAgentStream(
     .sort(([left], [right]) => left - right)
     .flatMap(([, call], index): AgentStreamToolCall[] => {
       if (!call.name) return [];
+      const parsed = parseToolArguments(call.args);
       return [
         {
           id: call.id || `stream-call-${index}`,
           name: call.name,
-          args: parseArguments(call.args),
+          args: parsed.args,
+          ...(parsed.ok ? {} : { rawArgs: parsed.raw, argumentError: parsed.error }),
         },
       ];
     });
@@ -293,5 +326,7 @@ export async function askAgentStream(
     usage,
     aborted,
     ...(reasoningLimitHit ? { reasoningLimitHit: true } : {}),
+    ...(loopDetected ? { loopDetected } : {}),
+    ...(loopMessage ? { loopMessage } : {}),
   };
 }

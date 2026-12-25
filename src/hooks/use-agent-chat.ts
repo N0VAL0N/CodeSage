@@ -47,6 +47,7 @@ import type { SubmissionEventEntry } from "@/lib/classes/test-results";
 import type { BudgetState } from "@/lib/core/agent/budget";
 import type { AgentMessage } from "@/lib/core/agent/history";
 import { PLAN_NODE_IDS, planDigest, planProgressOf } from "@/lib/core/agent/planner";
+import { formatToolArgsForLog } from "@/lib/core/agent/tool-args";
 import {
   runAgent,
   type AgentToolCall,
@@ -484,9 +485,17 @@ export function useAgentChat({
             if (event.ok) advanceWorkPlan(sessionId, PLAN_NODE_IDS.fix, true);
           },
           onTool: (event: AgentToolEvent) => {
+            // В логе видно не только «Ошибка: не указан path», но и что именно
+            // прислала модель: path/args или сырой битый JSON.
+            const argsNote =
+              event.kind === "tool" && (event.args || event.rawArgs)
+                ? `Аргументы: ${formatToolArgsForLog(event.args, event.rawArgs)}`
+                : "";
+            const detail = [event.detail, argsNote].filter(Boolean).join("\n");
+
             turnEventsRef.current.push({
               name: event.kind === "tool" ? event.name : `patch:${event.name}`,
-              detail: event.detail,
+              detail,
             });
 
             if (
@@ -517,7 +526,7 @@ export function useAgentChat({
                   {
                     id: `event-${(eventSeqRef.current += 1)}`,
                     label: event.kind === "tool" ? `[${event.name}]` : `патч ${event.name}`,
-                    detail: event.detail,
+                    detail,
                     name: event.name,
                   },
                 ],
@@ -586,7 +595,11 @@ export function useAgentChat({
         historyRef.current = [
           ...historyRef.current,
           { role: "user", content: text },
-          { role: "assistant", content: result.text },
+          {
+            role: "assistant",
+            content: result.text,
+            ...(result.reasoning ? { reasoning_content: result.reasoning } : {}),
+          },
         ];
         setMemoryCount(historyRef.current.length);
         // Остаток квоты — из последнего ответа сервера (может отсутствовать без KV).
@@ -640,10 +653,13 @@ export function useAgentChat({
         }
 
         // План: исследование закрыто, дальше исправление. Если правок нет,
-        // исправление тоже закрыто — агент ответил текстом.
-        advanceWorkPlan(sessionId, PLAN_NODE_IDS.research, true);
-        if (proposed.length === 0) {
-          advanceWorkPlan(sessionId, PLAN_NODE_IDS.fix, true);
+        // исправление тоже закрыто — агент ответил текстом. Неполный шаг
+        // (ошибка инструмента/заглушка/план без действия) не двигает план.
+        if (!result.incompleteStep) {
+          advanceWorkPlan(sessionId, PLAN_NODE_IDS.research, true);
+          if (proposed.length === 0) {
+            advanceWorkPlan(sessionId, PLAN_NODE_IDS.fix, true);
+          }
         }
 
         // Общий план из KV двигается тем же событием, но только по серверу:
@@ -662,11 +678,17 @@ export function useAgentChat({
           result.text ||
           (proposed.length > 0
             ? "Правки готовы — проверьте диффы ниже."
-            : "Задача выполнена.");
+            : result.incompleteStep
+              ? "Шаг не выполнен: исправьте ошибку и повторите запрос."
+              : "Задача выполнена.");
 
         // result.text уже очищен от патч-блоков: итоговый ответ не смешивается
         // со служебными SEARCH/REPLACE-фрагментами.
-        appendToAgent(agentId, (item) => ({ ...item, text: finalText, status: "done" }));
+        appendToAgent(agentId, (item) => ({
+          ...item,
+          text: finalText,
+          status: result.incompleteStep ? "error" : "done",
+        }));
 
         // Отчёт преподавателю: запрос, ответ и шаги этого хода.
         appendAgentTurn(sessionId, {

@@ -75,6 +75,19 @@ describe('syncTurnHistory', () => {
     expect(history[2].tool_call_id).toBe('call_1');
   });
 
+  it('сохраняет reasoning_content assistant-сообщения для следующего раунда', async () => {
+    const store = createMemoryKv();
+
+    await syncTurnHistory(
+      SESSION,
+      [user, { ...toolCall, reasoning_content: 'сначала проверю App' }, toolResult],
+      store,
+    );
+
+    const history = await loadTurnHistory(SESSION, store);
+    expect(history[1].reasoning_content).toBe('сначала проверю App');
+  });
+
   it('когда история сжалась — перезаписывает облако, а не дописывает', async () => {
     const store = createMemoryKv();
 

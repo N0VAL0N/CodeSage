@@ -6,12 +6,15 @@ import type { AgentChatResponse } from '@/types/agent';
 import { compressHistory, type ChatMessage } from '@/lib/core/agent/memory';
 import {
   COMPACT_TRIGGER,
+  applyContextPolicy,
   buildCompacted,
+  needsThinkingFallback,
   sanitizeHistory,
   splitForCompaction,
   trimHistoryTail,
   type AgentMessage,
 } from '@/lib/core/agent/history';
+import { parseToolArguments } from '@/lib/core/agent/tool-args';
 import { safeCheckRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
 import { getSessionUser, GUEST_PLAN } from '@/lib/server/auth';
 import {
@@ -57,19 +60,6 @@ function getDeepSeek(): OpenAI {
     client = new OpenAI({ baseURL: 'https://api.deepseek.com', apiKey });
   }
   return client;
-}
-
-/** Аргументы инструмента приходят строкой JSON от модели — падать на этом нельзя. */
-function parseToolArgs(raw: string): Record<string, unknown> {
-  try {
-    const parsed: unknown = JSON.parse(raw || '{}');
-    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
-    }
-  } catch {
-    // ignore: ниже вернём пустой объект, инструмент сам скажет, что аргументов нет
-  }
-  return {};
 }
 
 /** DeepSeek добавляет поля кэша поверх схемы OpenAI — приводим к контракту клиента. */
@@ -295,11 +285,17 @@ export async function POST(req: Request) {
 
     const prepared = await compactIfNeeded(history, sessionId);
 
+    // ContextPolicy: окно и потолок символов на сообщение. Применяем после
+    // сжатия и до enforceSystemMessages: ведущий system-префикс не меняется.
+    const policyMessages = applyContextPolicy(prepared.messages);
     // Сервер — единственный источник правды по контуру: system-сообщения из
     // присланной истории (и из KV) заменяются инструкцией профиля, а список
     // инструментов фильтруется. Клиент не может расширить его через devtools.
-    const messages = enforceSystemMessages(prepared.messages, profile, { autonomous });
+    const messages = enforceSystemMessages(policyMessages, profile, { autonomous });
     const tools = filterTools(ideTools, profile);
+    // Старая история без reasoning_content в thinking-режиме может дать 400:
+    // на этот раунд честно выключаем thinking, а не роняем диалог.
+    const thinkingDisabled = needsThinkingFallback(messages);
 
     // Отчёт после исчерпания раундов: инструменты запрещены, чтобы последний
     // (уже оплаченный) запрос гарантированно вернул текст, а не новый tool_call.
@@ -329,6 +325,7 @@ export async function POST(req: Request) {
               {
                 final: isFinal,
                 signal: req.signal,
+                thinkingDisabled,
                 onText: (text) => send('message', { text }),
                 onReasoning: (text) => send('reasoning', { text }),
               },
@@ -367,12 +364,23 @@ export async function POST(req: Request) {
             if (prepared.compacted) send('compacted', prepared.compacted);
 
             if (result.reasoningLimitHit) send('reasoning_limit', {});
+            if (result.loopDetected) {
+              send('loop_detected', {
+                kind: result.loopDetected,
+                message: result.loopMessage,
+              });
+            }
 
             if (result.toolCalls.length > 0) {
               const producedCalls = result.toolCalls.map((call) => ({
                 id: call.id,
                 type: 'function' as const,
-                function: { name: call.name, arguments: JSON.stringify(call.args) },
+                function: {
+                  name: call.name,
+                  // Битый JSON не отправляем модели обратно: аргументы станут
+                  // валидным {}, а ошибку она увидит в tool_result.
+                  arguments: call.argumentError ? '{}' : JSON.stringify(call.args),
+                },
               }));
 
               await persistTurn(sessionId, history, [
@@ -380,22 +388,35 @@ export async function POST(req: Request) {
                   role: 'assistant',
                   content: result.content || null,
                   tool_calls: producedCalls,
+                  ...(result.reasoningContent
+                    ? { reasoning_content: result.reasoningContent }
+                    : {}),
                 },
               ]);
 
+              // В SSE уходят полные args (и rawArgs/argumentError для битого
+              // JSON): по логу видно, что именно прислала модель.
               send('tool_calls', { toolCalls: result.toolCalls });
-            } else if (result.reasoningLimitHit) {
-              // Рассуждение оборвано до действия: не сохраняем пустой ход и
-              // не считаем его ответом — раннер попросит «сначала сделай».
+            } else if (result.reasoningLimitHit || result.loopDetected) {
+              // Рассуждение оборвано до действия или зациклилось: не сохраняем
+              // пустой/зацикленный ход, раннер попросит следующий шаг.
             } else if (result.content || !result.aborted) {
               await persistTurn(sessionId, history, [
-                { role: 'assistant', content: result.content },
+                {
+                  role: 'assistant',
+                  content: result.content,
+                  ...(result.reasoningContent
+                    ? { reasoning_content: result.reasoningContent }
+                    : {}),
+                },
               ]);
             }
 
             send('done', {
               aborted: result.aborted,
               ...(result.reasoningLimitHit ? { reasoningLimitHit: true } : {}),
+              ...(result.loopDetected ? { loopDetected: result.loopDetected } : {}),
+              ...(result.loopMessage ? { loopMessage: result.loopMessage } : {}),
               ...(budget ? { budget } : {}),
             });
           } catch (error: unknown) {
@@ -429,6 +450,9 @@ export async function POST(req: Request) {
       tool_choice: isFinal ? 'none' : 'auto',
       temperature: 0.1,
       max_tokens: 2000,
+      ...(thinkingDisabled ? { thinking: { type: 'disabled' as const } } : {}),
+    } as OpenAI.Chat.ChatCompletionCreateParamsNonStreaming & {
+      thinking?: { type: 'disabled' };
     });
 
     const message = response.choices[0].message as OpenAI.Chat.ChatCompletionMessage & {
@@ -451,33 +475,36 @@ export async function POST(req: Request) {
 
       for (const call of message.tool_calls) {
         if (call.type !== 'function') continue;
+        const parsed = parseToolArguments(call.function.arguments);
         toolCalls.push({
           id: call.id,
           name: call.function.name,
-          args: parseToolArgs(call.function.arguments),
+          args: parsed.args,
+          ...(parsed.ok ? {} : { rawArgs: parsed.raw, argumentError: parsed.error }),
         });
       }
 
       if (toolCalls.length > 0) {
-        // В память кладём ответ модели, а не распарсенные аргументы: на следующем
-        // раунде tool-сообщения должны ссылаться на настоящий tool_call_id.
-        const producedCalls = message.tool_calls.flatMap((call) =>
-          call.type === 'function'
-            ? [
-                {
-                  id: call.id,
-                  type: 'function' as const,
-                  function: { name: call.function.name, arguments: call.function.arguments },
-                },
-              ]
-            : [],
-        );
+        // В память кладём ответ модели: на следующем раунде tool-сообщения
+        // должны ссылаться на настоящий tool_call_id. Битый JSON заменяем на
+        // {}, чтобы не отправить провайдеру заведомо невалидный вызов.
+        const producedCalls = toolCalls.map((call) => ({
+          id: call.id,
+          type: 'function' as const,
+          function: {
+            name: call.name,
+            arguments: call.argumentError ? '{}' : JSON.stringify(call.args),
+          },
+        }));
 
         await persistTurn(sessionId, history, [
           {
             role: 'assistant',
             content: message.content ?? null,
             tool_calls: producedCalls,
+            ...(typeof message.reasoning_content === 'string' && message.reasoning_content
+              ? { reasoning_content: message.reasoning_content }
+              : {}),
           },
         ]);
 
@@ -493,7 +520,15 @@ export async function POST(req: Request) {
 
     // Если просто текст
     const content = message.content || '';
-    await persistTurn(sessionId, history, [{ role: 'assistant', content }]);
+    await persistTurn(sessionId, history, [
+      {
+        role: 'assistant',
+        content,
+        ...(typeof message.reasoning_content === 'string' && message.reasoning_content
+          ? { reasoning_content: message.reasoning_content }
+          : {}),
+      },
+    ]);
 
     return NextResponse.json({
       type: 'text',

@@ -1,5 +1,12 @@
 import type { PlanStep } from '../lib/core/types';
 import type { BudgetState } from '../lib/core/agent/budget';
+import type { LoopKind } from '../lib/core/agent/loop-guard';
+
+interface AgentHistoryToolCall {
+  id: string;
+  type: 'function';
+  function: { name: string; arguments: string };
+}
 
 // Запрос от клиента к /api/agent/chat
 export interface AgentChatRequest {
@@ -8,13 +15,21 @@ export interface AgentChatRequest {
   history: Array<{
     role: 'system' | 'user' | 'assistant' | 'tool';
     content: string | null;
-    tool_calls?: Array<{
-      id: string;
-      type: 'function';
-      function: { name: string; arguments: string };
-    }>;
+    tool_calls?: AgentHistoryToolCall[];
     tool_call_id?: string;
+    /** DeepSeek thinking-mode: assistant-сообщения возвращают свой reasoning. */
+    reasoning_content?: string | null;
   }>;
+}
+
+export interface AgentToolCallResult {
+  id: string;
+  name: string;
+  args: Record<string, unknown>;
+  /** Сырой JSON аргументов, если он не разобрался (для диагностики). */
+  rawArgs?: string;
+  /** Аргументы неполные/невалидные — инструмент исполнять нельзя. */
+  argumentError?: string;
 }
 
 // Ответ от сервера
@@ -25,11 +40,11 @@ export interface AgentChatResponse {
   reasoning?: string;
   /** Сервер оборвал рассуждение: оно превысило лимит без вызова инструмента. */
   reasoningLimitHit?: boolean;
-  toolCalls?: Array<{     // Если type === 'tool_calls'
-    id: string;
-    name: string;
-    args: Record<string, unknown>;
-  }>;
+  /** Сервер оборвал поток из-за петли в рассуждении или ответе. */
+  loopDetected?: LoopKind;
+  /** Recovery-подсказка для раннера после петли. */
+  loopMessage?: string;
+  toolCalls?: AgentToolCallResult[]; // Если type === 'tool_calls'
   /** Сервер сам сжал старую часть истории: клиенту нужно заменить её этим фактом. */
   compacted?: {
     summary: string;

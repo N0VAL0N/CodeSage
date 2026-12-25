@@ -1,5 +1,9 @@
 import type { CodeSageEngine } from '../engine';
 import { checkAssignmentFileAccess } from '@/lib/classes/assignment-logic';
+import {
+  isPlaceholderContent,
+  validateToolCallBeforeExecution,
+} from '@/lib/core/agent/tool-args';
 import { isDeviceMode } from '../browser/protocol';
 import { executeGraphTool } from './graph';
 import { executeSearchTool } from './search';
@@ -48,18 +52,21 @@ export async function executeIdeTool(
   scope?: ToolScope
 ): Promise<string> {
   try {
+    // Валидация аргументов до исполнения: пустой path и отсутствие content
+    // возвращаются модели явным текстом, а не превращаются в молчаливый сбой.
+    const invalidCall = validateToolCallBeforeExecution(toolName, args);
+    if (invalidCall) return invalidCall;
+
     switch (toolName) {
       case "read_file": {
-        const path = asText(args.path);
-        if (!path) return 'Ошибка: не указан path.';
+        const path = asText(args.path).trim();
         const denied = guardPath(path, scope, 'read');
         if (denied) return denied;
         return (await engine.readFile(path)) ?? `Файл ${path} не найден.`;
       }
 
       case "create_file": {
-        const path = asText(args.path);
-        if (!path) return 'Ошибка: не указан path.';
+        const path = asText(args.path).trim();
 
         // В режиме задания новый файл — отдельное разрешение преподавателя.
         const denied = guardPath(path, scope, 'create');
@@ -88,6 +95,12 @@ export async function executeIdeTool(
           if (writeDenied) return writeDenied;
         }
 
+        // Заглушка — не результат работы. Проверяем после защиты существующего
+        // файла, чтобы «уже есть» не подменялось сообщением про placeholder.
+        if (isPlaceholderContent(content)) {
+          return 'Ошибка: create_file получил заглушку вместо кода (placeholder или короче 10 символов). Напиши полный рабочий код файла и повтори вызов.';
+        }
+
         const res = await engine.writeFile(path, content);
         if (res.exitCode !== 0) return `Ошибка: ${res.output}`;
 
@@ -97,8 +110,7 @@ export async function executeIdeTool(
       }
 
       case "delete_file": {
-        const path = asText(args.path);
-        if (!path) return 'Ошибка: не указан path.';
+        const path = asText(args.path).trim();
 
         // Режим задания: удаление файлов задания запрещено — студент может
         // потерять стартовый код, а преподаватель этого не разрешал.

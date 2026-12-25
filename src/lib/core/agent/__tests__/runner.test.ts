@@ -42,6 +42,7 @@ interface ChatRequestBody {
     content: string | null;
     tool_calls?: Array<{ id: string; function: { name: string; arguments: string } }>;
     tool_call_id?: string;
+    reasoning_content?: string | null;
   }>;
   contour?: string;
   final?: boolean;
@@ -174,7 +175,7 @@ describe('контуры в runAgent', () => {
     const requests = mockChat([
       {
         type: 'tool_calls',
-        toolCalls: [{ id: 'c1', name: 'create_file', args: { path: 'src/New.tsx', content: 'x' } }],
+        toolCalls: [{ id: 'c1', name: 'create_file', args: { path: 'src/New.tsx', content: 'export const value = 1;' } }],
       },
       { type: 'text', content: 'Сделай сам.' },
     ]);
@@ -302,7 +303,7 @@ describe('шаг общего плана', () => {
       { type: 'text', content: 'Сейчас создам компонент и исправлю ошибку.' },
       {
         type: 'tool_calls',
-        toolCalls: [{ id: 'c1', name: 'create_file', args: { path: 'src/New.tsx', content: 'x' } }],
+        toolCalls: [{ id: 'c1', name: 'create_file', args: { path: 'src/New.tsx', content: 'export const value = 1;' } }],
       },
       { type: 'text', content: 'Готово.' },
     ]);
@@ -326,7 +327,7 @@ describe('шаг общего плана', () => {
     expect(reminder?.content).toContain('не вызвал ни одного инструмента');
     expect(reminder?.content).toContain('Не отвечай текстом о том, что собираешься сделать');
     expect(reminder?.content).toContain('Создай src/New.tsx');
-    expect(store['src/New.tsx']).toBe('x');
+    expect(store['src/New.tsx']).toBe('export const value = 1;');
     expect(result.text).toBe('Готово.');
     expect(result.incompleteStep).toBeUndefined();
   });
@@ -606,7 +607,7 @@ describe('живые правки и подтверждения', () => {
     const requests = mockChat([
       {
         type: 'tool_calls',
-        toolCalls: [{ id: 'c1', name: 'create_file', args: { path: 'src/New.tsx', content: 'x' } }],
+        toolCalls: [{ id: 'c1', name: 'create_file', args: { path: 'src/New.tsx', content: 'export const value = 1;' } }],
       },
       { type: 'text', content: 'Понял, файл не создаю.' },
     ]);
@@ -635,7 +636,7 @@ describe('живые правки и подтверждения', () => {
     mockChat([
       {
         type: 'tool_calls',
-        toolCalls: [{ id: 'c1', name: 'create_file', args: { path: 'src/New.tsx', content: 'x' } }],
+        toolCalls: [{ id: 'c1', name: 'create_file', args: { path: 'src/New.tsx', content: 'export const value = 1;' } }],
       },
       { type: 'text', content: 'Готово.' },
     ]);
@@ -649,7 +650,7 @@ describe('живые правки и подтверждения', () => {
     });
 
     expect(result.text).toBe('Готово.');
-    expect(store['src/New.tsx']).toBe('x');
+    expect(store['src/New.tsx']).toBe('export const value = 1;');
   });
 });
 
@@ -881,7 +882,13 @@ describe('автономный режим', () => {
       { type: 'text', content: 'Шаг 1 готов.' },
       {
         type: 'tool_calls',
-        toolCalls: [{ id: 'r2', name: 'create_file', args: { path: 'src/New.tsx', content: 'x' } }],
+        toolCalls: [
+          {
+            id: 'r2',
+            name: 'create_file',
+            args: { path: 'src/New.tsx', content: 'export const value = 1;' },
+          },
+        ],
       },
       { type: 'text', content: 'Шаг 2 готов.' },
     ]);
@@ -913,7 +920,7 @@ describe('автономный режим', () => {
     expect(secondUser?.content).toContain('Поправить App');
     expect(secondUser?.content).toContain('Микро-план шага');
     expect(secondUser?.content).toContain('Создай src/New.tsx');
-    expect(store['src/New.tsx']).toBe('x');
+    expect(store['src/New.tsx']).toBe('export const value = 1;');
 
     expect(result.text).toBe('Шаг 1 готов.\n\nШаг 2 готов.');
     expect(result.completedPlanSteps).toEqual([
@@ -973,7 +980,7 @@ describe('автономный режим', () => {
       { type: 'text', content: 'Файлы прочитаны, теперь исправлю.' },
       {
         type: 'tool_calls',
-        toolCalls: [{ id: 'c1', name: 'create_file', args: { path: 'src/New.tsx', content: 'x' } }],
+        toolCalls: [{ id: 'c1', name: 'create_file', args: { path: 'src/New.tsx', content: 'export const value = 1;' } }],
       },
       { type: 'text', content: 'Готово.' },
     ]);
@@ -1001,7 +1008,7 @@ describe('автономный режим', () => {
     const reminder = requests[2].history.filter((message) => message.role === 'user').at(-1);
     expect(reminder?.content).toContain('Ты прочитал файлы, но ещё ничего не изменил');
     expect(reminder?.content).toContain('create_file');
-    expect(store['src/New.tsx']).toBe('x');
+    expect(store['src/New.tsx']).toBe('export const value = 1;');
     expect(result.completedPlanSteps).toEqual([{ id: 'step-1', result: 'Готово.' }]);
     expect(result.incompleteStep).toBeUndefined();
   });
@@ -1150,3 +1157,255 @@ describe('автономный режим', () => {
     expect(result.text).toBe('Объясняю.');
   });
 });
+
+describe('валидация инструментов и закрытие шага', () => {
+  it('не исполняет create_file без path и не закрывает шаг текстом после ошибки', async () => {
+    const { engine, store } = createEngine({ 'src/App.tsx': 'код' });
+    const requests = mockChat([
+      {
+        type: 'tool_calls',
+        toolCalls: [{ id: 'c1', name: 'create_file', args: {} }],
+      },
+      { type: 'text', content: 'Готово.' },
+      {
+        type: 'tool_calls',
+        toolCalls: [
+          {
+            id: 'c2',
+            name: 'create_file',
+            args: { path: 'src/New.tsx', content: 'export const value = 1;' },
+          },
+        ],
+      },
+      { type: 'text', content: 'Готово.' },
+    ]);
+    const tools: AgentToolEvent[] = [];
+
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'создай файл',
+      onChunk: () => {},
+      onTool: (event) => tools.push(event),
+      planStep: {
+        seq: 1,
+        total: 1,
+        title: 'Создать файл',
+        instruction: 'Создай src/New.tsx.',
+        substeps: ['Создай src/New.tsx'],
+      },
+    });
+
+    expect(requests).toHaveLength(4);
+    const firstTool = requests[1].history.find(
+      (message) => message.role === 'tool' && message.tool_call_id === 'c1',
+    );
+    expect(firstTool?.content).toContain('Ты вызвал create_file без path. Укажи path первым аргументом');
+    expect(tools[0].args).toEqual({});
+    const reminder = requests[2].history.filter((message) => message.role === 'user').at(-1);
+    expect(reminder?.content).toContain('Последний вызов инструмента завершился ошибкой');
+    expect(store['src/New.tsx']).toBe('export const value = 1;');
+    expect(result.incompleteStep).toBeUndefined();
+    expect(result.text).toBe('Готово.');
+  });
+
+  it('не создаёт placeholder и после повтора текста возвращает неполный шаг', async () => {
+    const { engine, store } = createEngine({ 'src/App.tsx': 'код' });
+    const requests = mockChat([
+      {
+        type: 'tool_calls',
+        toolCalls: [
+          { id: 'c1', name: 'create_file', args: { path: 'src/Home.tsx', content: 'placeholder' } },
+        ],
+      },
+      { type: 'text', content: 'Готово.' },
+      { type: 'text', content: 'Задача выполнена.' },
+    ]);
+
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'создай Home',
+      onChunk: () => {},
+      planStep: {
+        seq: 1,
+        total: 1,
+        title: 'Создать Home',
+        instruction: 'Создай src/Home.tsx.',
+        type: 'refactor',
+      },
+    });
+
+    expect(requests).toHaveLength(3);
+    expect('src/Home.tsx' in store).toBe(false);
+    const toolResult = requests[1].history.find(
+      (message) => message.role === 'tool' && message.tool_call_id === 'c1',
+    );
+    expect(toolResult?.content).toContain('заглушку');
+    expect(result.incompleteStep).toBe(true);
+    expect(result.text).toContain('завершился ошибкой');
+    expect(result.text).not.toContain('Задача выполнена');
+  });
+
+  it('не исполняет вызов с неполным JSON и передаёт rawArgs в событие', async () => {
+    const { engine, store } = createEngine({ 'src/App.tsx': 'код' });
+    const requests = mockChat([
+      {
+        type: 'tool_calls',
+        toolCalls: [
+          {
+            id: 'c1',
+            name: 'create_file',
+            args: {},
+            rawArgs: '{"path":"src/New.tsx","content":"export const',
+            argumentError: 'JSON неполный: нет открывающей или закрывающей скобки',
+          },
+        ],
+      },
+      {
+        type: 'tool_calls',
+        toolCalls: [
+          {
+            id: 'c2',
+            name: 'create_file',
+            args: { path: 'src/New.tsx', content: 'export const value = 1;' },
+          },
+        ],
+      },
+      { type: 'text', content: 'Готово.' },
+    ]);
+    const tools: AgentToolEvent[] = [];
+
+    await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'создай файл',
+      onChunk: () => {},
+      onTool: (event) => tools.push(event),
+    });
+
+    expect(requests).toHaveLength(3);
+    const firstTool = requests[1].history.find(
+      (message) => message.role === 'tool' && message.tool_call_id === 'c1',
+    );
+    expect(firstTool?.content).toContain('неполным или невалидным JSON');
+    expect(tools[0].rawArgs).toBe('{"path":"src/New.tsx","content":"export const');
+    expect(store['src/New.tsx']).toBe('export const value = 1;');
+  });
+
+  it('блокирует повтор одинаковой последовательности вызовов и даёт recovery', async () => {
+    const { engine, store } = createEngine({ 'src/App.tsx': 'код' });
+    const createCall = {
+      id: 'c1',
+      name: 'create_file',
+      args: { path: 'src/New.tsx', content: 'export const value = 1;' },
+    };
+    const requests = mockChat([
+      { type: 'tool_calls', toolCalls: [createCall] },
+      { type: 'tool_calls', toolCalls: [{ ...createCall, id: 'c2' }] },
+      {
+        type: 'tool_calls',
+        toolCalls: [
+          {
+            id: 'c3',
+            name: 'create_file',
+            args: { path: 'src/Other.tsx', content: 'export const other = 2;' },
+          },
+        ],
+      },
+      { type: 'text', content: 'Готово.' },
+    ]);
+    const tools: AgentToolEvent[] = [];
+
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'создай файлы',
+      onChunk: () => {},
+      onTool: (event) => tools.push(event),
+    });
+
+    expect(requests).toHaveLength(4);
+    const blocked = requests[2].history.find(
+      (message) => message.role === 'tool' && message.tool_call_id === 'c2',
+    );
+    expect(blocked?.content).toContain('tool_call_loop');
+    expect(requests[2].history.at(-1)?.content).toContain('повторяешь одинаковую последовательность');
+    expect(tools.some((event) => event.name === 'loop_detected')).toBe(true);
+    expect(store['src/New.tsx']).toBe('export const value = 1;');
+    expect(store['src/Other.tsx']).toBe('export const other = 2;');
+    expect(result.text).toBe('Готово.');
+  });
+
+  it('передаёт reasoning_content assistant-сообщения в следующий раунд', async () => {
+    const { engine } = createEngine({ 'src/App.tsx': 'код' });
+    const requests = mockChat([
+      {
+        type: 'tool_calls',
+        reasoning: 'сначала прочитаю App',
+        toolCalls: [{ id: 'r1', name: 'read_file', args: { path: 'src/App.tsx' } }],
+      },
+      { type: 'text', content: 'Прочитал.', reasoning: 'итог готов' },
+    ]);
+
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'прочитай App',
+      onChunk: () => {},
+    });
+
+    const assistantCall = requests[1].history.find(
+      (message) => message.role === 'assistant' && message.tool_calls?.length,
+    );
+    expect(assistantCall?.reasoning_content).toBe('сначала прочитаю App');
+    expect(result.reasoning).toContain('сначала прочитаю App');
+  });
+
+  it('понимает SSE loop_detected и просит сделать следующий шаг', async () => {
+    const { engine } = createEngine({ 'src/App.tsx': 'код' });
+    const requests: ChatRequestBody[] = [];
+    let call = 0;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        requests.push(JSON.parse(String(init?.body)) as ChatRequestBody);
+        call += 1;
+        if (call === 1) {
+          const body = [
+            'event: loop_detected',
+            'data: {"kind":"output_loop","message":"Ответ зациклился"}',
+            '',
+            'event: done',
+            'data: {"aborted":false,"loopDetected":"output_loop"}',
+            '',
+            '',
+          ].join('\n');
+          return new Response(body, {
+            status: 200,
+            headers: { 'Content-Type': 'text/event-stream' },
+          });
+        }
+
+        return new Response(JSON.stringify({ type: 'text', content: 'Готово.' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }),
+    );
+
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'почини',
+      onChunk: () => {},
+    });
+
+    expect(requests).toHaveLength(2);
+    const recovery = requests[1].history.at(-1);
+    expect(recovery?.content).toContain('зациклился');
+    expect(result.text).toBe('Готово.');
+  });
+});
+

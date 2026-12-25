@@ -1,4 +1,9 @@
-import { MAX_HISTORY_MESSAGES, sanitizeHistory, type AgentMessage } from '../core/agent/history';
+import {
+  MAX_HISTORY_MESSAGES,
+  MAX_MESSAGE_REASONING_CHARS,
+  sanitizeHistory,
+  type AgentMessage,
+} from '../core/agent/history';
 import { getKv, type KvStore } from './kv';
 
 /**
@@ -82,11 +87,19 @@ function toStored(message: AgentMessage): AgentMessage | null {
     return { role: 'tool', content, tool_call_id: message.tool_call_id };
   }
 
+  const reasoning =
+    message.role === 'assistant' &&
+    typeof message.reasoning_content === 'string' &&
+    message.reasoning_content.length > 0
+      ? message.reasoning_content.slice(0, MAX_MESSAGE_REASONING_CHARS)
+      : undefined;
+  const reasoningField = reasoning ? { reasoning_content: reasoning } : {};
+
   if (message.role === 'assistant' && message.tool_calls && message.tool_calls.length > 0) {
-    return { role: 'assistant', content, tool_calls: message.tool_calls };
+    return { role: 'assistant', content, tool_calls: message.tool_calls, ...reasoningField };
   }
 
-  return { role: message.role, content };
+  return { role: message.role, content, ...reasoningField };
 }
 
 function parseStored(raw: string): AgentMessage | null {

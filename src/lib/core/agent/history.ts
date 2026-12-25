@@ -20,6 +20,12 @@ export interface AgentMessage {
   content: string | null;
   tool_calls?: ToolCall[];
   tool_call_id?: string;
+  /**
+   * DeepSeek в thinking-режиме требует возвращать reasoning_content assistant-
+   * сообщений в мульти-ходовом диалоге с tool_calls. Поле необязательное, но
+   * если оно есть — сохраняем его до следующего запроса.
+   */
+  reasoning_content?: string | null;
 }
 
 /** Порог, после которого хвост истории сжимается в один факт. */
@@ -28,6 +34,104 @@ export const COMPACT_TRIGGER = 40;
 export const COMPACT_KEEP_RECENT = 12;
 
 const SHORT_RESULT = 40;
+
+/**
+ * ContextPolicy (идея deepseek-multi-agent-plugin): окно истории, потолок
+ * символов на сообщение и скрытие старых собственных высказываний. Исходный
+ * system-prompt всегда остаётся первым и не обрезается — иначе рушится кэш.
+ */
+export interface ContextPolicy {
+  /** Сколько последних сообщений диалога оставить; 0 — без ограничения. */
+  window: number;
+  /** Максимум символов в одном историческом сообщении; 0 — без ограничения. */
+  maxChars: number;
+  /** Скрыть старые assistant-высказывания без tool_calls (для дебатов). */
+  hideOwnStatements: boolean;
+}
+
+export const DEFAULT_CONTEXT_POLICY: ContextPolicy = {
+  window: 48,
+  maxChars: 8_000,
+  hideOwnStatements: false,
+};
+
+/** Потолок reasoning_content в истории: длинные мысли не должны дублировать контекст. */
+export const MAX_MESSAGE_REASONING_CHARS = 12_000;
+
+function trimMessage(message: AgentMessage, maxChars: number): AgentMessage {
+  if (
+    maxChars <= 0 ||
+    typeof message.content !== 'string' ||
+    message.content.length <= maxChars
+  ) {
+    return message;
+  }
+
+  return { ...message, content: `${message.content.slice(0, maxChars)}…` };
+}
+
+/**
+ * Применяет ContextPolicy к готовой истории.
+ *
+ * Leading system-сообщения не трогаем никогда (кэш-префикс); окно режется по
+ * хвосту диалога, причём разрез не должен начинаться с tool-результата без
+ * своего assistant(tool_calls). Скрытие старых assistant-реплик оставляет
+ * последнюю — она обычно объясняет, что уже сделано.
+ */
+export function applyContextPolicy(
+  messages: readonly AgentMessage[],
+  policy: ContextPolicy = DEFAULT_CONTEXT_POLICY,
+): AgentMessage[] {
+  let headLength = 0;
+  while (headLength < messages.length && messages[headLength].role === 'system') headLength += 1;
+
+  const head = messages.slice(0, headLength);
+  let dialogue = messages.slice(headLength);
+
+  if (policy.hideOwnStatements) {
+    let lastAssistant = -1;
+    dialogue.forEach((message, index) => {
+      if (message.role === 'assistant' && !(message.tool_calls && message.tool_calls.length > 0)) {
+        lastAssistant = index;
+      }
+    });
+    dialogue = dialogue.filter(
+      (message, index) =>
+        lastAssistant === index ||
+        message.role !== 'assistant' ||
+        (message.tool_calls && message.tool_calls.length > 0),
+    );
+  }
+
+  if (policy.window > 0 && dialogue.length > policy.window) {
+    let start = dialogue.length - policy.window;
+    // Не оставляем результат инструмента без его assistant(tool_calls): DeepSeek
+    // отвечает 400 на сироту, а окно не должно ломать валидность истории.
+    while (start > 0 && dialogue[start].role === 'tool') start -= 1;
+    dialogue = dialogue.slice(start);
+  }
+
+  return [...head, ...dialogue.map((message) => trimMessage(message, policy.maxChars))];
+}
+
+/**
+ * Нужно ли выключить thinking на этот раунд. Если в истории есть assistant-
+ * сообщения с tool_calls, но без reasoning_content (например, старая память или
+ * ответ без reasoning), DeepSeek может вернуть 400. Честный fallback — disabled
+ * на один раунд, а не падение всего диалога.
+ */
+export function needsThinkingFallback(messages: readonly AgentMessage[]): boolean {
+  const hasToolCalls = messages.some(
+    (message) => message.role === 'assistant' && (message.tool_calls?.length ?? 0) > 0,
+  );
+  if (!hasToolCalls) return false;
+
+  return messages.some(
+    (message) =>
+      message.role === 'assistant' &&
+      (typeof message.reasoning_content !== 'string' || message.reasoning_content.length === 0),
+  );
+}
 
 interface ToolMeta {
   name: string;
@@ -294,6 +398,12 @@ export function sanitizeHistory(raw: unknown): AgentMessage[] | null {
     }
 
     if (typeof record.tool_call_id === 'string') message.tool_call_id = record.tool_call_id;
+
+    const reasoning = record.reasoning_content;
+    if (reasoning !== undefined && reasoning !== null && typeof reasoning !== 'string') return null;
+    if (role === 'assistant' && typeof reasoning === 'string' && reasoning.length > 0) {
+      message.reasoning_content = reasoning.slice(0, MAX_MESSAGE_REASONING_CHARS);
+    }
 
     messages.push(message);
   }

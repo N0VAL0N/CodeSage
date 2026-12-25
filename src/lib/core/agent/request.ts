@@ -2,6 +2,7 @@ import { drainSse } from '../../client/sse';
 import type { AgentChatResponse } from '../../../types/agent';
 import type { BudgetState } from './budget';
 import type { AgentMessage } from './history';
+import type { LoopKind } from './loop-guard';
 import type { ContourId } from '../profiles';
 
 /**
@@ -17,6 +18,20 @@ export interface AgentStreamResponse extends AgentChatResponse {
   streamed?: boolean;
   /** Поток оборван пользователем. */
   stopped?: boolean;
+}
+
+const LOOP_KINDS: ReadonlySet<string> = new Set<LoopKind>([
+  'thinking_loop',
+  'semantic_loop',
+  'output_loop',
+  'stagnation',
+  'tool_call_loop',
+  'file_read_ceiling',
+  're_derived_reasoning',
+]);
+
+function parseLoopKind(value: unknown): LoopKind | undefined {
+  return typeof value === 'string' && LOOP_KINDS.has(value) ? (value as LoopKind) : undefined;
 }
 
 export interface AgentRequestOptions {
@@ -68,6 +83,8 @@ async function readStream(
   let budget: BudgetState | undefined;
   let compacted: AgentChatResponse['compacted'];
   let reasoningLimitHit = false;
+  let loopDetected: LoopKind | undefined;
+  let loopMessage: string | undefined;
   let stopped = false;
 
   const handle = (event: string, data: string) => {
@@ -116,14 +133,31 @@ async function readStream(
       return;
     }
 
+    if (event === 'loop_detected' || event === 'stagnation') {
+      const payload = parseJson<{ kind?: unknown; message?: string }>(data);
+      const kind = parseLoopKind(payload?.kind);
+      if (kind) loopDetected = kind;
+      if (typeof payload?.message === 'string' && payload.message.length > 0) {
+        loopMessage = payload.message;
+      }
+      return;
+    }
+
     if (event === 'done') {
       const payload = parseJson<{
         aborted?: boolean;
         reasoningLimitHit?: boolean;
+        loopDetected?: unknown;
+        loopMessage?: string;
         budget?: BudgetState;
       }>(data);
       stopped = payload?.aborted === true;
       if (payload?.reasoningLimitHit === true) reasoningLimitHit = true;
+      const kind = parseLoopKind(payload?.loopDetected);
+      if (kind) loopDetected = kind;
+      if (typeof payload?.loopMessage === 'string' && payload.loopMessage.length > 0) {
+        loopMessage = payload.loopMessage;
+      }
       if (payload?.budget) budget = payload.budget;
       return;
     }
@@ -163,6 +197,8 @@ async function readStream(
     content: text,
     ...(reasoning ? { reasoning } : {}),
     ...(reasoningLimitHit ? { reasoningLimitHit: true } : {}),
+    ...(loopDetected ? { loopDetected } : {}),
+    ...(loopMessage ? { loopMessage } : {}),
     ...(toolCalls.length > 0 ? { toolCalls } : {}),
     ...(usage ? { usage } : {}),
     ...(budget ? { budget } : {}),

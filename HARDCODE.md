@@ -12,7 +12,9 @@
 | `src/lib/billing/catalog.ts` | Standard 690 ₽, Pro 1990 ₽, Team 6990 ₽, Free 0 ₽; докупка +2M за 299 ₽ | константы каталога | тарифная сетка и пакет докупки |
 | `src/lib/core/diff/applier.ts` | `SEARCH_RECOMMENDED_LINES = 10` | промпт (отдельный коммит) | рекомендация размера SEARCH; жёсткого лимита строк нет |
 | `src/lib/server/chat-store.ts` | история 120 сообщений, TTL 7 дней, 5 фактов, 8 000 символов/сообщение, 500 символов/факт | константы модуля | память диалога в KV |
-| `src/lib/core/agent/history.ts` | compact trigger 40 сообщений, keep recent 12, stub 40 символов | константы модуля | Auto Compact |
+| `src/lib/core/agent/history.ts` | compact trigger 40 сообщений, keep recent 12, stub 40 символов; ContextPolicy `window = 48`, `maxChars = 8 000`, `reasoning_content ≤ 12 000` | константы модуля | Auto Compact, обрезка окна и reasoning в истории |
+| `src/lib/core/agent/tool-args.ts` | `MIN_FILE_CONTENT_CHARS = 10` | константа модуля | `create_file` не принимает `placeholder` и файл короче 10 символов |
+| `src/lib/core/agent/loop-guard.ts` | suffix 80/100 символов, semantic 3 повтора (абзац ≥ 40), stagnation 4 хода / 0.85, проверка стрима каждые 50 символов, чтений файла ≤ 20, recovery ≤ 2 | константы модуля | детекторы петель и защита от бесконечных повторов |
 | `src/lib/ide/browser/protocol.ts` | `MAX_PLAN_STEPS = 8`, `SNAPSHOT_MAX_CHARS = 1 400`, `STEP_MAX_CHARS = 160`, `SNAPSHOT_MAX_NODES = 400`, mobile 390×844 | константы модуля | экономика DOM-агента |
 | `src/app/api/agent/browser/route.ts` | `PLAN_MAX_TOKENS = 700`, `REPORT_MAX_TOKENS = 400`, `MAX_LOG_LINES = 12` | константы роута | лимиты двух вызовов DOM-агента |
 | `src/lib/core/agent/planner.ts` | шаги/ветки плана — структура, лимит раундов отсутствует | — | план как данные |

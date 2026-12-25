@@ -32,13 +32,44 @@ function createEngine(files: Record<string, string>): FakeEngine {
 }
 
 describe('create_file', () => {
+  it('без path не исполняется и объясняет модели, что повторить', async () => {
+    const { engine, store } = createEngine({ 'src/App.tsx': 'код' });
+
+    const result = await executeIdeTool('create_file', { content: 'export const x = 1;' }, engine);
+
+    expect(result).toContain('Ты вызвал create_file без path. Укажи path первым аргументом');
+    expect(store).toEqual({ 'src/App.tsx': 'код' });
+  });
+
+  it('отклоняет placeholder и слишком короткую заглушку', async () => {
+    const { engine, store } = createEngine({});
+
+    const placeholder = await executeIdeTool(
+      'create_file',
+      { path: 'src/Home.tsx', content: 'placeholder' },
+      engine,
+    );
+    const tiny = await executeIdeTool('create_file', { path: 'src/Tiny.tsx', content: 'x' }, engine);
+    const overwritten = await executeIdeTool(
+      'create_file',
+      { path: 'src/App.tsx', content: 'placeholder', overwrite: true },
+      engine,
+    );
+
+    expect(placeholder).toContain('заглушку');
+    expect(tiny).toContain('заглушку');
+    expect(overwritten).toContain('заглушку');
+    expect(store).toEqual({});
+  });
+
   it('создаёт файл, которого нет в песочнице', async () => {
     const { engine, store } = createEngine({ 'src/App.tsx': 'код' });
 
-    const result = await executeIdeTool('create_file', { path: 'src/useCount.ts', content: 'export {}' }, engine);
+    const content = 'export const value = 1;';
+    const result = await executeIdeTool('create_file', { path: 'src/useCount.ts', content }, engine);
 
     expect(result).toContain('создан');
-    expect(store['src/useCount.ts']).toBe('export {}');
+    expect(store['src/useCount.ts']).toBe(content);
   });
 
   it('не перезаписывает существующий файл и просит патч', async () => {
@@ -65,14 +96,15 @@ describe('create_file', () => {
   it('перезаписывает существующий файл только с overwrite: true', async () => {
     const { engine, store } = createEngine({ 'src/App.tsx': 'важный код' });
 
+    const content = 'новый рабочий код';
     const result = await executeIdeTool(
       'create_file',
-      { path: 'src/App.tsx', content: 'новый код', overwrite: true },
+      { path: 'src/App.tsx', content, overwrite: true },
       engine,
     );
 
     expect(result).toContain('перезаписан');
-    expect(store['src/App.tsx']).toBe('новый код');
+    expect(store['src/App.tsx']).toBe(content);
   });
 
   it('отклоняет SEARCH/REPLACE-патч в overwrite: true и не портит файл', async () => {
@@ -166,7 +198,9 @@ describe('delete_file', () => {
   it('без path и для несуществующего файла отвечает ошибкой', async () => {
     const { engine } = createEngine({ 'src/App.tsx': 'код' });
 
-    await expect(executeIdeTool('delete_file', {}, engine)).resolves.toBe('Ошибка: не указан path.');
+    await expect(executeIdeTool('delete_file', {}, engine)).resolves.toBe(
+      'Ошибка: Ты вызвал delete_file без path. Укажи path первым аргументом и повтори вызов.',
+    );
     await expect(executeIdeTool('delete_file', { path: 'src/Ghost.tsx' }, engine)).resolves.toContain(
       'не найден',
     );
@@ -194,7 +228,9 @@ describe('read_file', () => {
   it('без аргумента пути отвечает ошибкой, а не падением', async () => {
     const { engine } = createEngine({});
 
-    await expect(executeIdeTool('read_file', {}, engine)).resolves.toBe('Ошибка: не указан path.');
+    await expect(executeIdeTool('read_file', {}, engine)).resolves.toBe(
+      'Ошибка: Ты вызвал read_file без path. Укажи path первым аргументом и повтори вызов.',
+    );
   });
 
   it('называет путь, которого нет, вместо пустого ответа', async () => {
