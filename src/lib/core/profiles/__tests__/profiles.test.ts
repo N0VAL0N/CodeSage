@@ -127,9 +127,11 @@ describe('системный промпт контура', () => {
     expect(text).toContain('визуально богатым');
     expect(text).toContain('никаких выдуманных цифр');
     expect(text).toContain('Цены тарифов — контент продукта, разрешены.');
-    expect(text).toContain('Запрещены: выдуманные метрики (uptime, млн пользователей), отзывы, логотипы, названия моделей (GPT-5 и т.п.).');
+    expect(text).toContain('Запрещены: выдуманные метрики (uptime, млн пользователей), логотипы, названия моделей (GPT-5 и т.п.) и отзывы без явной просьбы пользователя.');
+    expect(text).toContain('Отзывы, таблицы и анимации можно, если пользователь попросил их явно');
     expect(text).toContain('ОДИН раз в конце этапа');
     expect(text).toContain('1–2 раза на задачу');
+    expect(text).toContain('git_status и git_commit двумя tool_calls в одном ответе');
     expect(text).toContain('Скелет проекта и граф зависимостей');
     expect(text).toContain('мёртвый код');
   });
@@ -178,8 +180,9 @@ describe('системный промпт контура', () => {
     const teacher = buildSystemInstruction(getProfile('learn_with_teacher'));
 
     expect(dev).toContain('не больше 10000 символов');
-    expect(dev).toContain('create_file с первой частью');
-    expect(dev).toContain('append_file с остальными частями');
+    expect(dev).toContain('create_file (первая часть)');
+    expect(dev).toContain('append_file (остальные части)');
+    expect(dev).toContain('overwrite: true — размер в этом режиме не ограничен');
     expect(teacher).not.toContain('append_file');
   });
 
