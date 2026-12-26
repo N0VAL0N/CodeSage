@@ -4,7 +4,11 @@ import type { CodeSageEngine } from '../../../ide/engine';
 import { getProfile } from '../../profiles';
 import type { AgentMessage } from '../history';
 import { StepState } from '../step-state';
-import { executeToolBatch, type ToolBatchOptions } from '../tool-runner';
+import {
+  executeToolBatch,
+  isParallelSafeToolCall,
+  type ToolBatchOptions,
+} from '../tool-runner';
 import type { AgentToolEvent } from '../tool-events';
 
 function createEngine(files: Record<string, string>): {
@@ -131,6 +135,108 @@ describe('executeToolBatch', () => {
     expect(outcome.loopBlocked).toBe(true);
     expect(store['src/Old.tsx']).toBe('старый код');
     expect(events.some((event) => event.name === 'loop:tool_call_loop')).toBe(true);
+  });
+
+  it('читающие вызовы и browser_snapshot выполняются параллельно', async () => {
+    let active = 0;
+    let maxActive = 0;
+    const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+    const engine = {
+      readFile: async (path: string) => {
+        active += 1;
+        maxActive = Math.max(maxActive, active);
+        await delay(15);
+        active -= 1;
+        return `код ${path}`;
+      },
+      domSnapshot: async () => {
+        active += 1;
+        maxActive = Math.max(maxActive, active);
+        await delay(15);
+        active -= 1;
+        return 'viewport: 1280×800\n[1] main';
+      },
+    } as unknown as CodeSageEngine;
+    const messages: AgentMessage[] = [];
+
+    const outcome = await executeToolBatch(
+      batch({
+        engine,
+        messages,
+        toolCalls: [
+          { id: 'c1', name: 'read_file', args: { path: 'src/App.tsx' } },
+          { id: 'c2', name: 'browser_snapshot', args: {} },
+        ],
+      }),
+    );
+
+    expect(outcome.stopped).toBe(false);
+    expect(maxActive).toBe(2);
+    expect(messages.map((message) => message.tool_call_id)).toEqual(['c1', 'c2']);
+  });
+
+  it('git_status и git_commit в одном батче идут по порядку', async () => {
+    const calls: string[] = [];
+    const engine = {
+      gitStatus: async () => {
+        calls.push('status');
+        return { exitCode: 0, output: 'M src/App.tsx' };
+      },
+      gitCommit: async (message: string) => {
+        calls.push(`commit:${message}`);
+        return { exitCode: 0, output: 'коммит создан' };
+      },
+    } as unknown as CodeSageEngine;
+    const state = new StepState();
+    const messages: AgentMessage[] = [];
+
+    const outcome = await executeToolBatch(
+      batch({
+        engine,
+        state,
+        messages,
+        toolCalls: [
+          { id: 'c1', name: 'git_status', args: {} },
+          { id: 'c2', name: 'git_commit', args: { message: 'Готово' } },
+        ],
+      }),
+    );
+
+    expect(outcome.loopBlocked).toBe(false);
+    expect(calls).toEqual(['status', 'commit:Готово']);
+    expect(state.commitCount).toBe(1);
+    expect(messages.map((message) => message.tool_call_id)).toEqual(['c1', 'c2']);
+  });
+
+  it('изменяющие вызовы не обгоняют друг друга в одном батче', async () => {
+    const { engine, store } = createEngine({});
+    const messages: AgentMessage[] = [];
+
+    await executeToolBatch(
+      batch({
+        engine,
+        messages,
+        toolCalls: [
+          { id: 'c1', name: 'create_file', args: { path: 'src/A.ts', content: 'export const a = 1;\n' } },
+          { id: 'c2', name: 'append_file', args: { path: 'src/A.ts', content: 'export const b = 2;\n' } },
+        ],
+      }),
+    );
+
+    expect(store['src/A.ts']).toBe('export const a = 1;\nexport const b = 2;\n');
+  });
+
+  it('параллелит только читающие вызовы и проверки', () => {
+    expect(isParallelSafeToolCall({ name: 'browser_snapshot', args: {} })).toBe(true);
+    expect(
+      isParallelSafeToolCall({ name: 'run_terminal_command', args: { command: 'npm run lint' } }),
+    ).toBe(true);
+    expect(
+      isParallelSafeToolCall({ name: 'run_terminal_command', args: { command: 'rm src/A.ts' } }),
+    ).toBe(false);
+    expect(
+      isParallelSafeToolCall({ name: 'create_file', args: { path: 'src/A.ts', content: 'code' } }),
+    ).toBe(false);
   });
 
   it('повтор read_file не считается петлёй: работает дедупликация', async () => {

@@ -38,7 +38,10 @@ function isToolFailure(result: string): boolean {
 
 /** Машинный аргумент ошибки для модели: что именно пришло и что делать. */
 function malformedArgumentsError(call: AgentToolCall): string {
-  const raw = call.rawArgs && call.rawArgs.trim() ? ` Прислано: ${formatToolArgsForLog(undefined, call.rawArgs, 400)}` : '';
+  const raw =
+    call.rawArgs && call.rawArgs.trim()
+      ? ` Прислано: ${formatToolArgsForLog(undefined, call.rawArgs, 400)}`
+      : '';
   return `Ошибка: аргументы вызова ${call.name} пришли неполным или невалидным JSON (${call.argumentError ?? 'не удалось разобрать'}).${raw} Повтори вызов целиком с корректным JSON-объектом.`;
 }
 
@@ -62,6 +65,164 @@ async function runTool(
   }
 
   return executeIdeTool(call.name, call.args, engine, scope);
+}
+
+const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
+  'read_file',
+  'git_status',
+  'git_log',
+  'browser_snapshot',
+  'search_code',
+  'find_symbol',
+  'get_dependency_graph',
+  'get_call_graph',
+  'get_impact_analysis',
+]);
+
+/**
+ * Терминал в этой песочнице умеет и читать, и менять ФС. Параллелить можно
+ * только заведомо читающие команды и проверки (lint/test/typecheck): они не
+ * зависят от порядка и не конфликтуют с browser_snapshot.
+ */
+function isReadOnlyTerminalCommand(command: string): boolean {
+  const trimmed = command.trim().toLowerCase();
+  if (!trimmed) return false;
+  const name = trimmed.split(/\s+/)[0];
+  if (['pwd', 'ls', 'cat', 'echo', 'npm'].includes(name)) return true;
+  return /^(?:npx\s+)?(?:tsc|eslint|vitest|jest|pytest|tsx\s+vitest)\b|^npm\s+(?:test|run\s+(?:lint|test|typecheck|check))\b/.test(
+    trimmed,
+  );
+}
+
+/** Вызов можно запускать одновременно с соседними независимыми вызовами. */
+export function isParallelSafeToolCall(call: {
+  name: string;
+  args: Record<string, unknown>;
+}): boolean {
+  if (READ_ONLY_TOOLS.has(call.name)) return true;
+  if (call.name === 'run_terminal_command') {
+    return typeof call.args.command === 'string' && isReadOnlyTerminalCommand(call.args.command);
+  }
+  return false;
+}
+
+interface PreparedCall {
+  call: AgentStreamToolCall;
+  preflightError: string | null;
+  denied: boolean;
+}
+
+interface CallOutcome {
+  call: AgentStreamToolCall;
+  path: string;
+  result: string;
+  callFailed: boolean;
+  loopBlocked: boolean;
+  oversizedLoop: boolean;
+  denied: boolean;
+  /** Инструмент реально исполнялся, а не вернул кэш/guard-сообщение. */
+  executed: boolean;
+}
+
+interface CallContext {
+  profile: ProfilePolicy;
+  engine: CodeSageEngine;
+  scope?: ToolScope;
+  state: StepState;
+  readPaths: Set<string>;
+  readCounts: Map<string, number>;
+  sequenceRepeated: boolean;
+  announceLoop: (kind: LoopKind, detail?: string) => void;
+}
+
+/**
+ * Исполняет один вызов без изменения общей истории и состояния: результат
+ * применяется в исходном порядке после того, как завершится параллельная
+ * группа. Так `messages` и `StepState` остаются детерминированными.
+ */
+async function runSingleCall(prepared: PreparedCall, ctx: CallContext): Promise<CallOutcome> {
+  const { call, preflightError, denied } = prepared;
+  const path = typeof call.args.path === 'string' ? call.args.path.trim() : '';
+  const base = {
+    call,
+    path,
+    loopBlocked: false,
+    oversizedLoop: false,
+    denied: false,
+    executed: false,
+  };
+
+  if (denied) {
+    return {
+      ...base,
+      denied: true,
+      result: `Пользователь отклонил инструмент ${call.name}. Не вызывай его снова без явной просьбы.`,
+      callFailed: false,
+    };
+  }
+
+  let result: string;
+  let callFailed = false;
+  let loopBlocked = false;
+  let oversizedLoop = false;
+  let executed = false;
+
+  if (preflightError) {
+    result = preflightError;
+    callFailed = true;
+
+    if (ctx.sequenceRepeated && call.name !== 'read_file') {
+      oversizedLoop = isFileTooLargeError(preflightError) || ctx.state.lastOversizedCall;
+      result = oversizedLoop
+        ? truncationRecoveryMessage()
+        : loopErrorText('tool_call_loop', call.name);
+      loopBlocked = true;
+      ctx.announceLoop('tool_call_loop', call.name);
+    }
+  } else if (call.name === 'read_file' && path && ctx.readPaths.has(path)) {
+    // Повторное чтение уже прочитанного файла — лишние токены и раунд.
+    result = `[read_file ${path}: файл уже прочитан в этом запуске, актуальное содержимое выше. Не читай его повторно.]`;
+  } else if (
+    call.name === 'read_file' &&
+    path &&
+    (ctx.readCounts.get(path) ?? 0) >= MAX_FILE_READS_PER_PATH
+  ) {
+    result = loopErrorText('file_read_ceiling', path);
+    callFailed = true;
+    ctx.announceLoop('file_read_ceiling', path);
+  } else if (call.name === 'git_commit' && ctx.state.commitCount >= MAX_RUN_COMMITS) {
+    result = `Ошибка: достаточно ${MAX_RUN_COMMITS} коммитов на задачу — коммить в конце этапа, а не после каждого файла.`;
+  } else if (call.name === 'start_preview' && ctx.state.previewIsCurrent()) {
+    result =
+      'Предпросмотр уже актуален: файлы не менялись с прошлой сборки. Не вызывай start_preview без новых правок.';
+  } else if (call.name === 'browser_snapshot' && ctx.state.snapshotIsCurrent()) {
+    result =
+      'Снимок DOM уже актуален: файлы не менялись с прошлого снимка. Не вызывай browser_snapshot без новых правок.';
+  } else if (ctx.sequenceRepeated && call.name !== 'read_file') {
+    // У read_file свой лимит и дедупликация: после сжатия истории файл
+    // можно перечитать один раз, это не петля.
+    oversizedLoop = ctx.state.lastOversizedCall;
+    result = oversizedLoop
+      ? truncationRecoveryMessage()
+      : loopErrorText('tool_call_loop', call.name);
+    callFailed = true;
+    loopBlocked = true;
+    ctx.announceLoop('tool_call_loop', call.name);
+  } else {
+    result = await runTool(ctx.profile, call, ctx.engine, ctx.scope);
+    executed = true;
+    callFailed = isToolFailure(result);
+
+    if (call.name === 'create_file' && result.startsWith('Успех:')) {
+      const written = path ? ctx.engine.readFileSync(path) : null;
+      if (written !== null && isPlaceholderContent(written)) {
+        result = `Ошибка: файл ${path} содержит заглушку вместо кода — шаг не выполнен. Напиши рабочий файл целиком.`;
+        callFailed = true;
+      }
+    }
+  }
+
+  return { ...base, result, callFailed, loopBlocked, oversizedLoop, executed };
 }
 
 export interface ToolBatchOptions {
@@ -92,10 +253,11 @@ export interface ToolBatchOutcome {
 }
 
 /**
- * Исполняет один батч tool_calls: проверяет аргументы и разрешения, применяет
- * guard'ы (`readPaths`, лимит чтений/коммитов, актуальность preview/snapshot),
- * обновляет `StepState` и дописывает результаты в историю. Решение о recovery
- * после батча остаётся за циклом раундов в `runner.ts`.
+ * Исполняет один батч tool_calls: сначала подтверждения и проверки, затем
+ * независимые читающие вызовы (read_file, git_status, browser_snapshot, lint/test
+ * в терминале) идут параллельно, а изменяющие — строго по порядку. Результаты
+ * применяются в исходном порядке вызовов, поэтому история и StepState
+ * детерминированы. Решение о recovery после батча остаётся за циклом в runner.ts.
  */
 export async function executeToolBatch({
   profile,
@@ -118,6 +280,7 @@ export async function executeToolBatch({
   let oversizedLoopRecovery = false;
   let oversizedInRound = false;
 
+  const preparedCalls: PreparedCall[] = [];
   for (const call of toolCalls) {
     // Неразрешённый контуром инструмент не спрашиваем у пользователя: движок
     // сам вернёт модели отказ. Подтверждение нужно только для валидных вызовов.
@@ -142,8 +305,24 @@ export async function executeToolBatch({
       return { stopped: true, loopBlocked: false, oversizedLoopRecovery: false };
     }
 
-    if (!approved) {
-      const denied = `Пользователь отклонил инструмент ${call.name}. Не вызывай его снова без явной просьбы.`;
+    preparedCalls.push({ call, preflightError, denied: !approved });
+  }
+
+  const ctx: CallContext = {
+    profile,
+    engine,
+    scope,
+    state,
+    readPaths,
+    readCounts,
+    sequenceRepeated,
+    announceLoop,
+  };
+
+  const applyOutcome = (outcome: CallOutcome) => {
+    const { call, path, result, callFailed } = outcome;
+
+    if (outcome.denied) {
       notifyTool(
         {
           kind: 'tool',
@@ -154,74 +333,22 @@ export async function executeToolBatch({
         onTool,
         onChunk,
       );
-      messages.push({ role: 'tool', tool_call_id: call.id, content: denied });
-      continue;
+      messages.push({ role: 'tool', tool_call_id: call.id, content: result });
+      return;
     }
 
-    const path = typeof call.args.path === 'string' ? call.args.path.trim() : '';
-    let result: string;
-    let callFailed = false;
-    if (preflightError) {
-      // Битый JSON, пустой path или отсутствие content: не исполняем и
-      // говорим модели точный следующий шаг. Повтор того же большого вызова
-      // получает отдельное сообщение «разбей на части», а не общий recovery.
-      result = preflightError;
-      callFailed = true;
+    if (outcome.loopBlocked) loopBlockedAny = true;
+    if (outcome.oversizedLoop) oversizedLoopRecovery = true;
 
-      if (sequenceRepeated && call.name !== 'read_file') {
-        oversizedLoopRecovery =
-          isFileTooLargeError(preflightError) || state.lastOversizedCall;
-        result = oversizedLoopRecovery
-          ? truncationRecoveryMessage()
-          : loopErrorText('tool_call_loop', call.name);
-        loopBlockedAny = true;
-        announceLoop('tool_call_loop', call.name);
-      }
-    } else if (call.name === 'read_file' && path && readPaths.has(path)) {
-      // Повторное чтение уже прочитанного файла — лишние токены и раунд.
-      result = `[read_file ${path}: файл уже прочитан в этом запуске, актуальное содержимое выше. Не читай его повторно.]`;
-    } else if (
-      call.name === 'read_file' &&
-      path &&
-      (readCounts.get(path) ?? 0) >= MAX_FILE_READS_PER_PATH
-    ) {
-      result = loopErrorText('file_read_ceiling', path);
-      callFailed = true;
-      announceLoop('file_read_ceiling', path);
-    } else if (call.name === 'git_commit' && state.commitCount >= MAX_RUN_COMMITS) {
-      result = `Ошибка: достаточно ${MAX_RUN_COMMITS} коммитов на задачу — коммить в конце этапа, а не после каждого файла.`;
-    } else if (call.name === 'start_preview' && state.previewIsCurrent()) {
-      result = 'Предпросмотр уже актуален: файлы не менялись с прошлой сборки. Не вызывай start_preview без новых правок.';
-    } else if (call.name === 'browser_snapshot' && state.snapshotIsCurrent()) {
-      result = 'Снимок DOM уже актуален: файлы не менялись с прошлого снимка. Не вызывай browser_snapshot без новых правок.';
-    } else if (sequenceRepeated && call.name !== 'read_file') {
-      // У read_file свой лимит и дедупликация: после сжатия истории файл
-      // можно перечитать один раз, это не петля.
-      oversizedLoopRecovery = state.lastOversizedCall;
-      result = oversizedLoopRecovery
-        ? truncationRecoveryMessage()
-        : loopErrorText('tool_call_loop', call.name);
-      callFailed = true;
-      loopBlockedAny = true;
-      announceLoop('tool_call_loop', call.name);
-    } else {
-      result = await runTool(profile, call, engine, scope);
-      callFailed = isToolFailure(result);
-
+    if (outcome.executed) {
       if (call.name === 'read_file' && path && !callFailed) {
         batchReadPaths.push(path);
         readCounts.set(path, (readCounts.get(path) ?? 0) + 1);
       }
 
       if (call.name === 'create_file' && result.startsWith('Успех:')) {
-        const written = path ? engine.readFileSync(path) : null;
-        if (written !== null && isPlaceholderContent(written)) {
-          result = `Ошибка: файл ${path} содержит заглушку вместо кода — шаг не выполнен. Напиши рабочий файл целиком.`;
-          callFailed = true;
-        } else {
-          if (path) readPaths.delete(path);
-          state.recordProductiveMutation();
-        }
+        if (path) readPaths.delete(path);
+        state.recordProductiveMutation();
       }
 
       if (call.name === 'append_file' && result.startsWith('Успех:')) {
@@ -247,11 +374,7 @@ export async function executeToolBatch({
         state.recordPreview();
       }
 
-      if (
-        call.name === 'browser_snapshot' &&
-        result.length > 0 &&
-        !result.startsWith('Ошибка')
-      ) {
+      if (call.name === 'browser_snapshot' && result.length > 0 && !result.startsWith('Ошибка')) {
         state.recordSnapshot();
       }
     }
@@ -271,6 +394,37 @@ export async function executeToolBatch({
       onChunk,
     );
     messages.push({ role: 'tool', tool_call_id: call.id, content: result });
+  };
+
+  let index = 0;
+  while (index < preparedCalls.length) {
+    if (signal?.aborted) {
+      return { stopped: true, loopBlocked: loopBlockedAny, oversizedLoopRecovery };
+    }
+
+    const current = preparedCalls[index];
+    if (!current.denied && isParallelSafeToolCall(current.call)) {
+      const group: PreparedCall[] = [current];
+      let next = index + 1;
+      while (
+        next < preparedCalls.length &&
+        !preparedCalls[next].denied &&
+        isParallelSafeToolCall(preparedCalls[next].call)
+      ) {
+        group.push(preparedCalls[next]);
+        next += 1;
+      }
+
+      if (group.length > 1) {
+        const outcomes = await Promise.all(group.map((item) => runSingleCall(item, ctx)));
+        for (const outcome of outcomes) applyOutcome(outcome);
+        index = next;
+        continue;
+      }
+    }
+
+    applyOutcome(await runSingleCall(current, ctx));
+    index += 1;
   }
 
   state.lastOversizedCall = oversizedInRound;
@@ -281,5 +435,7 @@ export async function executeToolBatch({
 
   return { stopped: false, loopBlocked: loopBlockedAny, oversizedLoopRecovery };
 }
+
+
 
 
