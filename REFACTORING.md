@@ -66,6 +66,12 @@
 
 | Идея | Что взять | Приоритет | Когда делать |
 |---|---|---|---|
+| `deepseek-bridge` | KV-кэш `reasoning_content` по `sessionId + callId`; патч missing-полей до отправки; fallback `thinking: disabled` уже есть | 2 | после стабилизации текущих фиксов |
+| `deepseek-multi-agent-plugin` | ContextPolicy уже в `history.ts`; вынести в настройки сессии/контура, если понадобится | 2 | вместе с рефакторингом истории |
+| `Reasonix` cache-first | три региона: immutable prefix, append-only log, volatile scratch; проверить, что динамика не попадает в префикс | 2 | при следующем замере cache hit |
+| `deepseek-team` субагенты | изолированные воркеры, read-only по умолчанию, FIFO-очередь, отдельный ключ, координатор коммитит | 3 | только после распила runner/исполнителя |
+| `cn-models-mcp` | `consult_agent` при stagnation: второй opinion (DeepSeek/Kimi/GLM/Qwen) + сравнение цены | 3 | после появления бюджета на второй вызов |
+| Технический долг | top-up credit endpoint, миграция legacy `pro → standard`, изоляция `node:vm`, гостевая квота по IP, Neon → Timeweb, `vitest.config.mts` `__dirname → import.meta.dirname` | 2–3 | отдельными задачами |
 
 ## 3. Целевая архитектура (куда распиливать)
 
@@ -139,10 +145,3 @@
    `npm run build`.
 7. **Не тащить сторонние плагины целиком** (pi-loop-police, deepseek-bridge,
    multi-agent): переносить только логику, нативно под SSE/типы CodeSage.
-
-| `deepseek-bridge` | KV-кэш `reasoning_content` по `sessionId + callId`; патч missing-полей до отправки; fallback `thinking: disabled` уже есть | 2 | после стабилизации текущих фиксов |
-| `deepseek-multi-agent-plugin` | ContextPolicy уже в `history.ts`; вынести в настройки сессии/контура, если понадобится | 2 | вместе с рефакторингом истории |
-| `Reasonix` cache-first | три региона: immutable prefix, append-only log, volatile scratch; проверить, что динамика не попадает в префикс | 2 | при следующем замере cache hit |
-| `deepseek-team` субагенты | изолированные воркеры, read-only по умолчанию, FIFO-очередь, отдельный ключ, координатор коммитит | 3 | только после распила runner/исполнителя |
-| `cn-models-mcp` | `consult_agent` при stagnation: второй opinion (DeepSeek/Kimi/GLM/Qwen) + сравнение цены | 3 | после появления бюджета на второй вызов |
-| Технический долг | top-up credit endpoint, миграция legacy `pro → standard`, изоляция `node:vm`, гостевая квота по IP, Neon → Timeweb, `vitest.config.mts` `__dirname → import.meta.dirname` | 2–3 | отдельными задачами |

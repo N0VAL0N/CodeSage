@@ -1,7 +1,7 @@
 # CodeSage — план работ
 
 > Живой документ. Работаем **блоками**: блок → гейт → коммит → отметка здесь → следующий.
-> Что уже сделано и когда — в README («Обновления») и журнале §6. Здесь — то, что впереди, и правила игры.
+> Что уже сделано и когда — в [`story.md`](./story.md) и журнале §6. Здесь — то, что впереди, и правила игры.
 
 ## 1. Как работаем
 
@@ -17,11 +17,11 @@
 
 ## 2. Текущее состояние
 
-**Стек:** Next.js 16.5.1 (App Router, Turbopack, React 19.3), Tailwind v4, shadcn `base-vega` на `@base-ui/react`, `lucide-react`, Drizzle ORM + Neon (`neon-http`), Vitest. Тестов — 95 файлов / 703.
+**Стек:** Next.js 16.5.1 (App Router, Turbopack, React 19.3), Tailwind v4, shadcn `base-vega` на `@base-ui/react`, `lucide-react`, Drizzle ORM + Neon (`neon-http`), Vitest. Тестов — 96 файлов / 714.
 
 **Работает:**
-- [x] Маркетинг: `/`, `/how-it-works`, `/security`, `/pricing`, `/business` — полный RU-контент.
-- [x] Приложение: `/home` (проекты, классы, аккаунт), `/projects` (список проектов), `/project` (воркспейс: полный из трёх панелей или минималистичный `MinimalWorkspace`), `/project/new`, `/classes` (список групп), `/classes/[id]` (обзор, роли, 3 последних задания), `/classes/[id]/dashboard` (дашборд преподавателя), `/classes/[id]/assignments`, `/classes/[id]/assignments/new`, `/classes/[id]/reports`, `/profile`, `/settings`, `/app` (маршрут), `/tasks[/id][/solve]`, `/tasks/generated/[id]/solve`.
+- [x] Маркетинг: `/`, `/how-it-works`, `/security`, `/pricing`, `/business`, `/landing` (вариант landing-v2 со своим `StyleSwitch`) — полный RU-контент; переключатель светлой/тёмной темы (`ThemeToggle`) в обеих шапках, палитра `lp-*` следует теме.
+- [x] Приложение: `/home` (проекты, классы, аккаунт), `/projects` (список проектов), `/project` (воркспейс: полный из трёх панелей или минималистичный `MinimalWorkspace`), `/project/new`, `/classes` (список групп), `/classes/[id]` (карточка класса с ролью, кодом приглашения и копированием, вкладка «Дашборд», быстрые действия), `/classes/[id]/dashboard` (дашборд преподавателя), `/classes/[id]/assignments`, `/classes/[id]/assignments/new`, `/classes/[id]/reports`, `/profile` (аккаунт, тарифы и квоты, ключ вуза), `/settings`, `/app` (маршрут с `CurriculumRoute`), `/tasks[/id][/solve]` (каталог с поиском и фильтрами), `/tasks/generated/[id]/solve`, `/support` (бот поддержки).
 - [x] Вход: `/login`, `/register`, серверные сессии `sessions`, `users.password_hash` / `users.plan`, активация ключа вуза из аккаунта.
 - [x] Агент: инструменты (`read_file`, `search_code`, `create_file`, `append_file`, `delete_file` в `dev_solo`, терминал, git, предпросмотр, `find_symbol`, графовые `get_dependency_graph` / `get_call_graph` / `get_impact_analysis`), два контура как данные («Разработка» и «Наставник»), диффы «Применить / Отклонить» / живое применение по потоку, настройки автономности `agent-settings` с подтверждением команд и изменяющих инструментов, автономный режим (все шаги общего плана за один запуск, только `dev_solo`), DOM-агент (план-harness). Большие файлы пишутся частями до 10 000 символов (`create_file` → `append_file`), обрыв вывода (`truncated`/`incomplete`) не исполняется, лишний reasoning обрывается, повтор после ошибки не уходит в ложный `tool_call_loop`, состояние шага — `StepState`. SEARCH/REPLACE без жёсткого лимита строк (рекомендация 1–10 в промпте, точное/нестрогое совпадение как у Cline), `create_file` с `overwrite: true`.
 - [x] Стрим агента: SSE `/api/agent/chat` (`stream: true`), первый токен сразу, «Стоп» и «Повторить», tool calls собираются из дельт; квота списывается один раз по `usage`.
@@ -43,6 +43,7 @@
 - [x] Лицензионный аудит: `npm run licenses:check` (920 пакетов, 0 GPL/AGPL/SSPL/BUSL/NC), политика — `LICENSES.md`.
 - [x] Индекс символов: tree-sitter + `find_symbol` с кэшем по содержимому; режим задания в агенте — только файлы задания, без терминала и коммитов, анти-оффтоп и анти-инъекции, без списания токенов.
 - [x] Генератор личных задач: модалка на `/tasks` (Junior/Middle/Senior, JavaScript/TypeScript/React), доступ на тарифах Pro/Team (`canGenerateTasks`; `/api/tasks/quota` отдаёт `unlimited`, старый Generator — алиас Team), браузерный прогон тестов, открытие в песочнице с меню наставника. Дневного счётчика задач нет: доступ решает тариф.
+- [x] Бэклог 26.12: тарифы внутри аккаунта (`PlanPanel` в `/profile#plans`, без перехода на лендинг), тема на лендинге, переработка «Маршрута» (`CurriculumRoute`) и «Задач» (`TaskCatalog`), доведённые «Классы», XP за решённые задачи и честный стрик в `mergeProgress`, бот поддержки (`/support` + `/api/support/chat`: FAQ → LLM под общей квотой), README под мультитул и `story.md`.
 
 **Чего нет:** push в git, MCP, оплаты (СБП), CI, `fileGate`/WebContainers, компиляции SCSS/SASS/LESS/MD и нативных тулчейнов (Rust/C++/C#), Monaco DiffEditor в карточках/истории и панели проблем esbuild (доделать блок 29).
 
@@ -85,7 +86,7 @@
 ### Приоритет 0 — починить до релиза
 
 - [x] **SEARCH/REPLACE без жёсткого лимита.** Рекомендация 1–10 строк в промпте, точное/нестрогое по отступам совпадение (как у Cline), `create_file` с `overwrite: true` для перезаписи целиком. Жёсткий лимит 20 строк и `search_too_large` удалены.
-- [~] **Расход токенов агента.** Ручной прогон 25.12 на том же сайте: токенов ≈ в 5 раз меньше; точки роста остались, продолжаем завтра.
+- [~] **Расход токенов агента.** Ручной прогон 25.12 на том же сайте: токенов ≈ в 5 раз меньше; отдельный замер после правок 26.12 — при следующем прогоне.
 - [x] **ZIP-выгрузка в меню «Файл»** (`fflate`, MIT, без `.env`/`.git`/`node_modules`) + починить «Записать в папку» (FSA: picker из жеста, если handle ещё нет).
 - [x] **Preview fullscreen** в минималистичном режиме (модалка поверх, Escape закрывает).
 - [x] **Автономный режим + кнопка «План»** в `MinimalWorkspace`.
@@ -200,7 +201,7 @@ commercial-safe: `npm run licenses:check` падает только на GPL/AGP
 | 18. Обратная связь по демо | закрыт | `fe04bca` | отчёт вместо исключения, `create_file` без перезаписи, промпт наставника, меню как в VS Code |
 | A–C. Чат агента, план, прогресс в БД | закрыт | — | общие `ChatMessages`/`ChatComposer`, канвас плана + `planDigest`, `learning_progress` + `/api/progress` |
 | 13.12. Generator, профиль, классы, отчёты, mobile DOM | закрыт | — | тариф `generator`, `PATCH /api/auth/me`, `/classes/[id]` и `/reports`, `409 locked`, viewport 390×844 |
-| D. Визуал главной и `/pricing` | в работе | — | главная, `/projects`, `/profile`, `/settings`, `/classes`, тема готовы; `/pricing` с цифрами — последним |
+| D. Визуал главной и `/pricing` | закрыт | — | главная, `/projects`, `/profile`, `/settings`, `/classes`, `/pricing`; тема на лендинге (`ThemeToggle`) и тарифы в аккаунте (`PlanPanel`) |
 | 25. Задания класса (MVP) | закрыт | — | стартовые файлы, скрытые тесты, сдачи, полный отчёт; тесты исполняются на сервере (`esbuild-wasm` + `node:vm`), провал — 422; помощник преподавателя |
 | 25b. Генератор задач для практики | закрыт | — | `/tasks` + модалка сложности/стека, доступ на тарифе Generator, браузерный `esbuild-wasm`, задача в localStorage |
 | 20. Индекс символов | закрыт | — | tree-sitter + `find_symbol`, кэш по содержимому, тест на 1k символов < 100 мс |
@@ -231,6 +232,7 @@ commercial-safe: `npm run licenses:check` падает только на GPL/AGP
 | Ручной прогон: расход токенов | наблюдение | — | тот же сайт, что в первом тесте (не хуже): токенов ≈ в 5 раз меньше; есть что улучшать — продолжаем завтра |
 | Визуал генерируемого UI | закрыт | — | `VISUAL_DESIGN_GUIDE` в промпте разработки, `STARTER_STYLES` и шаблон «Лендинг», follow-up «Усилить визуал», шаги дизайна в планировщике |
 | Вывод агента в чате | закрыт | — | markdown-таблицы с выравниванием, кнопка копирования кода, читаемые «Размышления и шаги» с шевроном и «+» на кнопках-рекомендациях |
+| Бэклог 26.12: тарифы, тема, маршрут, задачи, классы, XP, поддержка, README + `story.md` | закрыт | — | `PlanPanel`, `ThemeToggle` + `lp-*` переменные, `CurriculumRoute`, `TaskCatalog`, `ClassDetail`/`AssignmentList`, `TASK_XP` + `mergeProgress`, `/support` + `/api/support/chat`, документы вычищены под факт |
 
 
 ## 7. Идеи CodeSage (всё, что обсуждали)

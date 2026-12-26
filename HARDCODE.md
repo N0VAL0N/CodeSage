@@ -16,6 +16,8 @@
 | `src/lib/core/agent/tool-args.ts` | `MIN_FILE_CONTENT_CHARS = 10`, `MAX_FILE_CHUNK_CHARS = 10 000` | константа модуля | `create_file`/`append_file` не принимают заглушку и файл больше 10 000 символов за один вызов — большой файл делится на части |
 | `src/lib/core/agent/loop-guard.ts` | suffix 80/100 символов, semantic 3 повтора (абзац ≥ 40), stagnation 4 хода / 0.85, проверка стрима каждые 50 символов, чтений файла ≤ 20, recovery ≤ 2 | константы модуля | детекторы петель и защита от бесконечных повторов |
 | `src/lib/core/llm/client.ts` | `DEFAULT_AGENT_MAX_TOKENS = 8 000` | env `AGENT_MAX_TOKENS` | лимит вывода одного раунда агента; `finish_reason: length` считается обрывом, а не валидным tool_call |
+| `src/lib/support/knowledge.ts` | `SUPPORT_MAX_MESSAGES = 6`, `SUPPORT_MAX_MESSAGE_CHARS = 2 000` | константы модуля | история и длина реплики чата поддержки; FAQ и системный промпт берут цифры из `catalog.ts`/`budget.ts` |
+| `src/app/api/support/chat/route.ts` | `SUPPORT_RATE_LIMIT` (20/мин), `SUPPORT_MAX_TOKENS` (800), `temperature: 0.2`, `thinking: disabled` | env `SUPPORT_RATE_LIMIT`, `SUPPORT_MAX_TOKENS` | бот поддержки: лимит и ответ модели; FAQ отвечает без токенов |
 | `src/lib/ide/browser/protocol.ts` | `MAX_PLAN_STEPS = 8`, `SNAPSHOT_MAX_CHARS = 1 400`, `STEP_MAX_CHARS = 160`, `SNAPSHOT_MAX_NODES = 400`, mobile 390×844 | константы модуля | экономика DOM-агента |
 | `src/app/api/agent/browser/route.ts` | `PLAN_MAX_TOKENS = 700`, `REPORT_MAX_TOKENS = 400`, `MAX_LOG_LINES = 12` | константы роута | лимиты двух вызовов DOM-агента |
 | `src/lib/core/agent/planner.ts` | шаги/ветки плана — структура, лимит раундов отсутствует | — | план как данные |
@@ -35,6 +37,7 @@
 | `/api/agent/browser` | `BROWSER_AGENT_RATE_LIMIT` | 12 |
 | `/api/mentor/chat` | `MENTOR_CHAT_RATE_LIMIT` | 30 |
 | `/api/lessons/generate` | `LESSONS_RATE_LIMIT` | 10 |
+| `/api/support/chat` | `SUPPORT_RATE_LIMIT` | 20 |
 | `/api/auth/{login,register,me}` | `AUTH_RATE_LIMIT` | 10 |
 | `/api/classes/**`, `/api/assignments/**` | `CLASSES_RATE_LIMIT` | 30 |
 | `/api/progress` | `PROGRESS_RATE_LIMIT` | 60 |
@@ -68,7 +71,8 @@
 | `src/components/workspace/EditorPane.tsx` | `PERSIST_DELAY_MS = 800` | дебаунс снимка |
 | `src/components/workspace/PreviewPane.tsx` | mobile 390×844 (из `protocol.ts`), полноэкранный режим — портал `fixed inset-0 h-dvh` | предпросмотр |
 | `src/components/project/ProjectSessionView.tsx` | дебаунс обновления скелета 1 500 мс | панель скелета, не cachePrefix |
-| `src/components/classes/ClassesPanel.tsx` | `COPY_FEEDBACK_MS = 1500` | подпись «Скопирован» у кода приглашения |
+| `src/components/classes/ClassesPanel.tsx`, `ClassDetail.tsx` | `COPY_FEEDBACK_MS = 1500` | подпись «Скопирован» у кода приглашения |
+| `src/content/tasks/index.ts` | `TASK_XP`: critical 40, major 30, minor 20 | XP за решённую задачу каталога; ключ прогресса `task:<id>` |
 | `src/lib/classes/assignment-logic.ts` | 20 файлов, 40 000 символов/файл, 200 000 всего, 10 тестов, 4 000 символов/тест | задания класса |
 | `src/lib/classes/test-results.ts` | 40 запросов, 120 событий, 4 000 текста, 800 сообщение | отчёт сдачи |
 | `src/lib/server/hidden-tests.ts` | 1 000 мс тест, 1 500 мс модуль, 6 000 мс сдача, 200 экспортов | `node:vm` |
