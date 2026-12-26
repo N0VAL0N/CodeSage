@@ -33,6 +33,7 @@ const CODE_TASK =
   /(функц|api|класс|компонент|логик|баг|ошибк|refactor|рефактор|алгоритм|скрипт|валидац)/i;
 const HAS_TESTS = /(\bjest\b|\bvitest\b|\bpytest\b|describe\s*\(|\bit\s*\(|\btest\s*\()/i;
 const HAS_ERROR_HANDLING = /(try\s*\{|catch\s*\(|error|ошибк)/i;
+const HAS_VISUAL_POLISH = /(linear-gradient|radial-gradient|backdrop-filter|@keyframes)/i;
 
 export function buildFollowUpSuggestions({
   request,
@@ -50,6 +51,13 @@ export function buildFollowUpSuggestions({
   };
 
   if (UI_TASK.test(haystack)) {
+    if (!HAS_VISUAL_POLISH.test(haystack)) {
+      add({
+        label: 'Усилить визуал',
+        prompt:
+          'Усиль визуал страницы: градиентный hero, мягкое свечение и тени, выразительная типографика, аккуратные hover-состояния и адаптивность. Сохрани существующую вёрстку и честные тексты без выдуманных фактов.',
+      });
+    }
     if (!HAS_REVIEWS.test(haystack)) {
       add({
         label: 'Добавить отзывы',
