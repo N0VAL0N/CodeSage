@@ -6,7 +6,7 @@ import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react
 
 import { PlanPanel } from "@/components/app/PlanPanel";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { budgetPlanFromDb, canGenerateTasks, planLabel } from "@/lib/billing/plan";
+import { budgetPlanFromDb, budgetPlanFromLicense, canGenerateTasks, planLabel } from "@/lib/billing/plan";
 import {
   fetchMe,
   invalidateMe,
@@ -120,7 +120,7 @@ export function ProfilePanel() {
 
       setCode("");
       setNotice(
-        `Ключ активирован: тариф ${data.plan ?? "student"}` +
+        `Ключ активирован: тариф ${data.plan ? planLabel(budgetPlanFromLicense(data.plan)) : "Standard"}` +
           (data.validUntil ? ` до ${new Date(data.validUntil).toLocaleDateString("ru-RU")}` : "") +
           (typeof data.seatsLeft === "number" ? `. Мест осталось: ${data.seatsLeft}.` : "."),
       );
@@ -375,10 +375,11 @@ export function ProfilePanel() {
       </section>
 
       <section className={CARD}>
-        <p className="text-sm font-medium">Ключ вуза или школы</p>
+        <p className="text-sm font-medium">Ключ вуза, школы или токен тестировщика</p>
         <p className="mt-1 text-sm leading-6 text-muted-foreground">
-          Активация привязывает ключ к аккаунту и поднимает тариф. Ключ одноразовый — не передавайте
-          его другим.
+          Активация привязывает ключ к аккаунту и поднимает тариф. Ключ вуза одноразовый — не
+          передавайте его другим. Токен тестировщика включает тариф «Тестировщик» и не тратится:
+          его выдаёт команда CodeSage.
         </p>
 
         {me.user ? (
@@ -390,7 +391,7 @@ export function ProfilePanel() {
               id="activation-code"
               value={code}
               onChange={(event) => setCode(event.target.value)}
-              placeholder="CODESAGE-UNI-8F2A-99X"
+              placeholder="CODESAGE-UNI-8F2A-99X или токен тестировщика"
               autoComplete="off"
               spellCheck={false}
               className={`${FIELD} font-mono uppercase sm:flex-1`}

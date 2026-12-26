@@ -54,7 +54,9 @@
   Standard — 2M, Pro — 8M, Team — 30M на команду из 5 человек (гостю 300k по IP). В квоту идут
   только «новые» токены (промахи кэша + ответ модели), попадания в кэш — нет. Тарифы: Standard
   690 ₽/мес, Pro 1990 ₽/мес, Team 6990 ₽/мес; при 80% появляется мягкое предупреждение, при
-  100% — докупка +2M за 299 ₽ или переход выше. Цифры живут в env и `src/lib/billing/catalog.ts`.
+  100% — докупка +2M за 299 ₽ или переход выше. Отдельно есть тариф **«Тестировщик»** (30M в
+  неделю, генерация задач включена): он не продаётся, а открывается в профиле токеном из env
+  `CODESAGE_TESTER_TOKENS`. Цифры живут в env и `src/lib/billing/catalog.ts`.
 - **Аккаунты и классы** — вход по почте и паролю, серверные сессии в Postgres (`sessions`),
   преподаватель создаёт класс и раздаёт код (страница класса: роль, участники, копирование кода,
   дашборд/отчёты/конструктор, статусы сдач цветными плашками), студент входит по коду. Ключ вуза
@@ -62,7 +64,8 @@
   попыток в отчёте, сигналы анти-чита (время, вставки, копирования), экспорт CSV/JSON.
 - **Тарифы внутри аккаунта.** `/profile#plans` показывает текущий тариф, все планы с ценами и
   квотами из `catalog.ts`, недельную и месячную ёмкость и докупку +2M за 299 ₽ — без перехода
-  на маркетинговый лендинг. «Тарифы и квоты» в сайдбаре ведут туда же.
+  на маркетинговый лендинг. «Тарифы и квоты» в сайдбаре ведут туда же. Там же блок активации:
+  ключ вуза/школы или токен тестировщика (`POST /api/billing/activate`).
 - **Маршрут и задачи.** `/app` — прогресс по юнитам и шагам: статусы «закрыт / следующий /
   впереди», тип, проверка и XP; шаги-чтение закрываются кнопкой, шаги с тестами уводят в
   воркспейс. `/tasks` — каталог с поиском и фильтрами по теме и важности; решённая задача
@@ -95,7 +98,9 @@ npm run dev                  # http://localhost:3000
 |---|---|---|
 | `DEEPSEEK_API_KEY` | LLM-роуты (`/api/agent/chat`, `/api/mentor/chat`, `/api/agent/plan`, `/api/lessons/generate`, `/api/support/chat`) | роут отвечает понятной ошибкой |
 | `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` (или `KV_REST_API_URL` + `KV_REST_API_TOKEN`) | история чата, факты памяти, общий rate limit и недельная квота (`INCRBY`) | память, лимиты и квота живут на инстанс, в лог идёт предупреждение |
-| `FREE_WEEKLY_TOKENS`, `STANDARD_WEEKLY_TOKENS`, `PRO_WEEKLY_TOKENS`, `TEAM_WEEKLY_TOKENS` | недельная квота токенов агента и наставника (Free 300k, Standard 2M, Pro 8M, Team 30M) | значения по умолчанию |
+| `FREE_WEEKLY_TOKENS`, `STANDARD_WEEKLY_TOKENS`, `PRO_WEEKLY_TOKENS`, `TEAM_WEEKLY_TOKENS`, `TESTER_WEEKLY_TOKENS` | недельная квота токенов агента и наставника (Free 300k, Standard 2M, Pro 8M, Team 30M, «Тестировщик» 30M на аккаунт) | значения по умолчанию |
+| `CODESAGE_TESTER_TOKENS` | токены тарифа «Тестировщик» через запятую: вводятся в `/profile` → «Активировать» и ставят `users.plan='tester'` (генерация задач и все возможности включены) | токен отклоняется как неизвестный ключ |
+| `UNLIMITED_WEEKLY_TOKENS`, `CODESAGE_UNLIMITED_USERS` | внутренний безлимит: технический потолок недельной квоты (1B) и список id/почт через запятую, которым тариф подменяется на каждый запрос | безлимит выключен, потолок 1 000 000 000 |
 | `AGENT_MAX_TOKENS` | лимит вывода одного раунда агента (8000) | 8000 |
 | `AGENT_CHAT_RATE_LIMIT`, `MENTOR_CHAT_RATE_LIMIT`, `AGENT_HISTORY_RATE_LIMIT`, `BROWSER_AGENT_RATE_LIMIT`, `AGENT_PLAN_RATE_LIMIT` | лимиты запросов в минуту (20 / 30 / 60 / 12 / 10) | значения по умолчанию |
 | `LESSONS_RATE_LIMIT`, `SUPPORT_RATE_LIMIT` | генерация черновиков заданий и чат поддержки в минуту (10 / 20) | значения по умолчанию |
@@ -109,12 +114,12 @@ npm run dev                  # http://localhost:3000
 | Команда | Что делает |
 |---|---|
 | `npm run dev` / `npm run build` / `npm run start` | обычный цикл Next.js (wasm синхронизируется в `predev`/`prebuild`) |
-| `npm test` / `npm run test:watch` | Vitest: сейчас **96 файлов / 714 тестов** |
+| `npm test` / `npm run test:watch` | Vitest: сейчас **97 файлов / 722 теста** |
 | `npm run lint` | ESLint |
 | `npm run licenses:check` | аудит лицензий зависимостей (коммерческая совместимость) |
 | `npm run test:cache` | проверка кэш-префиксов промптов |
 | `npm run db:push` / `npm run db:studio` | миграции и студия Drizzle (читают `.env.local`) |
-| `npm run keys:generate -- "<ВУЗ>" <мест> [plan]` | генерация лицензионных ключей (`student_pro` → Standard, `pro` → Pro, `team` → Team; старые `generator`-алиасы дают Team) |
+| `npm run keys:generate -- "<ВУЗ>" <мест> [plan]` | генерация лицензионных ключей (`student_pro` → Standard, `pro` → Pro, `team` → Team, `tester` → «Тестировщик»; старые `generator`-алиасы дают Team) |
 
 Гейт перед любым коммитом: `npx tsc --noEmit` → `npm run lint` → `npm test` → `npm run build`.
 

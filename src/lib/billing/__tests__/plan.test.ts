@@ -5,6 +5,7 @@ import {
   budgetPlanFromLicense,
   canGenerateTasks,
   isUnlimitedIdentity,
+  planLabel,
 } from '../plan';
 
 describe('budgetPlanFromLicense', () => {
@@ -31,6 +32,13 @@ describe('budgetPlanFromLicense', () => {
     expect(budgetPlanFromLicense('unlimited')).toBe('unlimited');
     expect(budgetPlanFromDb('unlimited')).toBe('unlimited');
   });
+
+  it('тариф тестировщика распознаётся из ключа и из БД', () => {
+    expect(budgetPlanFromLicense('tester')).toBe('tester');
+    expect(budgetPlanFromLicense(' TESTER ')).toBe('tester');
+    expect(budgetPlanFromDb('tester')).toBe('tester');
+    expect(budgetPlanFromDb('Tester')).toBe('free');
+  });
 });
 
 describe('budgetPlanFromDb', () => {
@@ -50,9 +58,21 @@ describe('canGenerateTasks', () => {
   it('личная генерация включена в Pro и Team', () => {
     expect(canGenerateTasks('pro')).toBe(true);
     expect(canGenerateTasks('team')).toBe(true);
+    expect(canGenerateTasks('tester')).toBe(true);
     expect(canGenerateTasks('unlimited')).toBe(true);
     expect(canGenerateTasks('standard')).toBe(false);
     expect(canGenerateTasks('free')).toBe(false);
+  });
+});
+
+describe('planLabel', () => {
+  it('подписывает «Тестировщика» и остальные тарифы', () => {
+    expect(planLabel('tester')).toBe('Тестировщик');
+    expect(planLabel('unlimited')).toBe('Безлимит');
+    expect(planLabel('team')).toBe('Team');
+    expect(planLabel('pro')).toBe('Pro');
+    expect(planLabel('standard')).toBe('Standard');
+    expect(planLabel('free')).toBe('Free');
   });
 });
 

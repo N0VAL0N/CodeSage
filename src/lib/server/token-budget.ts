@@ -2,6 +2,7 @@ import { TOKEN_TOP_UP } from '../billing/catalog';
 import {
   BUDGET_TTL_SEC,
   DEFAULT_BUDGET_LIMITS,
+  TESTER_WEEKLY_TOKENS,
   UNLIMITED_WEEKLY_TOKENS,
   budgetState,
   compactTokens,
@@ -26,9 +27,10 @@ import { getKv, type KvStore } from './kv';
  * отказы ведут себя одинаково.
  *
  * Лимиты читаются из env (`FREE_WEEKLY_TOKENS`, `STANDARD_WEEKLY_TOKENS`,
- * `PRO_WEEKLY_TOKENS`, `TEAM_WEEKLY_TOKENS`), чтобы менять экономику без
- * выкладки. Ключ: `user:<id>` для вошедших, `ip:<адрес>` для гостей. Тариф
- * берётся из `users.plan`, то есть «сколько кому дано» решает БД, а не клиент.
+ * `PRO_WEEKLY_TOKENS`, `TEAM_WEEKLY_TOKENS`, `TESTER_WEEKLY_TOKENS`), чтобы
+ * менять экономику без выкладки. Ключ: `user:<id>` для вошедших, `ip:<адрес>`
+ * для гостей. Тариф берётся из `users.plan`, то есть «сколько кому дано» решает
+ * БД, а не клиент.
  */
 
 /** План по умолчанию: пока нет входа, все — гости. */
@@ -41,6 +43,7 @@ export function planLimits(): BudgetLimits {
     standard: readLimit('STANDARD_WEEKLY_TOKENS', DEFAULT_BUDGET_LIMITS.standard),
     pro: readLimit('PRO_WEEKLY_TOKENS', DEFAULT_BUDGET_LIMITS.pro),
     team: readLimit('TEAM_WEEKLY_TOKENS', DEFAULT_BUDGET_LIMITS.team),
+    tester: readLimit('TESTER_WEEKLY_TOKENS', DEFAULT_BUDGET_LIMITS.tester),
     unlimited: readLimit(
       'UNLIMITED_WEEKLY_TOKENS',
       DEFAULT_BUDGET_LIMITS.unlimited ?? UNLIMITED_WEEKLY_TOKENS,
@@ -76,13 +79,18 @@ export interface BudgetOptions {
   limits?: BudgetLimits;
 }
 
+/** Запасной лимит, если тестовый набор `limits` не назвал тариф. */
+function fallbackLimit(plan: BudgetPlan): number {
+  if (plan === 'unlimited') return DEFAULT_BUDGET_LIMITS.unlimited ?? UNLIMITED_WEEKLY_TOKENS;
+  if (plan === 'tester') return DEFAULT_BUDGET_LIMITS.tester ?? TESTER_WEEKLY_TOKENS;
+  return 0;
+}
+
 function resolve(options: BudgetOptions) {
   const plan = options.plan ?? DEFAULT_PLAN;
   const now = options.now ?? Date.now();
   const store = options.store ?? getKv();
-  const limit =
-    (options.limits ?? planLimits())[plan] ??
-    (plan === 'unlimited' ? DEFAULT_BUDGET_LIMITS.unlimited ?? UNLIMITED_WEEKLY_TOKENS : 0);
+  const limit = (options.limits ?? planLimits())[plan] ?? fallbackLimit(plan);
 
   return { plan, now, store, limit };
 }

@@ -108,3 +108,33 @@ export async function activateLicenseKey(userId: string, keyCode: string): Promi
     quotaPlan,
   };
 }
+
+/** Результат активации токена «Тестировщика»: без срока и без мест. */
+export interface TesterActivationResult {
+  plan: "tester";
+  quotaPlan: BudgetPlan;
+}
+
+/**
+ * Включает тариф «Тестировщик» аккаунту, который ввёл токен из env
+ * `CODESAGE_TESTER_TOKENS` (проверку токена делает роут `isTesterToken`).
+ *
+ * В отличие от ключа вуза токен не одноразовый и ничего не «съедает»: он
+ * просто поднимает `users.plan` до `tester`. Повторный ввод идемпотентен,
+ * срок действия тарифа не ограничен — снять его можно только сменой тарифа в
+ * БД.
+ */
+export async function activateTesterToken(userId: string): Promise<TesterActivationResult> {
+  const db = getDb();
+  const [updated] = await db
+    .update(users)
+    .set({ plan: "tester" })
+    .where(eq(users.id, userId))
+    .returning({ id: users.id });
+
+  if (!updated) {
+    throw new LicenseError("not_found", "Аккаунт не найден.");
+  }
+
+  return { plan: "tester", quotaPlan: "tester" };
+}

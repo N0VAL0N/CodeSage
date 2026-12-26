@@ -16,17 +16,21 @@
  */
 
 /**
- * Тарифы квоты: Free, Standard (бывший Pro), Pro (новый верхний) и Team
- * (бывший Generator). Ключи совпадают с `users.plan` в БД; старые значения
- * (`generator` и т.п.) переводятся в `src/lib/billing/plan.ts`.
+ * Тарифы квоты: Free, Standard (бывший Pro), Pro (новый верхний), Team
+ * (бывший Generator), «Тестировщик» (только по токену из env
+ * `CODESAGE_TESTER_TOKENS`) и внутренний безлимит. Ключи совпадают с
+ * `users.plan` в БД; старые значения (`generator` и т.п.) переводятся в
+ * `src/lib/billing/plan.ts`.
  */
-export type BudgetPlan = 'free' | 'standard' | 'pro' | 'team' | 'unlimited';
+export type BudgetPlan = 'free' | 'standard' | 'pro' | 'team' | 'tester' | 'unlimited';
 
 export interface BudgetLimits {
   free: number;
   standard: number;
   pro: number;
   team: number;
+  /** Тариф «Тестировщик»: доступ по токену из env, не продаётся в каталоге. */
+  tester: number;
   /**
    * Внутренний безлимит (env `CODESAGE_UNLIMITED_USERS` или ключ
    * `plan='unlimited'`). Необязателен в тестовых наборах лимитов: если не задан,
@@ -38,7 +42,8 @@ export interface BudgetLimits {
 /**
  * Недельные нормы «новых» токенов. Цифра живёт в env
  * (`FREE_WEEKLY_TOKENS`, `STANDARD_WEEKLY_TOKENS`, `PRO_WEEKLY_TOKENS`,
- * `TEAM_WEEKLY_TOKENS`), поэтому поднимается без выкладки.
+ * `TEAM_WEEKLY_TOKENS`, `TESTER_WEEKLY_TOKENS`), поэтому поднимается без
+ * выкладки.
  */
 /**
  * Технический потолок для внутреннего безлимита. Реальные траты всё равно
@@ -46,11 +51,19 @@ export interface BudgetLimits {
  */
 export const UNLIMITED_WEEKLY_TOKENS = 1_000_000_000;
 
+/**
+ * Недельная норма тарифа «Тестировщик»: столько же, сколько у Team на команду,
+ * но на один аккаунт — тестировщику нужно прогонять агента и генератор задач
+ * без упора в квоту.
+ */
+export const TESTER_WEEKLY_TOKENS = 30_000_000;
+
 export const DEFAULT_BUDGET_LIMITS: BudgetLimits = {
   free: 300_000,
   standard: 2_000_000,
   pro: 8_000_000,
   team: 30_000_000,
+  tester: TESTER_WEEKLY_TOKENS,
   unlimited: UNLIMITED_WEEKLY_TOKENS,
 };
 

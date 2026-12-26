@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
-import { LicenseError, activateLicenseKey, type LicenseErrorCode } from "@/lib/billing/license-logic";
+import { LicenseError, activateLicenseKey, activateTesterToken, type LicenseErrorCode } from "@/lib/billing/license-logic";
+import { TESTER_TOKENS_ENV, isTesterToken } from "@/lib/billing/tester-token";
 import { getSessionUser } from "@/lib/server/auth";
 import { safeCheckRateLimit, getClientKey, isSameOrigin } from "@/lib/server/rate-limit";
 
@@ -16,8 +17,13 @@ const STATUS_BY_CODE: Record<LicenseErrorCode, number> = {
 };
 
 /**
- * Активация ключа вуза/школы. Ключ привязывается к аккаунту, поэтому роут
- * требует сессию: без входа ответ 401 (не 500 и не «активировано в никуда»).
+ * Активация ключа вуза/школы или токена «Тестировщика». Ключ привязывается к
+ * аккаунту, поэтому роут требует сессию: без входа ответ 401 (не 500 и не
+ * «активировано в никуда»).
+ *
+ * Сначала код сверяется со списком токенов из env `CODESAGE_TESTER_TOKENS`
+ * (через запятую): совпадение включает тариф `tester` без обращения к таблице
+ * ключей. Иначе код ищется в `activation_keys` как обычный ключ лицензии.
  * Локально вместо формы можно задать `CODESAGE_DEV_USER_ID` — эта подстановка
  * живёт в `src/lib/server/auth.ts` и в продакшене полностью игнорируется.
  */
@@ -55,6 +61,11 @@ export async function POST(req: Request) {
   }
 
   try {
+    if (isTesterToken(code, process.env[TESTER_TOKENS_ENV])) {
+      const tester = await activateTesterToken(user.id);
+      return NextResponse.json(tester);
+    }
+
     const result = await activateLicenseKey(user.id, code);
     return NextResponse.json(result);
   } catch (error: unknown) {

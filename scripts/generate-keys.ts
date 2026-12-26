@@ -15,9 +15,10 @@ dotenv.config({ path: ".env.local" });
  * Ключ живёт в `activation_keys` и привязан к лицензии организации. Студент
  * активирует его через `/api/billing/activate` — только после входа в аккаунт.
  * `plan` — `student_pro` (по умолчанию, Standard), `pro` (Pro), `team`
- * (Team) или `unlimited` (внутренний безлимит); старые алиасы `generator` /
- * `student_generator` / `pro_plus` продолжают работать и дают Team. Маппинг —
- * `src/lib/billing/plan.ts`.
+ * (Team), `tester` («Тестировщик», обычно выдаётся токеном из env
+ * `CODESAGE_TESTER_TOKENS`) или `unlimited` (внутренний безлимит); старые
+ * алиасы `generator` / `student_generator` / `pro_plus` продолжают работать и
+ * дают Team. Маппинг — `src/lib/billing/plan.ts`.
  */
 
 const ORG_NAME = process.argv[2] || "Тестовый ВУЗ";
@@ -38,6 +39,7 @@ const ALLOWED_PLANS = new Set([
   "generator",
   "student_generator",
   "pro_plus",
+  "tester",
   "unlimited",
 ]);
 

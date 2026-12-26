@@ -2,7 +2,11 @@ import Link from "next/link";
 
 import { PLAN_CATALOG, TOKEN_TOP_UP, formatPlanPrice, planEntry } from "@/lib/billing/catalog";
 import { planLabel } from "@/lib/billing/plan";
-import { compactTokens, type BudgetPlan } from "@/lib/core/agent/budget";
+import {
+  DEFAULT_BUDGET_LIMITS,
+  compactTokens,
+  type BudgetPlan,
+} from "@/lib/core/agent/budget";
 import { cn } from "@/lib/utils";
 
 const CARD = "rounded-2xl border border-border/60 p-5";
@@ -18,7 +22,8 @@ interface PlanPanelProps {
  * карточка в профиле не расходится с `/pricing` и бюджетной шкалой в чате.
  */
 export function PlanPanel({ currentPlan }: PlanPanelProps) {
-  const known = currentPlan !== null && currentPlan !== "unlimited";
+  const known =
+    currentPlan !== null && currentPlan !== "unlimited" && currentPlan !== "tester";
   const current = known ? planEntry(currentPlan as BudgetPlan) : null;
 
   return (
@@ -40,6 +45,12 @@ export function PlanPanel({ currentPlan }: PlanPanelProps) {
         <p className="mt-4 rounded-xl border border-border/60 bg-muted/40 p-3 text-sm leading-6">
           Для вашего аккаунта включён внутренний безлимит: лимит недели не исчерпывается, но расход
           всё равно считается и виден в чате.
+        </p>
+      ) : currentPlan === "tester" ? (
+        <p className="mt-4 rounded-xl border border-border/60 bg-muted/40 p-3 text-sm leading-6">
+          Тариф «Тестировщик»: {compactTokens(DEFAULT_BUDGET_LIMITS.tester)} токенов в неделю,
+          личная генерация задач и все возможности продукта включены. Тариф не продаётся — он
+          открывается токеном тестировщика в блоке активации ниже.
         </p>
       ) : current ? (
         <p className="mt-4 rounded-xl border border-border/60 bg-muted/40 p-3 text-sm leading-6">

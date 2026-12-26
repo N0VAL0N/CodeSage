@@ -34,7 +34,7 @@ vi.mock('@/db', () => ({
   }),
 }));
 
-const { LicenseError, activateLicenseKey } = await import('../license-logic');
+const { LicenseError, activateLicenseKey, activateTesterToken } = await import('../license-logic');
 
 const validUntil = new Date(Date.now() + 86_400_000);
 
@@ -105,5 +105,21 @@ describe('активация ключа', () => {
     });
     // Три записи: ключ, счётчик мест лицензии, тариф аккаунта.
     expect(holder.state.updates).toBe(3);
+  });
+});
+
+describe('активация токена тестировщика', () => {
+  it('включает тариф tester одним обновлением аккаунта', async () => {
+    holder.state.claimed = [{ id: 'user-1' }];
+
+    const result = await activateTesterToken('user-1');
+
+    expect(result).toEqual({ plan: 'tester', quotaPlan: 'tester' });
+    expect(holder.state.updates).toBe(1);
+  });
+
+  it('сообщает not_found, если аккаунт не найден', async () => {
+    holder.state.claimed = [];
+    await expect(activateTesterToken('ghost')).rejects.toMatchObject({ code: 'not_found' });
   });
 });

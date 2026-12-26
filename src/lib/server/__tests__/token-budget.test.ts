@@ -12,7 +12,7 @@ import {
 
 /** 2026-12-11T20:00:00Z — пятница, до сброса недели 2 дня 4 часа. */
 const NOW = Date.UTC(2026, 11, 11, 20, 0, 0);
-const LIMITS = { free: 1_000, standard: 5_000, pro: 8_000, team: 10_000 };
+const LIMITS = { free: 1_000, standard: 5_000, pro: 8_000, team: 10_000, tester: 20_000 };
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -81,6 +81,22 @@ describe('недельный бюджет в KV', () => {
 
     vi.stubEnv('STANDARD_WEEKLY_TOKENS', 'не число');
     expect(planLimits().standard).toBeGreaterThan(0);
+
+    vi.stubEnv('TESTER_WEEKLY_TOKENS', '777000');
+    expect(planLimits().tester).toBe(777000);
+  });
+
+  it('тариф тестировщика считает расход по своему лимиту', async () => {
+    const store = createMemoryKv();
+
+    const state = await readBudget('8.8.8.8', {
+      store,
+      now: NOW,
+      plan: 'tester',
+      limits: LIMITS,
+    });
+
+    expect(state).toMatchObject({ plan: 'tester', limit: 20_000, used: 0, remaining: 20_000 });
   });
 });
 

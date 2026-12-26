@@ -8,7 +8,7 @@
 
 | Где | Значение | Как менять | Зачем |
 |---|---|---|---|
-| `src/lib/core/agent/budget.ts` | Free 300k / Standard 2M / Pro 8M / Team 30M токенов в неделю; TTL счётчика 8 дней; мягкий порог 80% | env `FREE_WEEKLY_TOKENS`, `STANDARD_WEEKLY_TOKENS`, `PRO_WEEKLY_TOKENS`, `TEAM_WEEKLY_TOKENS` | недельная квота «новых» токенов |
+| `src/lib/core/agent/budget.ts` | Free 300k / Standard 2M / Pro 8M / Team 30M / «Тестировщик» 30M токенов в неделю; потолок безлимита `UNLIMITED_WEEKLY_TOKENS = 1 000 000 000`; TTL счётчика 8 дней; мягкий порог 80% | env `FREE_WEEKLY_TOKENS`, `STANDARD_WEEKLY_TOKENS`, `PRO_WEEKLY_TOKENS`, `TEAM_WEEKLY_TOKENS`, `TESTER_WEEKLY_TOKENS`, `UNLIMITED_WEEKLY_TOKENS` | недельная квота «новых» токенов; тариф `tester` открывается токеном из `CODESAGE_TESTER_TOKENS` |
 | `src/lib/billing/catalog.ts` | Standard 690 ₽, Pro 1990 ₽, Team 6990 ₽, Free 0 ₽; докупка +2M за 299 ₽ | константы каталога | тарифная сетка и пакет докупки |
 | `src/lib/core/diff/applier.ts` | `SEARCH_RECOMMENDED_LINES = 10` | промпт (отдельный коммит) | рекомендация размера SEARCH; жёсткого лимита строк нет |
 | `src/lib/server/chat-store.ts` | история 120 сообщений, TTL 7 дней, 5 фактов, 8 000 символов/сообщение, 500 символов/факт | константы модуля | память диалога в KV |
