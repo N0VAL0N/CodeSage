@@ -69,6 +69,16 @@ describe('validateToolCallBeforeExecution', () => {
     ).toBeNull();
   });
 
+  it('не ограничивает размер create_file с overwrite: true', () => {
+    expect(
+      validateToolCallBeforeExecution('create_file', {
+        path: 'src/App.tsx',
+        content: 'a'.repeat(MAX_FILE_CHUNK_CHARS + 1),
+        overwrite: true,
+      }),
+    ).toBeNull();
+  });
+
   it('проверяет аргументы append_file: path, непустой content и лимит части', () => {
     expect(validateToolCallBeforeExecution('append_file', { content: 'x' })).toContain(
       'append_file без path',

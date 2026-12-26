@@ -122,6 +122,22 @@ describe('create_file', () => {
     expect(store['src/App.tsx']).toBe(content);
   });
 
+  it('перезаписывает существующий файл больше 10 000 символов при overwrite: true', async () => {
+    const { engine, store } = createEngine({ 'src/App.tsx': 'важный код' });
+    const content = `export const value = 1;\n${'// строка\n'.repeat(2_000)}`;
+
+    expect(content.length).toBeGreaterThan(MAX_FILE_CHUNK_CHARS);
+
+    const result = await executeIdeTool(
+      'create_file',
+      { path: 'src/App.tsx', content, overwrite: true },
+      engine,
+    );
+
+    expect(result).toContain('перезаписан');
+    expect(store['src/App.tsx']).toBe(content);
+  });
+
   it('отклоняет SEARCH/REPLACE-патч в overwrite: true и не портит файл', async () => {
     const { engine, store } = createEngine({ 'src/App.tsx': 'важный код' });
     const patch = [

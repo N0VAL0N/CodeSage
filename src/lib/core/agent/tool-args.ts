@@ -17,9 +17,13 @@ export const MIN_FILE_CONTENT_CHARS = 10;
  *
  * Один вызов = один кусок файла. Модель физически не может надёжно вернуть
  * большой файл одним JSON-аргументом: ответ обрывается по лимиту вывода, JSON
- * остаётся неполным, а инструмент не исполняется. Поэтому большой файл
+ * остаётся неполным, а инструмент не исполняется. Поэтому новый файл
  * собирается из частей: create_file (первая) → append_file (остальные) или
  * SEARCH/REPLACE-патчи.
+ *
+ * Исключение — create_file с `overwrite: true`: это осознанная замена файла
+ * целиком, и размер здесь не ограничиваем. Без overwrite лимит остаётся
+ * защитой от обрыва JSON и случайной перезаписи.
  */
 export const MAX_FILE_CHUNK_CHARS = 10_000;
 
@@ -119,7 +123,9 @@ export function validateToolCallBeforeExecution(
     if (typeof args.content !== 'string') {
       return 'Ошибка: create_file: content обязателен; повтори вызов с path и content.';
     }
-    if (args.content.length > MAX_FILE_CHUNK_CHARS) {
+    // overwrite: true — осознанная замена файла целиком, размер не режем.
+    // Без overwrite действует лимит: новый файл собирается частями.
+    if (args.overwrite !== true && args.content.length > MAX_FILE_CHUNK_CHARS) {
       return oversizedFileMessage(toolName, args.content.length);
     }
     return null;
