@@ -39,6 +39,17 @@ describe('project templates', () => {
     expect(buildTemplateProject('vanilla-js', 'JS').files[0].path).toBe('src/main.js');
   });
 
+  it('пустые HTML и Python проекты создаются без React', () => {
+    const html = buildTemplateProject('html', 'Лендинг');
+    const python = buildTemplateProject('python', 'Скрипт');
+
+    expect(html.files.map((file) => file.path)).toEqual(['index.html', 'styles.css']);
+    expect(html.files[0].content).toContain('<!doctype html>');
+    expect(python.files.map((file) => file.path)).toEqual(['src/main.py']);
+    expect(python.files[0].content).toContain('def greet');
+    expect(python.files[0].content).toContain('Скрипт');
+  });
+
   it('вычищает опасные символы из имени', () => {
     expect(normalizeProjectName('  <script>alert(1)</script>  ')).toBe('scriptalert(1)/script');
     expect(normalizeProjectName('   ')).toBe('Мой проект');

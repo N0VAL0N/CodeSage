@@ -6,13 +6,18 @@ import type { ProjectFile } from "@/lib/client/project-files";
  * API «создать проект» нет — проект с нуля не должен обходить маскер и политику.
  */
 
-export type ProjectTemplateId = "react-ts" | "vanilla-ts" | "vanilla-js";
+export type ProjectTemplateId =
+  | "react-ts"
+  | "vanilla-ts"
+  | "vanilla-js"
+  | "html"
+  | "python";
 
 export interface ProjectTemplate {
   id: ProjectTemplateId;
   title: string;
   description: string;
-  stack: "React + TypeScript" | "TypeScript" | "JavaScript";
+  stack: "React + TypeScript" | "TypeScript" | "JavaScript" | "HTML" | "Python";
 }
 
 export const PROJECT_TEMPLATES: readonly ProjectTemplate[] = [
@@ -33,6 +38,18 @@ export const PROJECT_TEMPLATES: readonly ProjectTemplate[] = [
     title: "JavaScript",
     description: "Минимальный проект на чистом JS",
     stack: "JavaScript",
+  },
+  {
+    id: "html",
+    title: "HTML + CSS",
+    description: "Чистая страница без сборки и фреймворков",
+    stack: "HTML",
+  },
+  {
+    id: "python",
+    title: "Python",
+    description: "Скрипт с запуском в браузере через Pyodide",
+    stack: "Python",
   },
 ];
 
@@ -182,15 +199,84 @@ ${buttonLine}
   ];
 }
 
+function htmlTemplate(name: string): ProjectFile[] {
+  return [
+    {
+      path: "index.html",
+      content: `<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>${name}</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="page">
+      <h1>${name}</h1>
+      <p>Чистая HTML-страница без сборки. Попроси агента добавить секции, формы или стили.</p>
+    </main>
+  </body>
+</html>
+`,
+    },
+    {
+      path: "styles.css",
+      content: `:root {
+  color-scheme: light;
+  font-family: system-ui, sans-serif;
+}
+
+body {
+  margin: 0;
+  background: #f7f7f8;
+  color: #111;
+}
+
+.page {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 48px 24px;
+}
+
+h1 {
+  margin: 0 0 12px;
+  font-size: 32px;
+}
+
+p {
+  line-height: 1.6;
+  color: #555;
+}
+`,
+    },
+  ];
+}
+
+function pythonTemplate(name: string): ProjectFile[] {
+  return [
+    {
+      path: "src/main.py",
+      content: `def greet(name: str) -> str:
+    return f"Привет, {name}!"
+
+
+if __name__ == "__main__":
+    print(greet(${JSON.stringify(name)}))
+`,
+    },
+  ];
+}
+
 export function buildTemplateProject(id: ProjectTemplateId, rawName: string): TemplateProject {
   const name = normalizeProjectName(rawName);
 
-  const files =
-    id === "react-ts"
-      ? reactTemplate(name)
-      : id === "vanilla-ts"
-        ? vanillaTemplate(name, true)
-        : vanillaTemplate(name, false);
+  let files: ProjectFile[];
+  if (id === "react-ts") files = reactTemplate(name);
+  else if (id === "vanilla-ts") files = vanillaTemplate(name, true);
+  else if (id === "vanilla-js") files = vanillaTemplate(name, false);
+  else if (id === "html") files = htmlTemplate(name);
+  else files = pythonTemplate(name);
 
   return { files, policyMd: policyFor(name) };
 }

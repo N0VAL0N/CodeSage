@@ -101,7 +101,7 @@ export function ProjectCreateDialog({
 
           <fieldset>
             <legend className="text-xs font-medium">Шаблон</legend>
-            <div className="mt-2 grid gap-2 sm:grid-cols-3">
+            <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
               {PROJECT_TEMPLATES.map((item) => (
                 <button
                   key={item.id}
