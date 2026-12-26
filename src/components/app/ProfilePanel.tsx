@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
 
+import { PlanPanel } from "@/components/app/PlanPanel";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { budgetPlanFromDb, canGenerateTasks, planLabel } from "@/lib/billing/plan";
 import {
@@ -318,6 +319,8 @@ export function ProfilePanel() {
         </section>
       ) : null}
 
+      <PlanPanel currentPlan={me.user ? budgetPlanFromDb(me.user.plan) : null} />
+
       <section className={CARD}>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -335,12 +338,12 @@ export function ProfilePanel() {
           </span>
         </div>
         {!hasTaskGeneration ? (
-          <Link
-            href="/pricing"
+          <a
+            href="#plans"
             className="mt-3 inline-block text-xs text-foreground underline underline-offset-4"
           >
             Посмотреть тарифы →
-          </Link>
+          </a>
         ) : null}
       </section>
 
@@ -423,9 +426,9 @@ export function ProfilePanel() {
           <Link href="/settings" className="text-muted-foreground underline underline-offset-4 hover:text-foreground">
             Настройки устройства
           </Link>
-          <Link href="/pricing" className="text-muted-foreground underline underline-offset-4 hover:text-foreground">
+          <a href="#plans" className="text-muted-foreground underline underline-offset-4 hover:text-foreground">
             Тарифы
-          </Link>
+          </a>
         </div>
       </section>
     </div>

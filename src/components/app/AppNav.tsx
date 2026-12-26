@@ -23,7 +23,8 @@ const items: NavItem[] = [
   { href: "/classes", label: "Классы" },
   { href: "/app", label: "Маршрут" },
   { href: "/tasks", label: "Задачи" },
-  { href: "/profile", label: "Профиль", groupStart: true },
+  { href: "/support", label: "Поддержка", groupStart: true },
+  { href: "/profile", label: "Профиль" },
   { href: "/settings", label: "Настройки" },
 ];
 

@@ -4,6 +4,7 @@ const productLinks = [
   { href: "/how-it-works", label: "Как это работает" },
   { href: "/pricing", label: "Цены" },
   { href: "/app", label: "Приложение" },
+  { href: "/support", label: "Поддержка" },
 ];
 
 const companyLinks = [

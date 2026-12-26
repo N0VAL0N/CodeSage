@@ -14,10 +14,10 @@ export default function AppLayout({ children }: LayoutProps<"/">) {
         <div className="mt-auto flex flex-col gap-3 pt-6 text-xs">
           <AuthStatus />
           <Link
-            href="/pricing"
+            href="/profile#plans"
             className="text-muted-foreground underline underline-offset-4 hover:text-foreground"
           >
-            Сравнить тарифы
+            Тарифы и квоты
           </Link>
         </div>
       </aside>

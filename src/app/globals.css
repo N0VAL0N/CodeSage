@@ -48,16 +48,18 @@
   --radius-2xl: calc(var(--radius) * 1.8);
   --radius-3xl: calc(var(--radius) * 2.2);
   --radius-4xl: calc(var(--radius) * 2.6);
-  /* Вариант лендинга /landing: тёмная маркетинговая палитра с префиксом lp-,
-     чтобы не пересекаться с токенами shadcn (muted/panel/line). */
-  --color-lp-ink: #05070d;
-  --color-lp-panel: #0b1220;
-  --color-lp-line: #16233c;
-  --color-lp-brand: #2f81f7;
-  --color-lp-brand-glow: #38bdf8;
-  --color-lp-brand-deep: #1d4ed8;
-  --color-lp-fg: #e6edf7;
-  --color-lp-muted: #8b98ab;
+  /* Вариант лендинга /landing: маркетинговая палитра с префиксом lp-, чтобы не
+     пересекаться с токенами shadcn (muted/panel/line). Значения — переменные
+     `--lp-*` из `.landing-v2`, поэтому палитра переключается вместе с темой
+     сайта (`.dark` на `<html>`), а не остаётся тёмной навсегда. */
+  --color-lp-ink: var(--lp-ink);
+  --color-lp-panel: var(--lp-panel);
+  --color-lp-line: var(--lp-line);
+  --color-lp-brand: var(--lp-brand);
+  --color-lp-brand-glow: var(--lp-brand-glow);
+  --color-lp-brand-deep: var(--lp-brand-deep);
+  --color-lp-fg: var(--lp-fg);
+  --color-lp-muted: var(--lp-muted);
 }
 
 :root {
@@ -159,8 +161,32 @@
 /* Стили дополнительного варианта лендинга (/landing). Всё под .landing-v2,
    чтобы классы .card/.btn-primary/.eyebrow не конфликтовали с UI приложения. */
 @layer components {
+  /* Тёмная палитра по умолчанию: она же используется, когда на `<html>` класс `.dark`. */
   .landing-v2 {
     color-scheme: dark;
+    --lp-ink: #05070d;
+    --lp-panel: #0b1220;
+    --lp-line: #16233c;
+    --lp-brand: #2f81f7;
+    --lp-brand-glow: #38bdf8;
+    --lp-brand-deep: #1d4ed8;
+    --lp-fg: #e6edf7;
+    --lp-muted: #8b98ab;
+  }
+  /* Светлая тема сайта: палитра лендинга следует переключателю темы. */
+  :root:not(.dark) .landing-v2 {
+    color-scheme: light;
+    --lp-ink: #f5f8fc;
+    --lp-panel: #ffffff;
+    --lp-line: #dbe3ef;
+    --lp-brand: #2563eb;
+    --lp-brand-glow: #1d4ed8;
+    --lp-brand-deep: #1e40af;
+    --lp-fg: #0b1220;
+    --lp-muted: #55627a;
+  }
+  :root:not(.dark) .landing-v2 .glow-bg {
+    background-image: radial-gradient(circle at 20% 20%, rgba(37, 99, 235, 0.12), transparent 55%);
   }
   .landing-v2 .card {
     @apply rounded-2xl border border-lp-line bg-lp-panel/70 p-6 transition-colors hover:border-lp-brand/40;

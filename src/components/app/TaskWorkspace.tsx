@@ -4,8 +4,9 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { CodeEditor } from "@/components/app/CodeEditor";
 import { buttonVariants } from "@/components/ui/button";
-import { categoryLabels, getTask, severityLabels } from "@/content/tasks";
+import { categoryLabels, getTask, severityLabels, taskStepKey, taskXp } from "@/content/tasks";
 import type { Task, TestResult } from "@/content/tasks/types";
+import { getLearningSnapshot, recordCompletedStep } from "@/lib/client/progress";
 import { runTaskTests } from "@/lib/sandbox/run";
 import { cn } from "@/lib/utils";
 
@@ -38,6 +39,7 @@ export function TaskWorkspace({ taskId, task: providedTask, backHref, backLabel 
   const [hints, setHints] = useState(0);
   const [results, setResults] = useState<TestResult[] | null>(null);
   const [running, setRunning] = useState(false);
+  const [reward, setReward] = useState<{ awarded: boolean; xp: number } | null>(null);
 
   if (!task) {
     return null;
@@ -45,6 +47,24 @@ export function TaskWorkspace({ taskId, task: providedTask, backHref, backLabel 
 
   const activeLevel = levels.find((item) => item.id === level) ?? levels[0];
   const passed = results?.filter((result) => result.status === "passed").length ?? 0;
+
+  const finish = (next: TestResult[]) => {
+    setResults(next);
+
+    const allPassed = next.length > 0 && next.every((result) => result.status === "passed");
+    if (!allPassed) {
+      setReward(null);
+      return;
+    }
+
+    // Зелёный прогон закрывает задачу: XP идёт в общий прогресс и стрик.
+    // Ключ `task:<id>` не даёт начислить XP второй раз за ту же задачу.
+    const key = taskStepKey(task.id);
+    const alreadySolved = getLearningSnapshot().completedKeys.includes(key);
+    const xp = taskXp(task.severity);
+    recordCompletedStep({ key, xp });
+    setReward({ awarded: !alreadySolved, xp });
+  };
 
   const handleRun = async () => {
     setRunning(true);
@@ -57,13 +77,14 @@ export function TaskWorkspace({ taskId, task: providedTask, backHref, backLabel 
 
       if (task.generatedTests && task.generatedTests.length > 0) {
         const { runGeneratedTask } = await import("@/lib/sandbox/generated-run");
-        setResults(await runGeneratedTask(files, task.entryFile, task.generatedTests));
+        finish(await runGeneratedTask(files, task.entryFile, task.generatedTests));
         return;
       }
 
       const source = code[task.entryFile] ?? task.files[0]?.content ?? "";
-      setResults(await runTaskTests(task, source));
+      finish(await runTaskTests(task, source));
     } catch (error) {
+      setReward(null);
       setResults([
         {
           name: "Проверка",
@@ -79,6 +100,7 @@ export function TaskWorkspace({ taskId, task: providedTask, backHref, backLabel 
   const handleReset = () => {
     setCode(Object.fromEntries(task.files.map((file) => [file.path, file.content])));
     setResults(null);
+    setReward(null);
     setHints(0);
   };
 
@@ -246,10 +268,22 @@ export function TaskWorkspace({ taskId, task: providedTask, backHref, backLabel 
               </ul>
             )}
             {results !== null && passed === results.length ? (
-              <p className="mt-3 rounded-xl bg-muted/50 p-3 text-xs leading-5">
-                Все проверки зелёные. Теперь объясни своими словами, почему дефект возникал — это и
-                есть закрытие задачи.
-              </p>
+              <div className="mt-3 space-y-2">
+                <p className="rounded-xl bg-muted/50 p-3 text-xs leading-5">
+                  Все проверки зелёные. Теперь объясни своими словами, почему дефект возникал — это
+                  и есть закрытие задачи.
+                </p>
+                {reward ? (
+                  <p
+                    role="status"
+                    className="rounded-xl border border-border/60 p-3 text-xs leading-5"
+                  >
+                    {reward.awarded
+                      ? `+${reward.xp} XP: задача засчитана в прогресс и стрик.`
+                      : `Задача уже была засчитана раньше: XP за задачу начисляется один раз (+${reward.xp} XP).`}
+                  </p>
+                ) : null}
+              </div>
             ) : null}
           </div>
         </aside>

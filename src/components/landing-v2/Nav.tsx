@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 import { StyleSwitch } from "@/components/layout/StyleSwitch";
+import { ThemeToggle } from "@/components/layout/ThemeToggle";
 
 const links = [
   ["/landing", "Главная"],
@@ -43,6 +44,7 @@ export default function Nav() {
           ))}
         </nav>
         <div className="flex items-center gap-2 sm:gap-3">
+          <ThemeToggle variant="alt" />
           <StyleSwitch from="alt" />
           <Link
             href="/landing#cta"

@@ -172,4 +172,27 @@ describe('mergeProgress', () => {
 
     expect(merged.lastActiveDay).toBe('2026-03-10');
   });
+
+  it('берёт стрик более свежего снимка, а не максимум', () => {
+    const stale = {
+      xp: 100,
+      completedKeys: [],
+      streakDays: 9,
+      lastActiveDay: '2026-01-01',
+    };
+    const fresh = {
+      xp: 100,
+      completedKeys: [],
+      streakDays: 1,
+      lastActiveDay: '2026-03-01',
+    };
+
+    const merged = mergeProgress(stale, fresh);
+    expect(merged.streakDays).toBe(1);
+    expect(merged.lastActiveDay).toBe('2026-03-01');
+
+    // Свежий снимок может быть и локальным: направление не важно.
+    expect(mergeProgress(fresh, stale).streakDays).toBe(1);
+  });
+
 });

@@ -99,19 +99,31 @@ export function registerStep(
 /**
  * Объединяет два снимка прогресса: локальный кэш и сервер.
  *
- * XP — максимум, ключи — объединение, стрик — максимум: переход
- * «гость → аккаунт» не теряет ни закрытых шагов, ни дней активности. Одинаковый
- * ключ в обоих снимках не даёт XP дважды, потому что XP здесь не суммируется.
+ * XP — максимум, ключи — объединение. Одинаковый ключ в обоих снимках не даёт
+ * XP дважды, потому что XP здесь не суммируется.
+ *
+ * Стрик принадлежит последнему дню активности: если снимки разошлись по дате,
+ * берём стрик более свежего, а не максимум. Иначе старый стрик с другого
+ * устройства «воскресал» после пропуска и выглядел как непрерывная серия.
  */
 export function mergeProgress(
   local: LearningProgress,
   remote: LearningProgress,
 ): LearningProgress {
+  const lastActiveDay = laterDay(local.lastActiveDay, remote.lastActiveDay);
+  const sameDay = local.lastActiveDay === remote.lastActiveDay;
+
+  const streakDays = sameDay
+    ? Math.max(local.streakDays, remote.streakDays)
+    : lastActiveDay === remote.lastActiveDay
+      ? remote.streakDays
+      : local.streakDays;
+
   return {
     xp: Math.max(local.xp, remote.xp),
     completedKeys: [...new Set([...local.completedKeys, ...remote.completedKeys])],
-    streakDays: Math.max(local.streakDays, remote.streakDays),
-    lastActiveDay: laterDay(local.lastActiveDay, remote.lastActiveDay),
+    streakDays,
+    lastActiveDay,
   };
 }
 

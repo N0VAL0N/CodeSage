@@ -25,6 +25,11 @@ export default function Footer() {
               </Link>
             </li>
             <li>
+              <Link href="/support" className="hover:text-lp-fg">
+                Поддержка
+              </Link>
+            </li>
+            <li>
               <Link href="/app" className="hover:text-lp-fg">
                 Приложение
               </Link>

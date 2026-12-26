@@ -15,6 +15,41 @@ import {
 import { setProjectSource } from "@/lib/client/project-source";
 import { saveProjectRecord, touchProject } from "@/lib/client/projects";
 import { saveProjectSession } from "@/lib/client/session-storage";
+import { cn } from "@/lib/utils";
+
+type StatusTone = "success" | "destructive" | "muted";
+
+const TONE_CLASS: Record<StatusTone, string> = {
+  success: "border-success/40 text-success",
+  destructive: "border-destructive/40 text-destructive",
+  muted: "border-border/60 text-muted-foreground",
+};
+
+/** Статус сдачи одной строкой: студент видит свою работу, преподаватель — счёт. */
+function statusMeta(item: AssignmentItem): { label: string; tone: StatusTone } {
+  if (item.role === "teacher") {
+    const submitted = item.submittedCount ?? 0;
+    const total = item.students ?? 0;
+    return {
+      label: `Принято ${submitted} из ${total}`,
+      tone: total > 0 && submitted >= total ? "success" : "muted",
+    };
+  }
+
+  if (item.locked) {
+    return {
+      label: `Принято ${formatDate(item.submittedAt)} · пересдача запрещена`,
+      tone: "success",
+    };
+  }
+  if (item.submitted) {
+    return { label: `Сдано ${formatDate(item.submittedAt)}`, tone: "success" };
+  }
+  if (item.lastStatus === "failed") {
+    return { label: "Тесты не прошли — можно снова", tone: "destructive" };
+  }
+  return { label: "Ещё не сдано", tone: "muted" };
+}
 
 function formatDate(value: string | null): string {
   if (!value) return "";
@@ -154,57 +189,63 @@ export function AssignmentList({ classId, limit, allHref, emptyText }: Assignmen
 
       {shown.length > 0 ? (
         <ul className="flex flex-col gap-2">
-          {shown.map((item) => (
-            <li key={item.id} className="rounded-xl border border-border/60 p-3">
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <p className="font-medium">{item.title}</p>
-                <p className="text-[11px] text-muted-foreground">
-                  {STACK_LABEL[item.stack]} · файлов: {item.files} · тестов: {item.tests}
-                </p>
-              </div>
+          {shown.map((item) => {
+            const status = statusMeta(item);
 
-              {item.description ? (
-                <p className="mt-1 text-sm leading-5 text-muted-foreground">{item.description}</p>
-              ) : null}
-
-              <p className="mt-2 text-[11px] text-muted-foreground">
-                {item.role === "student"
-                  ? item.locked
-                    ? `Принято ${formatDate(item.submittedAt)} · повторная сдача запрещена`
-                    : item.submitted
-                      ? `Сдано ${formatDate(item.submittedAt)}`
-                      : item.lastStatus === "failed"
-                        ? "Тесты не прошли — можно попробовать снова"
-                        : "Ещё не сдано"
-                  : `Принято ${item.submittedCount ?? 0} из ${item.students ?? 0}`}
-              </p>
-
-              <div className="mt-2 flex flex-wrap items-center gap-3">
-                {item.role === "student" ? (
-                  <Button
-                    size="sm"
-                    onClick={() => void start(item)}
-                    disabled={startingId === item.id || isRunning || item.files === 0}
+            return (
+              <li
+                key={item.id}
+                className="rounded-2xl border border-border/60 p-4 transition-colors hover:border-foreground/20"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="font-medium">{item.title}</p>
+                    <p className="mt-1 font-mono text-[11px] text-muted-foreground">
+                      {STACK_LABEL[item.stack]} · файлов: {item.files} · тестов: {item.tests}
+                      {item.dueDate ? ` · до ${formatDate(item.dueDate)}` : ""}
+                    </p>
+                  </div>
+                  <span
+                    className={cn(
+                      "shrink-0 rounded-full border px-2 py-0.5 text-[11px]",
+                      TONE_CLASS[status.tone],
+                    )}
                   >
-                    {startingId === item.id || isRunning
-                      ? "Открываю…"
-                      : item.locked
-                        ? "Открыть работу"
-                        : item.submitted
-                          ? "Открыть снова"
-                          : "Начать"}
-                  </Button>
-                ) : (
-                  <Link
-                    href={`/classes/${item.classId}/reports`}
-                    className="text-xs text-foreground underline underline-offset-4"
-                  >
-                    Отчёты по классу →
-                  </Link>
-                )}
-              </div>
-            </li>
-          ))}
+                    {status.label}
+                  </span>
+                </div>
+
+                {item.description ? (
+                  <p className="mt-2 text-sm leading-5 text-muted-foreground">{item.description}</p>
+                ) : null}
+
+                <div className="mt-3 flex flex-wrap items-center gap-3">
+                  {item.role === "student" ? (
+                    <Button
+                      size="sm"
+                      onClick={() => void start(item)}
+                      disabled={startingId === item.id || isRunning || item.files === 0}
+                    >
+                      {startingId === item.id || isRunning
+                        ? "Открываю…"
+                        : item.locked
+                          ? "Открыть работу"
+                          : item.submitted
+                            ? "Открыть снова"
+                            : "Начать"}
+                    </Button>
+                  ) : (
+                    <Link
+                      href={`/classes/${item.classId}/reports`}
+                      className="text-xs text-foreground underline underline-offset-4"
+                    >
+                      Отчёты по классу →
+                    </Link>
+                  )}
+                </div>
+              </li>
+            );
+          })}
         </ul>
       ) : null}
 
