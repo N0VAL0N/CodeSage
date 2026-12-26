@@ -9,9 +9,14 @@ import {
   subscribeEditorSettings,
 } from "@/lib/client/editor-settings";
 import { monacoLanguageForPath } from "@/lib/client/editor-language";
+import {
+  EXTERNAL_DIAGNOSTIC_CODES,
+  REACT_TYPE_STUB,
+} from "@/lib/client/editor-diagnostics";
 import { getServerThemeSnapshot, getThemeSnapshot, subscribeTheme } from "@/lib/client/theme";
 
 let monacoConfigured = false;
+let monacoDiagnosticsConfigured = false;
 
 function configureMonaco(): void {
   if (monacoConfigured || typeof window === "undefined") return;
@@ -19,6 +24,42 @@ function configureMonaco(): void {
   // работает без CDN и не тянет 17 МБ в бандл Next.js.
   loader.config({ paths: { vs: "/monaco/vs" } });
   monacoConfigured = true;
+}
+
+type MonacoInstance = Parameters<OnMount>[1];
+
+/**
+ * Без node_modules ссылки на react/react-dom светились красным. Игнорируем
+ * только коды «не найден модуль» и подкладываем лёгкие типы React — JSX и хуки
+ * перестают ругаться, а настоящие ошибки в коде остаются видны.
+ */
+function configureDiagnostics(monaco: MonacoInstance): void {
+  if (monacoDiagnosticsConfigured) return;
+  const ts = monaco.languages.typescript;
+  if (!ts) return;
+
+  const options = {
+    jsx: ts.JsxEmit.ReactJSX,
+    target: ts.ScriptTarget.ESNext,
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.NodeJs,
+    allowNonTsExtensions: true,
+    esModuleInterop: true,
+    allowJs: true,
+    skipLibCheck: true,
+  };
+
+  for (const defaults of [ts.typescriptDefaults, ts.javascriptDefaults]) {
+    defaults.setCompilerOptions(options);
+    defaults.setDiagnosticsOptions({
+      noSemanticValidation: false,
+      noSyntaxValidation: false,
+      diagnosticCodesToIgnore: [...EXTERNAL_DIAGNOSTIC_CODES],
+    });
+    defaults.addExtraLib(REACT_TYPE_STUB, "file:///codesage/react-stub.d.ts");
+  }
+
+  monacoDiagnosticsConfigured = true;
 }
 
 interface MonacoCodeEditorProps {
@@ -108,6 +149,7 @@ export function MonacoCodeEditor({
   const handleMount: OnMount = useCallback(
     (instance, monaco) => {
       editorRef.current = instance;
+      configureDiagnostics(monaco);
       syncModelOptions();
 
       instance.addAction({

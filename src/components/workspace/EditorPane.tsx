@@ -17,6 +17,7 @@ import {
   subscribeEditorSettings,
 } from "@/lib/client/editor-settings";
 import { setActiveCode } from "@/lib/client/editor-state";
+import { missingExternalPackages } from "@/lib/client/editor-diagnostics";
 import { formatSource, prettierParserForPath } from "@/lib/client/format";
 import { cn } from "@/lib/utils";
 
@@ -76,6 +77,10 @@ export function EditorPane({
   const [notice, setNotice] = useState<string | null>(null);
   const draftRef = useRef("");
   const persistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const missingExternal = useMemo(
+    () => missingExternalPackages(draft, files),
+    [draft, files],
+  );
 
   const tabs = useMemo(() => {
     const existing = new Set(files);
@@ -316,6 +321,16 @@ export function EditorPane({
           </span>
         </div>
       </div>
+
+      {missingExternal.length > 0 ? (
+        <p
+          role="status"
+          className="rounded-lg border border-border/60 bg-muted/40 px-3 py-1.5 text-[11px] leading-5 text-muted-foreground"
+        >
+          Внешние зависимости не установлены: {missingExternal.join(", ")}. Диагностика
+          импортов скрыта; предпросборка берёт React из esm.sh.
+        </p>
+      ) : null}
 
       {notice ? (
         <p role="status" className="text-[11px] leading-5 text-muted-foreground">
