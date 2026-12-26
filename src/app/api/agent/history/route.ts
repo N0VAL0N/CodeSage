@@ -1,11 +1,14 @@
 import { NextResponse } from 'next/server';
 import {
   MAX_STORED_MESSAGES,
+  clearAccountMemory,
   clearSessionMemory,
   isValidSessionId,
+  loadAccountMemory,
   loadFacts,
   loadTurnHistory,
 } from '@/lib/server/chat-store';
+import { getSessionUser } from '@/lib/server/auth';
 import { safeCheckRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
 
 /**
@@ -52,13 +55,15 @@ export async function GET(req: Request) {
   }
 
   try {
-    const [messages, facts] = await Promise.all([
+    const user = await getSessionUser(req);
+    const [messages, facts, accountMemory] = await Promise.all([
       loadTurnHistory(sessionId),
       loadFacts(sessionId),
+      user ? loadAccountMemory(user.id) : Promise.resolve([]),
     ]);
 
     return NextResponse.json(
-      { sessionId, messages, facts, limit: MAX_STORED_MESSAGES },
+      { sessionId, messages, facts, accountMemory, account: Boolean(user), limit: MAX_STORED_MESSAGES },
       { headers: { 'Cache-Control': 'no-store' } },
     );
   } catch (error: unknown) {
@@ -78,7 +83,13 @@ export async function DELETE(req: Request) {
   }
 
   try {
-    await clearSessionMemory(sessionId);
+    // «Новый чат» очищает и память сессии, и итерационную память аккаунта:
+    // старые выводы агента не должны всплывать в следующей задаче.
+    const user = await getSessionUser(req);
+    await Promise.all([
+      clearSessionMemory(sessionId),
+      ...(user ? [clearAccountMemory(user.id)] : []),
+    ]);
     return NextResponse.json({ ok: true, sessionId });
   } catch (error: unknown) {
     console.error('[Agent History Clear Error]:', error);

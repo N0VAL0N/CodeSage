@@ -1,8 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import {
   MAX_STORED_MESSAGE_CHARS,
+  appendAccountMemory,
+  clearAccountMemory,
   clearSessionMemory,
+  isValidAccountId,
   isValidSessionId,
+  loadAccountMemory,
   loadFacts,
   loadTurnHistory,
   saveFacts,
@@ -30,6 +34,42 @@ describe('isValidSessionId', () => {
     expect(isValidSessionId('short')).toBe(false);
     expect(isValidSessionId('codesage:chat:1')).toBe(false);
     expect(isValidSessionId(42)).toBe(false);
+  });
+});
+
+describe('account memory', () => {
+  it('хранит итерационную память по аккаунту и чистит её', async () => {
+    const store = createMemoryKv();
+
+    expect(isValidAccountId('user-1')).toBe(true);
+    expect(isValidAccountId('codesage:memory:1')).toBe(false);
+
+    await appendAccountMemory('user-1', 'Запрос: форма → Результат: готова.', store);
+    await appendAccountMemory('user-2', 'Запрос: другая → Результат: готово.', store);
+
+    expect(await loadAccountMemory('user-1', store)).toEqual([
+      'Запрос: форма → Результат: готова.',
+    ]);
+    expect(await loadAccountMemory('user-2', store)).toHaveLength(1);
+
+    await clearAccountMemory('user-1', store);
+    expect(await loadAccountMemory('user-1', store)).toEqual([]);
+    expect(await loadAccountMemory('user-2', store)).toHaveLength(1);
+  });
+
+  it('не пишет в чужие ключи и ограничивает список', async () => {
+    const store = createMemoryKv();
+
+    await appendAccountMemory('bad user', 'нельзя', store);
+    expect(await loadAccountMemory('bad user', store)).toEqual([]);
+
+    for (let index = 0; index < 20; index += 1) {
+      await appendAccountMemory('user-1', `факт ${index}`, store);
+    }
+
+    const facts = await loadAccountMemory('user-1', store);
+    expect(facts).toHaveLength(12);
+    expect(facts.at(-1)).toBe('факт 19');
   });
 });
 

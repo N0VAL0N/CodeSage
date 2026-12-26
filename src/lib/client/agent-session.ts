@@ -77,7 +77,11 @@ export function subscribeContour(listener: () => void): () => void {
 export interface RemoteHistory {
   messages: AgentMessage[];
   facts: string[];
+  /** Итерационная память аккаунта: что агент уже делал в прошлых сессиях. */
+  accountMemory: string[];
 }
+
+const EMPTY_REMOTE_HISTORY: RemoteHistory = { messages: [], facts: [], accountMemory: [] };
 
 /** Пустой результат вместо исключения: без памяти агент всё равно работает. */
 export async function loadRemoteHistory(sessionId: string): Promise<RemoteHistory> {
@@ -86,15 +90,16 @@ export async function loadRemoteHistory(sessionId: string): Promise<RemoteHistor
       `/api/agent/history?sessionId=${encodeURIComponent(sessionId)}`,
       { headers: { Accept: 'application/json' } },
     );
-    if (!response.ok) return { messages: [], facts: [] };
+    if (!response.ok) return EMPTY_REMOTE_HISTORY;
 
     const body = (await response.json()) as Partial<RemoteHistory>;
     return {
       messages: Array.isArray(body.messages) ? body.messages : [],
       facts: Array.isArray(body.facts) ? body.facts : [],
+      accountMemory: Array.isArray(body.accountMemory) ? body.accountMemory : [],
     };
   } catch {
-    return { messages: [], facts: [] };
+    return EMPTY_REMOTE_HISTORY;
   }
 }
 

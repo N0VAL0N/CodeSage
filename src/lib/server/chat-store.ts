@@ -1,4 +1,8 @@
 import {
+  MAX_ACCOUNT_MEMORY_CHARS,
+  MAX_ACCOUNT_MEMORY_ENTRIES,
+} from '../core/agent/account-memory';
+import {
   MAX_HISTORY_MESSAGES,
   MAX_MESSAGE_REASONING_CHARS,
   sanitizeHistory,
@@ -26,9 +30,17 @@ export const MAX_FACT_CHARS = 500;
 
 /** sessionId приходит из браузера и попадает в ключ Redis — только безопасный алфавит. */
 const SESSION_ID_PATTERN = /^[A-Za-z0-9_-]{6,64}$/;
+/** Идентификатор аккаунта короче sessionId (dev-id может быть любым), но тоже безопасный. */
+const ACCOUNT_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+/** Итерационная память аккаунта живёт дольше сессии: месяц без активности. */
+export const ACCOUNT_MEMORY_TTL_SEC = 30 * 24 * 60 * 60;
 
 export function isValidSessionId(id: unknown): id is string {
   return typeof id === 'string' && SESSION_ID_PATTERN.test(id);
+}
+
+export function isValidAccountId(id: unknown): id is string {
+  return typeof id === 'string' && ACCOUNT_ID_PATTERN.test(id);
 }
 
 function historyKey(sessionId: string): string {
@@ -41,6 +53,10 @@ function factsKey(sessionId: string): string {
 
 function planDigestKey(sessionId: string): string {
   return `codesage:plan-digest:${sessionId}`;
+}
+
+function accountMemoryKey(userId: string): string {
+  return `codesage:account-memory:${userId}`;
 }
 
 /** Хеш плана — 8–64 hex-символа: клиент присылает короткий отпечаток, не план. */
@@ -207,6 +223,40 @@ export async function saveFacts(
 export async function loadFacts(sessionId: string, store: KvStore = getKv()): Promise<string[]> {
   if (!isValidSessionId(sessionId)) return [];
   return store.range(factsKey(sessionId), MAX_STORED_FACTS);
+}
+
+/** Итерационная память аккаунта: что уже делали в прошлых сессиях. */
+export async function appendAccountMemory(
+  userId: string,
+  entry: string,
+  store: KvStore = getKv(),
+): Promise<void> {
+  if (!isValidAccountId(userId)) return;
+
+  const clean = entry.trim().slice(0, MAX_ACCOUNT_MEMORY_CHARS);
+  if (!clean) return;
+
+  await store.push(accountMemoryKey(userId), [clean], {
+    max: MAX_ACCOUNT_MEMORY_ENTRIES,
+    ttlSec: ACCOUNT_MEMORY_TTL_SEC,
+  });
+}
+
+export async function loadAccountMemory(
+  userId: string,
+  store: KvStore = getKv(),
+): Promise<string[]> {
+  if (!isValidAccountId(userId)) return [];
+  const facts = await store.range(accountMemoryKey(userId), MAX_ACCOUNT_MEMORY_ENTRIES);
+  return facts.map((fact) => fact.trim()).filter(Boolean);
+}
+
+export async function clearAccountMemory(
+  userId: string,
+  store: KvStore = getKv(),
+): Promise<void> {
+  if (!isValidAccountId(userId)) return;
+  await store.del(accountMemoryKey(userId));
 }
 
 /** Полный сброс памяти сессии (кнопка «новый чат» в интерфейсе). */

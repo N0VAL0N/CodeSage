@@ -5,6 +5,10 @@ import { agentMaxTokens, askAgentStream, type DeepSeekUsage } from '@/lib/core/l
 import type { AgentChatResponse } from '@/types/agent';
 import { compressHistory, type ChatMessage } from '@/lib/core/agent/memory';
 import {
+  buildAccountMemoryEntry,
+  injectAccountMemory,
+} from '@/lib/core/agent/account-memory';
+import {
   COMPACT_TRIGGER,
   applyContextPolicy,
   buildCompacted,
@@ -38,7 +42,9 @@ import { enforceSystemMessages } from '@/lib/core/profiles/instruction';
 import { checkAssignmentRequest } from '@/lib/classes/assignment-logic';
 import { AssignmentError, loadAssignmentForAgent } from '@/lib/server/assignments';
 import {
+  appendAccountMemory,
   isValidSessionId,
+  loadAccountMemory,
   loadFacts,
   saveFacts,
   savePlanDigest,
@@ -141,6 +147,28 @@ async function persistTurn(
     await syncTurnHistory(sessionId, [...request, ...produced]);
   } catch (error: unknown) {
     console.warn('[Agent] Не удалось сохранить историю в KV:', error);
+  }
+}
+
+/**
+ * Итерационная память аккаунта: после завершённого текстового хода кладём
+ * компактную запись «запрос → результат → файлы». Ошибка KV не должна ломать
+ * ответ пользователю.
+ */
+async function rememberTurn(
+  user: { id: string } | null,
+  request: AgentMessage[],
+  produced: AgentMessage[],
+): Promise<void> {
+  if (!user) return;
+
+  const entry = buildAccountMemoryEntry([...request, ...produced]);
+  if (!entry) return;
+
+  try {
+    await appendAccountMemory(user.id, entry);
+  } catch (error: unknown) {
+    console.warn('[Agent] Не удалось сохранить память аккаунта:', error);
   }
 }
 
@@ -289,10 +317,25 @@ export async function POST(req: Request) {
     // ContextPolicy: окно и потолок символов на сообщение. Применяем после
     // сжатия и до enforceSystemMessages: ведущий system-префикс не меняется.
     const policyMessages = applyContextPolicy(prepared.messages);
+    // Долгая память аккаунта: что уже делали в прошлых сессиях. Вставляется в
+    // хвост перед последним вопросом, поэтому ведущие system-сообщения и
+    // кэш-префикс остаются нетронутыми.
+    let accountFacts: string[] = [];
+    if (user) {
+      try {
+        accountFacts = await loadAccountMemory(user.id);
+      } catch (error: unknown) {
+        console.warn('[Agent] Не удалось прочитать память аккаунта:', error);
+      }
+    }
     // Сервер — единственный источник правды по контуру: system-сообщения из
     // присланной истории (и из KV) заменяются инструкцией профиля, а список
     // инструментов фильтруется. Клиент не может расширить его через devtools.
-    const messages = enforceSystemMessages(policyMessages, profile, { autonomous });
+    const messages = enforceSystemMessages(
+      injectAccountMemory(policyMessages, accountFacts),
+      profile,
+      { autonomous },
+    );
     const tools = filterTools(ideTools, profile);
     // Старая история без reasoning_content в thinking-режиме может дать 400:
     // на этот раунд честно выключаем thinking, а не роняем диалог.
@@ -403,15 +446,15 @@ export async function POST(req: Request) {
               // Рассуждение оборвано до действия, поток зациклился или ответ
               // оборван по лимиту вывода: не сохраняем неполный ход.
             } else if (result.content || !result.aborted) {
-              await persistTurn(sessionId, history, [
-                {
-                  role: 'assistant',
-                  content: result.content,
-                  ...(result.reasoningContent
-                    ? { reasoning_content: result.reasoningContent }
-                    : {}),
-                },
-              ]);
+              const produced: AgentMessage = {
+                role: 'assistant',
+                content: result.content,
+                ...(result.reasoningContent
+                  ? { reasoning_content: result.reasoningContent }
+                  : {}),
+              };
+              await persistTurn(sessionId, history, [produced]);
+              await rememberTurn(user, history, [produced]);
             }
 
             send('done', {
@@ -545,15 +588,15 @@ export async function POST(req: Request) {
 
     // Если просто текст
     const content = message.content || '';
-    await persistTurn(sessionId, history, [
-      {
-        role: 'assistant',
-        content,
-        ...(typeof message.reasoning_content === 'string' && message.reasoning_content
-          ? { reasoning_content: message.reasoning_content }
-          : {}),
-      },
-    ]);
+    const producedText: AgentMessage = {
+      role: 'assistant',
+      content,
+      ...(typeof message.reasoning_content === 'string' && message.reasoning_content
+        ? { reasoning_content: message.reasoning_content }
+        : {}),
+    };
+    await persistTurn(sessionId, history, [producedText]);
+    await rememberTurn(user, history, [producedText]);
 
     return NextResponse.json({
       type: 'text',
