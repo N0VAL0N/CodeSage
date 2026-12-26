@@ -23,6 +23,7 @@ describe('планировщик агента', () => {
     expect(PLAN_SYSTEM_PROMPT).toContain('Внутри каждого этапа дай substeps');
     expect(PLAN_SYSTEM_PROMPT).toContain('План → действие в том же ответе');
     expect(PLAN_SYSTEM_PROMPT).toContain('визуально богатым');
+    expect(PLAN_SYSTEM_PROMPT).toContain('дизайн-токены и стили');
     expect(PLAN_SYSTEM_PROMPT).toContain('Не выдумывай факты, метрики');
     expect(PLAN_SYSTEM_PROMPT).toContain('Цены тарифов — контент продукта, разрешены.');
     expect(PLAN_SYSTEM_PROMPT).toContain(`Максимум ${MAX_GENERATED_STEPS} этапа`);

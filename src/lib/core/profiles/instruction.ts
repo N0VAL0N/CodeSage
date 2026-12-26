@@ -1,3 +1,4 @@
+import { VISUAL_DESIGN_GUIDE } from '../agent/design-guide';
 import type { AgentMessage } from '../agent/history';
 import { MAX_FILE_CHUNK_CHARS } from '../agent/tool-args';
 import { SEARCH_RECOMMENDED_LINES } from '../diff/applier';
@@ -96,6 +97,9 @@ export function buildSystemInstruction(
     );
   }
   rules.push(...profile.rules);
+  if (allowed.has('create_file')) {
+    rules.push(VISUAL_DESIGN_GUIDE);
+  }
   if (options.autonomous && profile.autonomousRules.length > 0) {
     rules.push(...profile.autonomousRules);
   }
