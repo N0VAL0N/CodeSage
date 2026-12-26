@@ -205,10 +205,16 @@ export function useAgentChat({
       }
 
       const remote = await remotePromise;
-      if (cancelled || remote.messages.length === 0) return;
+      if (cancelled) return;
+      if (remote.messages.length === 0) {
+        // Новая сессия, но у аккаунта есть итерационная память: показываем её
+        // размер в шапке, чтобы было видно, что агент помнит прошлые задачи.
+        if (remote.accountMemory.length > 0) setMemoryCount(remote.accountMemory.length);
+        return;
+      }
 
       historyRef.current = remote.messages;
-      setMemoryCount(remote.messages.length);
+      setMemoryCount(remote.messages.length + remote.accountMemory.length);
 
       const restored: ChatItem[] = [];
       remote.messages.forEach((message, index) => {
@@ -688,6 +694,9 @@ export function useAgentChat({
           ...item,
           text: finalText,
           status: result.incompleteStep ? "error" : "done",
+          ...(result.suggestions && result.suggestions.length > 0
+            ? { suggestions: result.suggestions }
+            : {}),
         }));
 
         // Отчёт преподавателю: запрос, ответ и шаги этого хода.

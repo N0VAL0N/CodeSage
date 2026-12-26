@@ -648,7 +648,17 @@ export function MinimalWorkspace({
 
             {hasMessages ? (
               <div className="mt-4 flex min-h-0 w-full max-w-4xl flex-1 flex-col overflow-hidden rounded-2xl border border-border/60 bg-background">
-                <ChatMessages items={items} className="px-4 py-4" />
+                <ChatMessages
+                  items={items}
+                  className="px-4 py-4"
+                  onSuggestion={
+                    isAgentMode
+                      ? (prompt) => {
+                          if (!activeStreaming) void agentChat.submit(prompt);
+                        }
+                      : undefined
+                  }
+                />
 
                 {isAgentMode && agentChat.patches.length > 0 ? (
                   autonomousActive || agentChat.pendingCount === 0 ? (

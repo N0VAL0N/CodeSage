@@ -54,6 +54,7 @@ import {
 } from './loop-guard';
 import { StepState } from './step-state';
 import { executeToolBatch, loopErrorText } from './tool-runner';
+import { buildFollowUpSuggestions, type FollowUpSuggestion } from './suggestions';
 import {
   notifyTool,
   type AgentToolCall,
@@ -131,6 +132,8 @@ export interface AgentRunResult {
    * напоминания. Шаг не закрыт: интерфейс не должен двигать общий план.
    */
   incompleteStep?: boolean;
+  /** Кнопки следующего шага: пользователь выбирает явно, что добавить. */
+  suggestions?: FollowUpSuggestion[];
 }
 
 export interface AgentRunnerOptions {
@@ -480,15 +483,42 @@ export async function runAgent({
     patches: [...collectedPatches, ...roundLive.map((item) => item.patch)],
   });
 
-  const finalResult = (): AgentRunResult => ({
-    text: texts.filter((text) => text.length > 0).join('\n\n'),
-    applied: [...collectedApplied],
-    patches: [...collectedPatches],
-    budget,
-    usage,
-    ...(reasonings.length > 0 ? { reasoning: reasonings.join('\n') } : {}),
-    ...(completedPlanSteps.length > 0 ? { completedPlanSteps } : {}),
-  });
+  const finalResult = (): AgentRunResult => {
+    const touched = [
+      ...new Set([
+        ...collectedApplied.filter((item) => item.ok).map((item) => item.filePath),
+        ...collectedPatches
+          .map((patch) => patch.filePath)
+          .filter((path): path is string => typeof path === 'string' && path.length > 0),
+      ]),
+    ];
+    let contentSample = '';
+    for (const path of touched.slice(0, 2)) {
+      try {
+        contentSample += `${engine.readFileSync(path) ?? ''}\n`;
+      } catch {
+        // Файл мог быть удалён или движок в тесте без чтения — подсказки от этого не зависят.
+      }
+    }
+
+    const suggestions = buildFollowUpSuggestions({
+      request: userMessage,
+      response: texts.join('\n'),
+      files: touched,
+      contentSample: contentSample.slice(0, 12_000),
+    });
+
+    return {
+      text: texts.filter((text) => text.length > 0).join('\n\n'),
+      applied: [...collectedApplied],
+      patches: [...collectedPatches],
+      budget,
+      usage,
+      ...(reasonings.length > 0 ? { reasoning: reasonings.join('\n') } : {}),
+      ...(completedPlanSteps.length > 0 ? { completedPlanSteps } : {}),
+      ...(suggestions.length > 0 ? { suggestions } : {}),
+    };
+  };
 
   const stoppedResult = (
     text: string,

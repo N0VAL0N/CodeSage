@@ -139,6 +139,9 @@ export function AgentPanel({
 
       <ChatMessages
         items={chat.items}
+        onSuggestion={(prompt) => {
+          if (!chat.isRunning) void chat.submit(prompt);
+        }}
         empty={
           <div className="space-y-2.5">
             <p className="text-sm leading-6 text-muted-foreground">

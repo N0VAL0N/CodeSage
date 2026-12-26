@@ -4,6 +4,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 
 import { MarkdownText } from "@/components/chat/MarkdownText";
 import { groupChatEvents, type ChatEventItem } from "@/lib/client/chat-events";
+import type { FollowUpSuggestion } from "@/lib/core/agent/suggestions";
 import { cn } from "@/lib/utils";
 
 /**
@@ -30,6 +31,8 @@ export interface ChatItem {
   thinking?: string;
   /** Шаги инструментов под ответом агента. */
   events?: ChatEventItem[];
+  /** Кнопки следующего шага: пользователь выбирает явно. */
+  suggestions?: FollowUpSuggestion[];
 }
 
 interface ChatMessagesProps {
@@ -37,9 +40,11 @@ interface ChatMessagesProps {
   /** Что показать вместо пустого чата: подсказки, быстрые задачи. */
   empty?: ReactNode;
   className?: string;
+  /** Нажатие на кнопку-рекомендацию: отправляет её prompt новым ходом. */
+  onSuggestion?: (prompt: string) => void;
 }
 
-export function ChatMessages({ items, empty, className }: ChatMessagesProps) {
+export function ChatMessages({ items, empty, className, onSuggestion }: ChatMessagesProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -147,6 +152,24 @@ export function ChatMessages({ items, empty, className }: ChatMessagesProps) {
                 <span className="ml-0.5 inline-block h-3.5 w-px animate-pulse bg-foreground align-middle" />
               ) : null}
             </div>
+            {item.role === "assistant" &&
+            item.status === "done" &&
+            item.suggestions &&
+            item.suggestions.length > 0 ? (
+              <div className="flex max-w-[92%] flex-wrap gap-2" aria-label="Что сделать дальше">
+                {item.suggestions.map((suggestion) => (
+                  <button
+                    key={suggestion.label}
+                    type="button"
+                    onClick={() => onSuggestion?.(suggestion.prompt)}
+                    disabled={!onSuggestion}
+                    className="rounded-full border border-border/60 px-3 py-1 text-left text-[11px] leading-5 text-muted-foreground transition-colors hover:border-border hover:text-foreground disabled:opacity-50"
+                  >
+                    {suggestion.label}
+                  </button>
+                ))}
+              </div>
+            ) : null}
           </div>
         );
       })}
