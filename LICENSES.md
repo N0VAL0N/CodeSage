@@ -4,21 +4,24 @@
 некоммерческие лицензии — нет. Проверка автоматическая:
 
 ```bash
-npm run licenses:check
+pnpm --filter @codesage/web run licenses:check   # или cd apps/web && npm run licenses:check
 ```
 
-Скрипт читает `package-lock.json`, разбирает выражения `AND`/`OR`, падает на
-`GPL`, `AGPL`, `SSPL`, `BUSL`, `UNLICENSED`, `CC-BY-NC` и выводит сводку по
-лицензиям.
+Скрипт обходит установленные `node_modules` (pnpm `.pnpm`, npm-раскладку и
+воркспейсы), схлопывает дубликаты по `имя@версия`, разбирает выражения
+`AND`/`OR`, падает на `GPL`, `AGPL`, `SSPL`, `BUSL`, `UNLICENSED`, `CC-BY-NC` и
+выводит сводку по лицензиям. Lock-файл не читается: `pnpm-lock.yaml` не хранит
+поле `license`, а обход дерева работает одинаково для pnpm и npm.
 
-## Результат на 13.12.2026
+## Результат на 26.12.2026
 
-- Пакетов в lock-файле: **920**.
-- MIT: **720**; Apache-2.0: **88**; ISC: **32**; BSD (2/3): **22**.
-- MPL-2.0: **13** (`lightningcss` — file-level copyleft, библиотека не
+- Уникальных пакетов в установленном дереве: **716**.
+- MIT: **570**; Apache-2.0: **73**; ISC: **26**; BSD (2/3): **22**.
+- MPL-2.0: **3** (`lightningcss` — file-level copyleft, библиотека не
   модифицируется).
-- LGPL-3.0: **14** (опциональные бинарники `sharp`/`libvips` для Next Image;
-  динамическая линковка, исходники не меняются).
+- LGPL-3.0: **1** (+ составные выражения `Apache-2.0 AND LGPL-3.0-or-later`,
+  опциональные бинарники `sharp`/`libvips` для Next Image; динамическая
+  линковка, исходники не меняются).
 - GPL/AGPL/SSPL/BUSL/NC: **0**.
 
 ## Что это значит

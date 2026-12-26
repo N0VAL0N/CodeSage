@@ -8,24 +8,24 @@
 
 | Где | Значение | Как менять | Зачем |
 |---|---|---|---|
-| `src/lib/core/agent/budget.ts` | Free 300k / Standard 2M / Pro 8M / Team 30M / «Тестировщик» 30M токенов в неделю; потолок безлимита `UNLIMITED_WEEKLY_TOKENS = 1 000 000 000`; TTL счётчика 8 дней; мягкий порог 80% | env `FREE_WEEKLY_TOKENS`, `STANDARD_WEEKLY_TOKENS`, `PRO_WEEKLY_TOKENS`, `TEAM_WEEKLY_TOKENS`, `TESTER_WEEKLY_TOKENS`, `UNLIMITED_WEEKLY_TOKENS` | недельная квота «новых» токенов; тариф `tester` открывается токеном из `CODESAGE_TESTER_TOKENS` |
-| `src/lib/billing/catalog.ts` | Standard 690 ₽, Pro 1990 ₽, Team 6990 ₽, Free 0 ₽; докупка +2M за 299 ₽ | константы каталога | тарифная сетка и пакет докупки |
-| `src/lib/core/diff/applier.ts` | `SEARCH_RECOMMENDED_LINES = 10` | промпт (отдельный коммит) | рекомендация размера SEARCH; жёсткого лимита строк нет |
-| `src/lib/server/chat-store.ts` | история 120 сообщений, TTL 7 дней, 5 фактов, 8 000 символов/сообщение, 500 символов/факт | константы модуля | память диалога в KV |
-| `src/lib/core/agent/history.ts` | compact trigger 40 сообщений, keep recent 12, stub 40 символов; ContextPolicy `window = 48`, `maxChars = 8 000`, `reasoning_content ≤ 12 000` | константы модуля | Auto Compact, обрезка окна и reasoning в истории |
-| `src/lib/core/agent/tool-args.ts` | `MIN_FILE_CONTENT_CHARS = 10`, `MAX_FILE_CHUNK_CHARS = 10 000` | константа модуля | `create_file`/`append_file` не принимают заглушку и файл больше 10 000 символов за один вызов — большой файл делится на части |
-| `src/lib/core/agent/loop-guard.ts` | suffix 80/100 символов, semantic 3 повтора (абзац ≥ 40), stagnation 4 хода / 0.85, проверка стрима каждые 50 символов, чтений файла ≤ 20, recovery ≤ 2 | константы модуля | детекторы петель и защита от бесконечных повторов |
-| `src/lib/core/llm/client.ts` | `DEFAULT_AGENT_MAX_TOKENS = 8 000` | env `AGENT_MAX_TOKENS` | лимит вывода одного раунда агента; `finish_reason: length` считается обрывом, а не валидным tool_call |
-| `src/lib/support/knowledge.ts` | `SUPPORT_MAX_MESSAGES = 6`, `SUPPORT_MAX_MESSAGE_CHARS = 2 000` | константы модуля | история и длина реплики чата поддержки; FAQ и системный промпт берут цифры из `catalog.ts`/`budget.ts` |
-| `src/app/api/support/chat/route.ts` | `SUPPORT_RATE_LIMIT` (20/мин), `SUPPORT_MAX_TOKENS` (800), `temperature: 0.2`, `thinking: disabled` | env `SUPPORT_RATE_LIMIT`, `SUPPORT_MAX_TOKENS` | бот поддержки: лимит и ответ модели; FAQ отвечает без токенов |
-| `src/lib/ide/browser/protocol.ts` | `MAX_PLAN_STEPS = 8`, `SNAPSHOT_MAX_CHARS = 1 400`, `STEP_MAX_CHARS = 160`, `SNAPSHOT_MAX_NODES = 400`, mobile 390×844 | константы модуля | экономика DOM-агента |
-| `src/app/api/agent/browser/route.ts` | `PLAN_MAX_TOKENS = 700`, `REPORT_MAX_TOKENS = 400`, `MAX_LOG_LINES = 12` | константы роута | лимиты двух вызовов DOM-агента |
-| `src/lib/core/agent/planner.ts` | шаги/ветки плана — структура, лимит раундов отсутствует | — | план как данные |
-| `src/lib/core/agent/plan-generator.ts` | `MAX_GENERATED_STEPS = 3`, `MAX_SUBSTEPS = 5` | константы модуля | общий план 1–3 этапа, внутри этапа 2–5 микро-шагов |
-| `src/lib/core/agent/runner.ts` | `MAX_GRAPH_CONTEXT_CHARS = 4 000` | константа модуля | граф в первом контексте |
-| `src/lib/core/agent/tool-runner.ts` | `MAX_RUN_COMMITS = 2` | константа модуля | не больше 2 коммитов за запуск; guard'ы батча инструментов (readPaths, preview/snapshot, лимит чтений) |
-| `src/lib/core/agent/action-guard.ts` | `MAX_REASONING_CHARS = 6 000`, `MAX_REASONING_LINES = 120`, `MAX_ACTION_RETRIES = 1`, `MAX_TRUNCATION_RETRIES = 1` | константы модуля | обрыв «философии» без tool_call; один повтор «сейчас же вызови инструмент»; один повтор после обрыва вывода |
-| `src/lib/client/editor-state.ts` | нет лимитов; активный файл в памяти вкладки | — | снимок для наставника |
+| `apps/web/src/lib/core/agent/budget.ts` | Free 300k / Standard 2M / Pro 8M / Team 30M / «Тестировщик» 30M токенов в неделю; потолок безлимита `UNLIMITED_WEEKLY_TOKENS = 1 000 000 000`; TTL счётчика 8 дней; мягкий порог 80% | env `FREE_WEEKLY_TOKENS`, `STANDARD_WEEKLY_TOKENS`, `PRO_WEEKLY_TOKENS`, `TEAM_WEEKLY_TOKENS`, `TESTER_WEEKLY_TOKENS`, `UNLIMITED_WEEKLY_TOKENS` | недельная квота «новых» токенов; тариф `tester` открывается токеном из `CODESAGE_TESTER_TOKENS` |
+| `apps/web/src/lib/billing/catalog.ts` | Standard 690 ₽, Pro 1990 ₽, Team 6990 ₽, Free 0 ₽; докупка +2M за 299 ₽ | константы каталога | тарифная сетка и пакет докупки |
+| `apps/web/src/lib/core/diff/applier.ts` | `SEARCH_RECOMMENDED_LINES = 10` | промпт (отдельный коммит) | рекомендация размера SEARCH; жёсткого лимита строк нет |
+| `apps/web/src/lib/server/chat-store.ts` | история 120 сообщений, TTL 7 дней, 5 фактов, 8 000 символов/сообщение, 500 символов/факт | константы модуля | память диалога в KV |
+| `apps/web/src/lib/core/agent/history.ts` | compact trigger 40 сообщений, keep recent 12, stub 40 символов; ContextPolicy `window = 48`, `maxChars = 8 000`, `reasoning_content ≤ 12 000` | константы модуля | Auto Compact, обрезка окна и reasoning в истории |
+| `apps/web/src/lib/core/agent/tool-args.ts` | `MIN_FILE_CONTENT_CHARS = 10`, `MAX_FILE_CHUNK_CHARS = 10 000` | константа модуля | `create_file`/`append_file` не принимают заглушку и файл больше 10 000 символов за один вызов — большой файл делится на части |
+| `apps/web/src/lib/core/agent/loop-guard.ts` | suffix 80/100 символов, semantic 3 повтора (абзац ≥ 40), stagnation 4 хода / 0.85, проверка стрима каждые 50 символов, чтений файла ≤ 20, recovery ≤ 2 | константы модуля | детекторы петель и защита от бесконечных повторов |
+| `apps/web/src/lib/core/llm/client.ts` | `DEFAULT_AGENT_MAX_TOKENS = 8 000` | env `AGENT_MAX_TOKENS` | лимит вывода одного раунда агента; `finish_reason: length` считается обрывом, а не валидным tool_call |
+| `apps/web/src/lib/support/knowledge.ts` | `SUPPORT_MAX_MESSAGES = 6`, `SUPPORT_MAX_MESSAGE_CHARS = 2 000` | константы модуля | история и длина реплики чата поддержки; FAQ и системный промпт берут цифры из `catalog.ts`/`budget.ts` |
+| `apps/web/src/app/api/support/chat/route.ts` | `SUPPORT_RATE_LIMIT` (20/мин), `SUPPORT_MAX_TOKENS` (800), `temperature: 0.2`, `thinking: disabled` | env `SUPPORT_RATE_LIMIT`, `SUPPORT_MAX_TOKENS` | бот поддержки: лимит и ответ модели; FAQ отвечает без токенов |
+| `apps/web/src/lib/ide/browser/protocol.ts` | `MAX_PLAN_STEPS = 8`, `SNAPSHOT_MAX_CHARS = 1 400`, `STEP_MAX_CHARS = 160`, `SNAPSHOT_MAX_NODES = 400`, mobile 390×844 | константы модуля | экономика DOM-агента |
+| `apps/web/src/app/api/agent/browser/route.ts` | `PLAN_MAX_TOKENS = 700`, `REPORT_MAX_TOKENS = 400`, `MAX_LOG_LINES = 12` | константы роута | лимиты двух вызовов DOM-агента |
+| `apps/web/src/lib/core/agent/planner.ts` | шаги/ветки плана — структура, лимит раундов отсутствует | — | план как данные |
+| `apps/web/src/lib/core/agent/plan-generator.ts` | `MAX_GENERATED_STEPS = 3`, `MAX_SUBSTEPS = 5` | константы модуля | общий план 1–3 этапа, внутри этапа 2–5 микро-шагов |
+| `apps/web/src/lib/core/agent/runner.ts` | `MAX_GRAPH_CONTEXT_CHARS = 4 000` | константа модуля | граф в первом контексте |
+| `apps/web/src/lib/core/agent/tool-runner.ts` | `MAX_RUN_COMMITS = 2` | константа модуля | не больше 2 коммитов за запуск; guard'ы батча инструментов (readPaths, preview/snapshot, лимит чтений) |
+| `apps/web/src/lib/core/agent/action-guard.ts` | `MAX_REASONING_CHARS = 6 000`, `MAX_REASONING_LINES = 120`, `MAX_ACTION_RETRIES = 1`, `MAX_TRUNCATION_RETRIES = 1` | константы модуля | обрыв «философии» без tool_call; один повтор «сейчас же вызови инструмент»; один повтор после обрыва вывода |
+| `apps/web/src/lib/client/editor-state.ts` | нет лимитов; активный файл в памяти вкладки | — | снимок для наставника |
 
 ## Rate limit (env + дефолт в минуту)
 
@@ -43,58 +43,60 @@
 | `/api/progress` | `PROGRESS_RATE_LIMIT` | 60 |
 | `/api/billing/activate` | `BILLING_ACTIVATE_RATE_LIMIT` | 10 |
 
-Все окна — `60_000` мс; `MAX_KEYS = 5_000` в `src/lib/server/rate-limit.ts`.
+Все окна — `60_000` мс; `MAX_KEYS = 5_000` в `apps/web/src/lib/server/rate-limit.ts`.
 
 ## Песочница, VFS и предпросмотр
 
 | Где | Значение | Заметка |
 |---|---|---|
-| `src/lib/ide/folder-access.ts` | `MAX_FOLDER_FILES = 200`, `MAX_FOLDER_FILE_CHARS = 400_000` | импорт папки с диска |
-| `src/lib/ide/persistence.ts` | `MAX_SNAPSHOT_CHARS = 1_500_000`, `MAX_FILE_CHARS = 400_000`; файлы проекта — `codesage:project:<id>` | снимок в localStorage |
-| `src/hooks/use-ide-engine.ts` | `AUTO_PERSIST_DELAY_MS = 700` | дебаунс автосохранения файлов проекта |
-| `src/lib/client/chat-storage.ts` | `MAX_STORED_CHAT_ITEMS = 100` | локальная история чата |
-| `src/lib/ide/tools/search.ts` | 8 файлов, 4 строки/файл, 2 000 символов ответа | `search_code` |
-| `src/lib/ide/index/symbols.ts` | `SYMBOL_FILES_LIMIT = 400`, `SYMBOL_RESULT_LIMIT = 20`, `SYMBOL_MAX_CHARS = 2_000` | индекс символов |
-| `src/lib/ide/graph.ts` | `GRAPH_MAX_FILES = 80`, `GRAPH_MAX_EDGES = 240` | граф импортов/вызовов |
-| `src/lib/client/project-files.ts` | 250 файлов, 160 КБ/файл, 4 МБ всего | импорт проекта |
-| `src/lib/client/commands.ts` | 400 файлов и 40 команд в палитре | `Cmd/Ctrl+K` |
-| `src/lib/client/workspace-layout.ts` | левая панель 224–420 px, правая 320–640 px, дефолт 288/400 | раскладка |
-| `src/lib/client/project-templates.ts` | имя проекта ≤ 60 символов | шаблоны |
-| `src/lib/ide/runtime.ts` | Pyodide 0.26.4 (CDN), `http://`/CDN ассеты не инлайнятся | Python-предпросмотр |
+| `apps/web/src/lib/ide/folder-access.ts` | `MAX_FOLDER_FILES = 200`, `MAX_FOLDER_FILE_CHARS = 400_000` | импорт папки с диска |
+| `apps/web/src/lib/ide/persistence.ts` | `MAX_SNAPSHOT_CHARS = 1_500_000`, `MAX_FILE_CHARS = 400_000`; файлы проекта — `codesage:project:<id>` | снимок в localStorage |
+| `apps/web/src/hooks/use-ide-engine.ts` | `AUTO_PERSIST_DELAY_MS = 700` | дебаунс автосохранения файлов проекта |
+| `apps/web/src/lib/client/chat-storage.ts` | `MAX_STORED_CHAT_ITEMS = 100` | локальная история чата |
+| `apps/web/src/lib/ide/tools/search.ts` | 8 файлов, 4 строки/файл, 2 000 символов ответа | `search_code` |
+| `apps/web/src/lib/ide/index/symbols.ts` | `SYMBOL_FILES_LIMIT = 400`, `SYMBOL_RESULT_LIMIT = 20`, `SYMBOL_MAX_CHARS = 2_000` | индекс символов |
+| `apps/web/src/lib/ide/graph.ts` | `GRAPH_MAX_FILES = 80`, `GRAPH_MAX_EDGES = 240` | граф импортов/вызовов |
+| `apps/web/src/lib/client/project-files.ts` | 250 файлов, 160 КБ/файл, 4 МБ всего | импорт проекта |
+| `apps/web/src/lib/client/commands.ts` | 400 файлов и 40 команд в палитре | `Cmd/Ctrl+K` |
+| `apps/web/src/lib/client/workspace-layout.ts` | левая панель 224–420 px, правая 320–640 px, дефолт 288/400 | раскладка |
+| `apps/web/src/lib/client/project-templates.ts` | имя проекта ≤ 60 символов | шаблоны |
+| `apps/web/src/lib/ide/runtime.ts` | Pyodide 0.26.4 (CDN), `http://`/CDN ассеты не инлайнятся | Python-предпросмотр |
 
 ## Редактор и UI
 
 | Где | Значение | Заметка |
 |---|---|---|
-| `src/lib/client/editor-settings.ts` | шрифт 10–24 px (дефолт 13), таб 2–8 (дефолт 2) | `editor-settings` в localStorage |
-| `src/lib/client/editor-tabs.ts` | `MAX_OPEN_TABS = 12` | вкладки редактора |
-| `src/components/workspace/EditorPane.tsx` | `PERSIST_DELAY_MS = 800` | дебаунс снимка |
-| `src/components/workspace/PreviewPane.tsx` | mobile 390×844 (из `protocol.ts`), полноэкранный режим — портал `fixed inset-0 h-dvh` | предпросмотр |
-| `src/components/project/ProjectSessionView.tsx` | дебаунс обновления скелета 1 500 мс | панель скелета, не cachePrefix |
-| `src/components/classes/ClassesPanel.tsx`, `ClassDetail.tsx` | `COPY_FEEDBACK_MS = 1500` | подпись «Скопирован» у кода приглашения |
-| `src/content/tasks/index.ts` | `TASK_XP`: critical 40, major 30, minor 20 | XP за решённую задачу каталога; ключ прогресса `task:<id>` |
-| `src/lib/classes/assignment-logic.ts` | 20 файлов, 40 000 символов/файл, 200 000 всего, 10 тестов, 4 000 символов/тест | задания класса |
-| `src/lib/classes/test-results.ts` | 40 запросов, 120 событий, 4 000 текста, 800 сообщение | отчёт сдачи |
-| `src/lib/server/hidden-tests.ts` | 1 000 мс тест, 1 500 мс модуль, 6 000 мс сдача, 200 экспортов | `node:vm` |
-| `src/lib/server/progress.ts` | 500 ключей, XP ≤ 10 000 000, стрик ≤ 3 650 | `learning_progress` |
-| `src/lib/server/kv.ts` | `MAX_MEMORY_KEYS = 500` | память без Redis |
-| `src/lib/server/password.ts` | scrypt keylen 64, salt 16 байт | пароли |
-| `src/lib/server/session.ts` | TTL сессии (`SESSION_TTL_SEC`) | 30 дней — в константе модуля |
+| `apps/web/src/lib/client/editor-settings.ts` | шрифт 10–24 px (дефолт 13), таб 2–8 (дефолт 2) | `editor-settings` в localStorage |
+| `apps/web/src/lib/client/editor-tabs.ts` | `MAX_OPEN_TABS = 12` | вкладки редактора |
+| `apps/web/src/components/workspace/EditorPane.tsx` | `PERSIST_DELAY_MS = 800` | дебаунс снимка |
+| `apps/web/src/components/workspace/PreviewPane.tsx` | mobile 390×844 (из `protocol.ts`), полноэкранный режим — портал `fixed inset-0 h-dvh` | предпросмотр |
+| `apps/web/src/components/project/ProjectSessionView.tsx` | дебаунс обновления скелета 1 500 мс | панель скелета, не cachePrefix |
+| `apps/web/src/components/classes/ClassesPanel.tsx`, `ClassDetail.tsx` | `COPY_FEEDBACK_MS = 1500` | подпись «Скопирован» у кода приглашения |
+| `packages/content/src/tasks/index.ts` | `TASK_XP`: critical 40, major 30, minor 20 | XP за решённую задачу практики; ключ прогресса `task:<id>` (сгенерированной задаче severity даёт `generatedTaskToTask`) |
+| `apps/web/src/lib/client/generated-tasks.ts` | `MAX_GENERATED_TASKS = 8` | сколько сгенерированных задач держит localStorage (`codesage:generated-tasks:v1`) |
+| `apps/web/src/lib/classes/assignment-logic.ts` | 20 файлов, 40 000 символов/файл, 200 000 всего, 10 тестов, 4 000 символов/тест | задания класса |
+| `apps/web/src/lib/classes/test-results.ts` | 40 запросов, 120 событий, 4 000 текста, 800 сообщение | отчёт сдачи |
+| `apps/web/src/lib/server/hidden-tests.ts` | 1 000 мс тест, 1 500 мс модуль, 6 000 мс сдача, 200 экспортов | `node:vm` |
+| `apps/web/src/lib/server/progress.ts` | 500 ключей, XP ≤ 10 000 000, стрик ≤ 3 650 | `learning_progress` |
+| `apps/web/src/lib/server/kv.ts` | `MAX_MEMORY_KEYS = 500` | память без Redis |
+| `apps/web/src/lib/server/password.ts` | scrypt keylen 64, salt 16 байт | пароли |
+| `apps/web/src/lib/server/session.ts` | TTL сессии (`SESSION_TTL_SEC`) | 30 дней — в константе модуля |
 
 ## Бизнес-цифры и тексты
 
 | Где | Значение | Заметка |
 |---|---|---|
-| `src/app/(marketing)/pricing/page.tsx` | тарифы и цены берутся из `PLAN_CATALOG` | лендинг и FAQ |
-| `src/lib/landing-v2/content.ts` | тарифы и цены берутся из `PLAN_CATALOG` | дополнительный лендинг `/landing` |
-| `src/lib/billing/pricing.ts` | наценка/курс юаня и окна peak/off-peak | юнит-экономика |
-| `src/lib/billing/plan.ts` | `student_pro` / `student_edu` → Standard; `pro` → Pro; `generator` / `student_generator` / `pro_plus` → Team | лицензии |
-| `src/lib/server/task-quota.ts` | Free 3 задачи/день (исторический fallback; Pro/Team безлимитны) | `DEFAULT_FREE_DAILY_TASKS` |
-| `src/lib/core/agent/memory.ts` | `max_tokens: 80`, `temperature: 0.1` у сжатия истории | серверный вызов |
+| `apps/web/src/app/(marketing)/pricing/page.tsx` | тарифы и цены берутся из `PLAN_CATALOG` | лендинг и FAQ |
+| `apps/web/src/lib/landing-v2/content.ts` | тарифы и цены берутся из `PLAN_CATALOG` | дополнительный лендинг `/landing` |
+| `apps/web/src/lib/billing/pricing.ts` | наценка/курс юаня и окна peak/off-peak | юнит-экономика |
+| `apps/web/src/lib/billing/plan.ts` | `student_pro` / `student_edu` → Standard; `pro` → Pro; `generator` / `student_generator` / `pro_plus` → Team | лицензии |
+| `apps/web/src/lib/server/task-quota.ts` | Free 3 задачи/день (исторический fallback; Pro/Team безлимитны) | `DEFAULT_FREE_DAILY_TASKS` |
+| `apps/web/src/lib/core/agent/memory.ts` | `max_tokens: 80`, `temperature: 0.1` у сжатия истории | серверный вызов |
 
 ## Как искать новые числа
 
 ```powershell
-Get-ChildItem src -Recurse -File | Where-Object { $_.Extension -in '.ts','.tsx' } |
+Get-ChildItem apps/web/src, packages/content/src -Recurse -File |
+  Where-Object { $_.Extension -in '.ts','.tsx' } |
   Select-String -Pattern 'const [A-Z_]+ = [0-9_]+|MAX_|LIMIT|300_000|690|1990|6990|299'
 ```

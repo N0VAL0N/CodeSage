@@ -3,8 +3,8 @@
 Мультитул для разработки и обучения с ИИ в браузере: **агент-разработчик + сократический
 наставник + песочница с редактором** в одном воркспейсе. Наставник **не пишет код за вас**:
 он читает проект, показывает дефект, задаёт вопросы и доводит до решения руками — уровни
-подсказок растут от «где смотреть» до «вот патч». Сверху — учебный маршрут, каталог задач,
-классы для преподавателя и бот поддержки. Ставится нулём: браузерная песочница `memfs` +
+подсказок растут от «где смотреть» до «вот патч». Сверху — генератор личных задач, классы для
+преподавателя и бот поддержки. Ставится нулём: браузерная песочница `memfs` +
 `esbuild-wasm`, папка проекта открывается с диска (File System Access API в Chromium) или живёт
 в `localStorage`.
 
@@ -22,7 +22,7 @@
   В шаблонах уже есть дизайн-токены и классы (`STARTER_STYLES`), а «Лендинг» собирает hero,
   карточки, шаги и FAQ. Шаблон проходит тот же анализ и маскер, стартовые файлы сразу
   становятся первым чекпоинтом.
-- **Форматы воркспейса — один реестр.** `src/lib/core/formats.ts` решает, что попадёт в VFS,
+- **Форматы воркспейса — один реестр.** `apps/web/src/lib/core/formats.ts` решает, что попадёт в VFS,
   что уйдёт в анализ и что соберёт предпросмотр: JS/TS/JSX/TSX, Python, Rust, Go, C, C++,
   C#, CSS/HTML/MD/конфиги. На сервер отправляется только код; `.env` остаётся на устройстве.
   Предпросмотр: JS/TS — esbuild (`{ js, css }` в `<style>`), HTML — инлайн локальных CSS/JS,
@@ -32,7 +32,7 @@
   `F12` через индекс символов, форматирование Prettier, поиск/замена по проекту, файловые
   операции и мобильное редактирование. ZIP-выгрузка (`fflate`) не включает `.env`/`.git`/
   `node_modules`; «Записать в папку» сама открывает picker, если handle ещё не выдан.
-- **Граф кода в духе Graphify.** `src/lib/ide/graph.ts` строит граф импортов и вызовов и
+- **Граф кода в духе Graphify.** `apps/web/src/lib/ide/graph.ts` строит граф импортов и вызовов и
   impact-анализ без LLM и без сети: инструменты `get_dependency_graph`, `get_call_graph`,
   `get_impact_analysis` доступны агенту, вкладка «Граф» показывает кликабельные узлы и связи.
 - **Два контура** (`dev_solo` — «Разработка», `learn_with_teacher` — «Наставник») — это данные,
@@ -56,7 +56,7 @@
   690 ₽/мес, Pro 1990 ₽/мес, Team 6990 ₽/мес; при 80% появляется мягкое предупреждение, при
   100% — докупка +2M за 299 ₽ или переход выше. Отдельно есть тариф **«Тестировщик»** (30M в
   неделю, генерация задач включена): он не продаётся, а открывается в профиле токеном из env
-  `CODESAGE_TESTER_TOKENS`. Цифры живут в env и `src/lib/billing/catalog.ts`.
+  `CODESAGE_TESTER_TOKENS`. Цифры живут в env и `apps/web/src/lib/billing/catalog.ts`.
 - **Аккаунты и классы** — вход по почте и паролю, серверные сессии в Postgres (`sessions`),
   преподаватель создаёт класс и раздаёт код (страница класса: роль, участники, копирование кода,
   дашборд/отчёты/конструктор, статусы сдач цветными плашками), студент входит по коду. Ключ вуза
@@ -66,10 +66,13 @@
   квотами из `catalog.ts`, недельную и месячную ёмкость и докупку +2M за 299 ₽ — без перехода
   на маркетинговый лендинг. «Тарифы и квоты» в сайдбаре ведут туда же. Там же блок активации:
   ключ вуза/школы или токен тестировщика (`POST /api/billing/activate`).
-- **Маршрут и задачи.** `/app` — прогресс по юнитам и шагам: статусы «закрыт / следующий /
-  впереди», тип, проверка и XP; шаги-чтение закрываются кнопкой, шаги с тестами уводят в
-  воркспейс. `/tasks` — каталог с поиском и фильтрами по теме и важности; решённая задача
-  (все проверки зелёные) даёт XP, продлевает стрик и помечается «решено».
+- **Задачи (личная практика).** `/tasks` — генератор вместо статического каталога: выбираешь
+  сложность, стек и тему, задача приходит файлами и проверками и открывается в песочнице
+  `/tasks/generated/[id]/solve`. Генерация включена в Pro/Team/«Тестировщик» и не тратит
+  недельную квоту токенов; сами задачи живут в `localStorage`. Решённая задача (все проверки
+  зелёные) даёт XP, продлевает стрик и помечается «решено», список сохранённых задач виден
+  на `/tasks`. Старый `/app` («Маршрут») удалён и редиректит на `/home`; маршрут остался
+  контентом для плана наставника (`packages/content/src/curriculum`).
 - **Тема лендинга и приложения.** Один переключатель светлой/тёмной темы на весь сайт
   (`ThemeToggle` в шапке основного лендинга и `/landing`): палитра дополнительного лендинга
   переведена на переменные `--lp-*` и следует теме.
@@ -77,16 +80,36 @@
   квоты, ключи вуза, классы, прогресс, форматы, ошибки 429/503), затем модель с тем же
   факт-листом. Роут `/api/support/chat` тратит общую недельную квоту, ограничен
   `SUPPORT_RATE_LIMIT` и держит историю не длиннее 6 реплик.
-- **Лицензии проверяемы.** `npm run licenses:check` проходит по lock-файлу и падает на
+- **Лицензии проверяемы.** `licenses:check` обходит установленные `node_modules` и падает на
   GPL/AGPL/SSPL/BUSL/NC. Политика и исключения — в [`LICENSES.md`](./LICENSES.md).
+
+## Монорепо
+
+```
+package.json + turbo.json + pnpm-workspace.yaml   оркестрация: pnpm dev|build|lint|test|check-types → turbo
+apps/web                                          приложение Next.js (весь код продукта, конфиги, скрипты)
+packages/content                                  пакет @codesage/content: маршрут, справочники задач, подсказки
+```
+
+- Менеджер пакетов — **pnpm 10** (`corepack enable pnpm`). Зависимости и app-скрипты живут в
+  `apps/web/package.json`, контент подключается как `workspace:*`.
+- Контент импортируется как `@codesage/content/*`; алиасы продублированы в
+  `apps/web/tsconfig.json`, `apps/web/vitest.config.mts` и `apps/web/next.config.ts`
+  (`transpilePackages`) и должны совпадать.
+- `.env.local` лежит в `apps/web` (шаблон — `.env.example` в корне).
+- **Vercel:** Root Directory проекта — `apps/web`, build command — `pnpm build`
+  (или `turbo run build` из корня воркспейса), output — `.next` внутри `apps/web`.
 
 ## Быстрый старт
 
 ```bash
-npm install                  # postinstall подтянет wasm (scripts/sync-wasm.js)
-cp .env.example .env.local   # или создайте .env.local руками
-npm run dev                  # http://localhost:3000
+corepack enable pnpm                       # менеджер пакетов из package.json (pnpm@10.0.0)
+pnpm install                               # postinstall подтянет wasm (apps/web/scripts/sync-wasm.js)
+cp .env.example apps/web/.env.local         # или создайте apps/web/.env.local руками
+pnpm dev                                   # http://localhost:3000 (turbo → @codesage/web dev)
 ```
+
+Нужен только Next.js без turbo: `pnpm --filter @codesage/web dev` (или `cd apps/web && npm run dev`).
 
 Минимум для локальной работы — `DEEPSEEK_API_KEY` (без него LLM-роуты честно отвечают ошибкой,
 а песочница и учебный контур работают). Полный список переменных — в таблице ниже и в
@@ -113,15 +136,17 @@ npm run dev                  # http://localhost:3000
 
 | Команда | Что делает |
 |---|---|
-| `npm run dev` / `npm run build` / `npm run start` | обычный цикл Next.js (wasm синхронизируется в `predev`/`prebuild`) |
-| `npm test` / `npm run test:watch` | Vitest: сейчас **97 файлов / 722 теста** |
-| `npm run lint` | ESLint |
-| `npm run licenses:check` | аудит лицензий зависимостей (коммерческая совместимость) |
-| `npm run test:cache` | проверка кэш-префиксов промптов |
-| `npm run db:push` / `npm run db:studio` | миграции и студия Drizzle (читают `.env.local`) |
-| `npm run keys:generate -- "<ВУЗ>" <мест> [plan]` | генерация лицензионных ключей (`student_pro` → Standard, `pro` → Pro, `team` → Team, `tester` → «Тестировщик»; старые `generator`-алиасы дают Team) |
+| `pnpm dev` / `pnpm build` / `pnpm lint` / `pnpm test` / `pnpm check-types` | корень: `turbo run …` по воркспейсам (`apps/web`, `packages/content`) |
+| `pnpm --filter @codesage/web run start` | прод-запуск Next.js после сборки (wasm синхронизируется в `predev`/`prebuild`) |
+| `pnpm --filter @codesage/web test` / `… run test:watch` | Vitest: сейчас **97 файлов / 722 теста** |
+| `pnpm --filter @codesage/web run licenses:check` | аудит лицензий по установленным `node_modules` (коммерческая совместимость) |
+| `pnpm --filter @codesage/web run test:cache` | проверка кэш-префиксов промптов |
+| `pnpm --filter @codesage/web run db:push` / `… db:studio` | миграции и студия Drizzle (читают `apps/web/.env.local`) |
+| `pnpm --filter @codesage/web run keys:generate "<ВУЗ>" <мест> [plan]` | генерация лицензионных ключей (`student_pro` → Standard, `pro` → Pro, `team` → Team, `tester` → «Тестировщик»; старые `generator`-алиасы дают Team) |
 
-Гейт перед любым коммитом: `npx tsc --noEmit` → `npm run lint` → `npm test` → `npm run build`.
+Гейт перед любым коммитом из корня: `pnpm check-types` → `pnpm lint` → `pnpm test` → `pnpm build`
+(то же по отдельности в `apps/web`: `npm run check-types` → `npm run lint` → `npm test` → `npm run build`,
+и `npm run check-types` в `packages/content`).
 
 ## Как устроено
 
@@ -163,31 +188,39 @@ npm run dev                  # http://localhost:3000
 ## Структура
 
 ```
-src/app/(marketing)      лендинг, /how-it-works, /security, /pricing, /business
-src/app/landing          дополнительный лендинг (landing-v2) со своей тёмной/светлой палитрой
-src/app/(app)            /home (аккаунт и классы), /app (маршрут), /project, /tasks[/id][/solve],
-                         /support (бот поддержки), /classes/[id][/dashboard][/assignments][/reports],
-                         /profile (аккаунт, тарифы, ключ), /settings
-src/app/(auth)           /login, /register — одна колонка, без сайдбара
-src/app/api              LLM-роуты, память диалога, учебный план, вход, классы, задания, поддержка, биллинг
-src/components/workspace три панели с ресайзом, меню как в VS Code, палитра команд
-src/components/project   наставник, агент, диффы, метры токенов и квоты
-src/lib/core             формат-реестр (formats.ts), агент, контуры, контекст, план, диффы,
-                         парсер, маскер, правила входа
-src/lib/ide              движок: memfs, esbuild-wasm, инструменты (search_code, find_symbol, граф), DOM-мост
-src/lib/server           KV, rate limit, квота, сессии, пароли, классы и задания (только сервер)
-src/lib/support          база знаний бота поддержки и разбор истории (чистые функции)
-src/lib/client           состояние редактора, применение патчей, сессии агента, прогресс и тема
-src/db, src/lib/billing  схема Drizzle (аккаунты, сессии, классы, задания, лицензии) и ключи
-src/content              учебный маршрут (юниты × шаги) и каталог задач
+package.json, turbo.json, pnpm-workspace.yaml   оркестрация воркспейсов (pnpm + turbo)
+apps/web/package.json                 зависимости и app-скрипты (@codesage/web)
+apps/web/next.config.ts, tsconfig.json, eslint.config.mjs, vitest.config.mts, drizzle.config.ts
+apps/web/scripts                      sync-wasm.js, patch-almostnode.js, generate-keys.ts, check-licenses.mjs
+apps/web/public                       статика; wasm/monaco/esbuild генерируются и не коммитятся
+apps/web/src/app/(marketing)          лендинг, /how-it-works, /security, /pricing, /business
+apps/web/src/app/landing              дополнительный лендинг (landing-v2) со своей тёмной/светлой палитрой
+apps/web/src/app/(app)                /home (аккаунт и классы), /project, /tasks[/generated/[id]/solve],
+                             /support (бот поддержки), /classes/[id][/dashboard][/assignments][/reports],
+                             /profile (аккаунт, тарифы, ключ), /settings; /app → редирект на /home
+apps/web/src/app/(auth)               /login, /register — одна колонка, без сайдбара
+apps/web/src/app/api                  LLM-роуты, память диалога, вход, классы, задания, поддержка, биллинг
+apps/web/src/components/workspace     три панели с ресайзом, меню как в VS Code, палитра команд
+apps/web/src/components/project       наставник, агент, диффы, метры токенов и квоты
+apps/web/src/lib/core                 формат-реестр (formats.ts), агент, контуры, контекст, план, диффы,
+                             парсер, маскер, правила входа
+apps/web/src/lib/ide                  движок: memfs, esbuild-wasm, инструменты (search_code, find_symbol, граф), DOM-мост
+apps/web/src/lib/server               KV, rate limit, квота, сессии, пароли, классы и задания (только сервер)
+apps/web/src/lib/support              база знаний бота поддержки и разбор истории (чистые функции)
+apps/web/src/lib/client               состояние редактора, применение патчей, сессии агента, прогресс и тема
+apps/web/src/db, apps/web/src/lib/billing  схема Drizzle (аккаунты, сессии, классы, задания, лицензии) и ключи
+packages/content/src/curriculum       учебный маршрут (юниты × шаги) для плана наставника
+packages/content/src/tasks            справочники задач (категории, важность, XP) и типы
+packages/content/src/tutor/hints.ts   уровни подсказок 1–5
 ```
 
-Документы проекта: [`story.md`](./story.md) — история продукта по датам, [`Plan.md`](./Plan.md) —
-карта блоков, статусы и пул идей, [`next.md`](./next.md) — устройство агент/IDE-стека, сравнение с
-Cline/Cursor/Qwen Code/Sber IDE и оставшиеся блоки, [`REFACTORING.md`](./REFACTORING.md) — план
-распила агента и бэклог рефакторинга, [`AGENTS.md`](./AGENTS.md) — правила и гейты для агентов,
-[`HARDCODE.md`](./HARDCODE.md) — реестр констант, лимитов и rate limit,
-[`LICENSES.md`](./LICENSES.md) — политика лицензий и исключения,
+Документы проекта: [`function.md`](./function.md) — что делает продукт, схемы потоков и логика
+кода; [`story.md`](./story.md) — история продукта по датам; [`Plan.md`](./Plan.md) — правила
+работы, решения, оставшиеся задачи и пул идей; [`next.md`](./next.md) — что дальше: открытые
+блоки, порядок и стратегия; [`REFACTORING.md`](./REFACTORING.md) — план распила агента и бэклог
+рефакторинга; [`AGENTS.md`](./AGENTS.md) — окружение, гейты и правила для агентов;
+[`HARDCODE.md`](./HARDCODE.md) — реестр констант, лимитов и rate limit;
+[`LICENSES.md`](./LICENSES.md) — политика лицензий и исключения;
 [`TEST_REPORT.md`](./TEST_REPORT.md) — ручной тест-отчёт и актуальный гейт.
 
 ## Ограничения (честно)

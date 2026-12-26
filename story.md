@@ -3,6 +3,33 @@
 > Хронология релизов и блоков: что сделано и когда. README держит только актуальное
 > описание продукта и правила запуска, здесь — журнал от первого дня до сегодня.
 
+### 26.12.2026 — монорепо, пакет контента и чистка «Маршрута»
+
+Гейт: `check-types` + `lint` + `test` (97 файлов / 722 теста) + `build` (в `apps/web`), плюс
+`check-types` в `packages/content` и `licenses:check`.
+
+- **Монорепо pnpm + turbo.** Корневой `package.json` — только оркестрация (`pnpm dev|build|lint|test|check-types`
+  → `turbo run …`), приложение переехало в `apps/web` (весь `src`, `public`, `scripts`, конфиги),
+  контент — в `packages/content`. Алиасы `@codesage/content/*` продублированы в `tsconfig.json`,
+  `vitest.config.mts` и `next.config.ts` (`transpilePackages`). `sync-wasm.js` и `patch-almostnode.js`
+  ищут `node_modules` вверх по дереву, `licenses:check` обходит установленные `node_modules`
+  вместо `package-lock.json`. В README описаны `corepack enable pnpm`, `apps/web/.env.local` и
+  Root Directory `apps/web` для Vercel.
+- **Контент — пакет `@codesage/content`.** Маршрут, справочники задач и уровни подсказок живут в
+  `packages/content/src`; импорт в приложении — `@codesage/content/curriculum|tasks|tutor/hints`.
+- **Убран хардкод задач.** Удалены статический каталог (`catalog.ts`, `assert.ts`), страницы
+  `/tasks/[id]` и `/tasks/[id]/solve`, `TaskCatalog`, `TaskCard` и локальный раннер `sandbox/run.ts`.
+  `/tasks` теперь — генератор и список сохранённых на устройстве задач (`GeneratedTaskList`,
+  `listGeneratedTasks`), `TaskWorkspace` работает только со сгенерированными задачами.
+- **Убрана страница «Маршрут».** `/app` редиректит на `/home`; удалены `CurriculumRoute`,
+  `ProgressPanel`, пункт меню и ссылки (вместо «шагов маршрута» в профиле и на главной — «решено
+  задач»). Маршрут остался контентом для плана наставника; XP и стрик растут от решённых задач.
+  Маркетинговые CTA ведут на `/home`.
+- **Документы.** `function.md` — новый документ: функционал продукта со схемами потоков, таблицами
+  API/БД/тарифов и логикой кода. `Plan.md` и `next.md` вычищены от сделанного (что работает — в
+  README, история — здесь), `AGENTS.md`/`HARDCODE.md`/`LICENSES.md`/`REFACTORING.md` обновлены
+  под пути монорепо.
+
 ### 26.12.2026 — тариф «Тестировщик» по токену из env
 
 Гейт: `tsc` + `lint` + `test` (97 файлов / 722 теста) + `build`.

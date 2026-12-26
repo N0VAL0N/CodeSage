@@ -1,0 +1,19 @@
+{
+  "name": "@codesage/content",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./curriculum": "./src/curriculum/index.ts",
+    "./curriculum/types": "./src/curriculum/types.ts",
+    "./tasks": "./src/tasks/index.ts",
+    "./tasks/types": "./src/tasks/types.ts",
+    "./tutor/hints": "./src/tutor/hints.ts"
+  },
+  "scripts": {
+    "check-types": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "^6.0.3"
+  }
+}

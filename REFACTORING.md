@@ -9,7 +9,7 @@
 
 Этот блок — опора для следующих изменений; не ломать инварианты.
 
-- **Аргументы инструментов** — `src/lib/core/agent/tool-args.ts`:
+- **Аргументы инструментов** — `apps/web/src/lib/core/agent/tool-args.ts`:
   - `parseToolArguments`: пустая строка = `{}`; непустая обязана быть полным
     JSON-объектом. Неполный JSON не превращается в `{}` и не исполняется.
   - `validateToolCallBeforeExecution`: `create_file`/`delete_file`/`read_file`
@@ -20,7 +20,7 @@
     существующего файла (чтобы «уже есть» не подменялось).
   - `formatToolArgsForLog`: в SSE/события уходят полные `args`, а для битого
     JSON — `rawArgs` + `argumentError`.
-- **Парсер стрима** — `src/lib/core/agent/tool-call-stream.ts`:
+- **Парсер стрима** — `apps/web/src/lib/core/agent/tool-call-stream.ts`:
   `ToolCallAccumulator` копит дельты и валидирует их только в `finalize()`,
   после закрытия потока и `finish_reason`. `tool_calls` исполняются только при
   `finish_reason: tool_calls` (или `null` у провайдера без поля); `length` даёт
@@ -32,21 +32,21 @@
   `append_file` больше лимита не исполняются. `append_file` добавлен в
   `fs.ts`, `executor.ts`, `registry.ts`, `types.ts` и только для `dev_solo`
   (в задании — при `allowCreateFiles`); `looksLikePatch` вынесен в
-  `src/lib/ide/tools/file-guards.ts`.
+  `apps/web/src/lib/ide/tools/file-guards.ts`.
 - **Лимит вывода и обрыв** — `llm/client.ts`: `agentMaxTokens()` (env
   `AGENT_MAX_TOKENS`, дефолт 8 000) для стрима и JSON-фолбэка. Раннер при
   `truncated` один раз (`MAX_TRUNCATION_RETRIES = 1`) просит разбить большой
   вызов; повтор слишком большого вызова после ошибки валидатора получает
   `truncationRecoveryMessage()` вместо бесконечного цикла.
-- **`StepState`** — `src/lib/core/agent/step-state.ts`: флаги шага
+- **`StepState`** — `apps/web/src/lib/core/agent/step-state.ts`: флаги шага
   (`hasAction`, `hasProductiveAction`, `lastToolFailed`), счётчики мутаций,
   предпросмотра/снимка, коммитов, обрывов и повторов собраны в один класс с
   чистыми переходами; `runner.ts` использует его вместо десяти локальных `let`.
-- **Закрытие шага** — `src/lib/core/agent/runner.ts`: `stepHasAction` ставится
+- **Закрытие шага** — `apps/web/src/lib/core/agent/runner.ts`: `stepHasAction` ставится
   только после успешного результата, `lastToolFailed` запрещает закрывать шаг
   текстом после ошибки; заглушка дополнительно перепроверяется по VFS после
   `create_file`.
-- **Петли** — `src/lib/core/agent/loop-guard.ts`: thinking/semantic/output
+- **Петли** — `apps/web/src/lib/core/agent/loop-guard.ts`: thinking/semantic/output
   петли (стрим обрывается, SSE `loop_detected`), stagnation по Jaccard за 4 хода,
   `re_derived_reasoning`, tool-call loop по отпечатку «имя + args», file read
   ceiling (20), recovery-сообщения (`MAX_LOOP_RECOVERIES = 2`).
@@ -141,7 +141,8 @@
 4. **Инварианты кэша:** `cachePrefix` первым system-сообщением, `planDigest` в
    KV, динамика только в user/tool-сообщениях.
 5. **Любой новый хардкод** — константа с именем + строка в `HARDCODE.md`.
-6. **Гейт перед push:** `npx tsc --noEmit` → `npm run lint` → `npm test` →
-   `npm run build`.
+6. **Гейт перед push** (из корня): `pnpm check-types` → `pnpm lint` → `pnpm test` →
+   `pnpm build`; без turbo — те же скрипты в `apps/web` (`npm run check-types`, `npm run lint`,
+   `npm test`, `npm run build`) и `npm run check-types` в `packages/content`.
 7. **Не тащить сторонние плагины целиком** (pi-loop-police, deepseek-bridge,
    multi-agent): переносить только логику, нативно под SSE/типы CodeSage.
