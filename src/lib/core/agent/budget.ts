@@ -20,13 +20,19 @@
  * (бывший Generator). Ключи совпадают с `users.plan` в БД; старые значения
  * (`generator` и т.п.) переводятся в `src/lib/billing/plan.ts`.
  */
-export type BudgetPlan = 'free' | 'standard' | 'pro' | 'team';
+export type BudgetPlan = 'free' | 'standard' | 'pro' | 'team' | 'unlimited';
 
 export interface BudgetLimits {
   free: number;
   standard: number;
   pro: number;
   team: number;
+  /**
+   * Внутренний безлимит (env `CODESAGE_UNLIMITED_USERS` или ключ
+   * `plan='unlimited'`). Необязателен в тестовых наборах лимитов: если не задан,
+   * берётся технический потолок `UNLIMITED_WEEKLY_TOKENS`.
+   */
+  unlimited?: number;
 }
 
 /**
@@ -34,11 +40,18 @@ export interface BudgetLimits {
  * (`FREE_WEEKLY_TOKENS`, `STANDARD_WEEKLY_TOKENS`, `PRO_WEEKLY_TOKENS`,
  * `TEAM_WEEKLY_TOKENS`), поэтому поднимается без выкладки.
  */
+/**
+ * Технический потолок для внутреннего безлимита. Реальные траты всё равно
+ * пишутся в счётчик, но квота для `plan='unlimited'` не исчерпывается.
+ */
+export const UNLIMITED_WEEKLY_TOKENS = 1_000_000_000;
+
 export const DEFAULT_BUDGET_LIMITS: BudgetLimits = {
   free: 300_000,
   standard: 2_000_000,
   pro: 8_000_000,
   team: 30_000_000,
+  unlimited: UNLIMITED_WEEKLY_TOKENS,
 };
 
 /** Сколько живёт счётчик недели в KV: неделя плюс запас на деплой сброса. */
@@ -149,6 +162,7 @@ export function budgetResetSeconds(state: BudgetState, now: number): number {
 /** Короткая запись числа токенов: 950 → «950», 87 200 → «87.2k», 100 000 → «100k». */
 export function compactTokens(value: number): string {
   const tokens = Math.max(0, Math.round(value) || 0);
+  if (tokens >= 1_000_000_000) return trimZero(tokens / 1_000_000_000, 'B');
   if (tokens >= 1_000_000) return trimZero(tokens / 1_000_000, 'M');
   if (tokens >= 1_000) return trimZero(tokens / 1_000, 'k');
   return String(tokens);

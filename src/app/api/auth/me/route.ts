@@ -11,7 +11,7 @@ import {
   readJson,
   tooManyRequests,
 } from '@/lib/server/api-errors';
-import { getSessionUser } from '@/lib/server/auth';
+import { getSessionUser, withUnlimitedPlan } from '@/lib/server/auth';
 import { hashPassword, verifyPassword } from '@/lib/server/password';
 import { safeCheckRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
 import { safeReadTaskQuota } from '@/lib/server/task-quota';
@@ -139,7 +139,7 @@ export async function PATCH(req: Request) {
           id: updated.id,
           email: updated.email,
           name: updated.name,
-          plan: updated.plan,
+          plan: withUnlimitedPlan(updated, updated.plan),
         },
         dbReady: true,
         taskQuota,

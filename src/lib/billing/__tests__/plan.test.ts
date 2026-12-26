@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { budgetPlanFromDb, budgetPlanFromLicense, canGenerateTasks } from '../plan';
+import {
+  budgetPlanFromDb,
+  budgetPlanFromLicense,
+  canGenerateTasks,
+  isUnlimitedIdentity,
+} from '../plan';
 
 describe('budgetPlanFromLicense', () => {
   it('вузовские планы дают Standard', () => {
@@ -21,6 +26,11 @@ describe('budgetPlanFromLicense', () => {
     expect(budgetPlanFromLicense('')).toBe('free');
     expect(budgetPlanFromLicense('trial')).toBe('free');
   });
+
+  it('внутренний безлимит распознаётся из ключа', () => {
+    expect(budgetPlanFromLicense('unlimited')).toBe('unlimited');
+    expect(budgetPlanFromDb('unlimited')).toBe('unlimited');
+  });
 });
 
 describe('budgetPlanFromDb', () => {
@@ -40,7 +50,20 @@ describe('canGenerateTasks', () => {
   it('личная генерация включена в Pro и Team', () => {
     expect(canGenerateTasks('pro')).toBe(true);
     expect(canGenerateTasks('team')).toBe(true);
+    expect(canGenerateTasks('unlimited')).toBe(true);
     expect(canGenerateTasks('standard')).toBe(false);
     expect(canGenerateTasks('free')).toBe(false);
+  });
+});
+
+describe('isUnlimitedIdentity', () => {
+  it('сравнивает id и почту без регистра и пробелов', () => {
+    const list = ' user-1, Boss@Example.Ru ';
+
+    expect(isUnlimitedIdentity({ id: 'user-1' }, list)).toBe(true);
+    expect(isUnlimitedIdentity({ email: 'boss@example.ru' }, list)).toBe(true);
+    expect(isUnlimitedIdentity({ id: 'user-2', email: 'other@example.ru' }, list)).toBe(false);
+    expect(isUnlimitedIdentity({ id: 'user-1' }, '')).toBe(false);
+    expect(isUnlimitedIdentity({ id: 'user-1' }, undefined)).toBe(false);
   });
 });

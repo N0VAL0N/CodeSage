@@ -8,6 +8,7 @@ import {
   serializeSessionCookie,
 } from '@/lib/core/auth/session-token';
 import { databaseUnavailable, isUniqueViolation, readJson, tooManyRequests } from '@/lib/server/api-errors';
+import { withUnlimitedPlan } from '@/lib/server/auth';
 import { hashPassword } from '@/lib/server/password';
 import { safeCheckRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
 import { SECURE_COOKIES, createSession, pruneSessions } from '@/lib/server/session';
@@ -64,7 +65,12 @@ export async function POST(req: Request) {
     void pruneSessions().catch((error: unknown) => console.warn('[Auth] prune:', error));
 
     const response = NextResponse.json({
-      user: { id: user.id, email: user.email, name: user.name, plan: user.plan },
+      user: {
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        plan: withUnlimitedPlan(user, user.plan),
+      },
     });
     response.headers.append(
       'Set-Cookie',

@@ -131,6 +131,8 @@ describe('форматирование для интерфейса', () => {
     expect(compactTokens(87_200)).toBe('87.2k');
     expect(compactTokens(100_000)).toBe('100k');
     expect(compactTokens(2_000_000)).toBe('2M');
+    expect(compactTokens(1_000_000_000)).toBe('1B');
+    expect(DEFAULT_BUDGET_LIMITS.unlimited ?? 0).toBeGreaterThan(DEFAULT_BUDGET_LIMITS.team);
   });
 
   it('печатает остаток и время сброса', () => {

@@ -83,7 +83,10 @@ export function AuthStatus() {
         {me.user.email}
       </p>
       <p className="mt-1">
-        {planLabel(plan)} · {compactTokens(DEFAULT_BUDGET_LIMITS[plan])} токенов в неделю
+        {planLabel(plan)}
+        {plan === "unlimited"
+          ? ""
+          : ` · ${compactTokens(DEFAULT_BUDGET_LIMITS[plan])} токенов в неделю`}
       </p>
       <button
         type="button"

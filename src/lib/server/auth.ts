@@ -1,3 +1,4 @@
+import { isUnlimitedIdentity } from '@/lib/billing/plan';
 import type { BudgetPlan } from '@/lib/core/agent/budget';
 import { readSessionCookie } from '@/lib/core/auth/session-token';
 import { getClientKey } from '@/lib/server/rate-limit';
@@ -20,6 +21,18 @@ export type { SessionUser } from '@/lib/server/session';
 /** Тариф гостя. */
 export const GUEST_PLAN: BudgetPlan = 'free';
 
+/**
+ * Внутренний безлимит по env `CODESAGE_UNLIMITED_USERS` (id или почты через
+ * запятую). Применяется поверх тарифа из БД и не требует миграции: убрали из
+ * env — вернулся прежний тариф.
+ */
+export function withUnlimitedPlan<T extends string>(
+  user: { id: string; email: string },
+  plan: T,
+): T | 'unlimited' {
+  return isUnlimitedIdentity(user, process.env.CODESAGE_UNLIMITED_USERS) ? 'unlimited' : plan;
+}
+
 let warnedAboutDb = false;
 
 function warnOnce(message: string, error: unknown): void {
@@ -39,7 +52,8 @@ function devUser(): SessionUser | null {
   const id = process.env.CODESAGE_DEV_USER_ID?.trim();
   if (!id) return null;
 
-  return { id, email: 'dev@localhost', name: 'Локальная проверка', plan: 'free' };
+  const user = { id, email: 'dev@localhost', name: 'Локальная проверка' };
+  return { ...user, plan: withUnlimitedPlan(user, 'free') };
 }
 
 export async function getSessionUser(req: Request): Promise<SessionUser | null> {
@@ -48,7 +62,7 @@ export async function getSessionUser(req: Request): Promise<SessionUser | null> 
   if (token) {
     try {
       const user = await findSessionUser(token);
-      if (user) return user;
+      if (user) return { ...user, plan: withUnlimitedPlan(user, user.plan) };
     } catch (error: unknown) {
       warnOnce('[Auth] Сессия недоступна (проверь DATABASE_URL):', error);
     }

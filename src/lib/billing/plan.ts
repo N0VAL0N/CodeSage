@@ -19,6 +19,7 @@ const TEAM_ALIASES = new Set(['team', 'generator', 'student_generator', 'pro_plu
 export function budgetPlanFromLicense(plan: string): BudgetPlan {
   const normalized = plan.trim().toLowerCase();
 
+  if (normalized === 'unlimited') return 'unlimited';
   if (TEAM_ALIASES.has(normalized)) return 'team';
   if (normalized === 'pro') return 'pro';
   if (STANDARD_ALIASES.has(normalized)) return 'standard';
@@ -28,19 +29,41 @@ export function budgetPlanFromLicense(plan: string): BudgetPlan {
 
 /** Значение из БД → тариф. Строгая проверка: только известные значения. */
 export function budgetPlanFromDb(value: unknown): BudgetPlan {
+  if (value === 'unlimited') return 'unlimited';
   if (value === 'team' || value === 'generator') return 'team';
   if (value === 'pro') return 'pro';
   if (value === 'standard') return 'standard';
   return 'free';
 }
 
-/** Личная генерация задач включена в Pro и Team; преподаватель в классе не ограничен. */
+/**
+ * Внутренний безлимит по env `CODESAGE_UNLIMITED_USERS`: список id или почт
+ * через запятую. Сравнение без регистра и пробелов; пустой список ничего не
+ * меняет. Это серверная настройка, клиент её не видит и не может подделать.
+ */
+export function isUnlimitedIdentity(
+  identity: { id?: string | null; email?: string | null },
+  allowlist: string | null | undefined,
+): boolean {
+  const entries = (allowlist ?? '')
+    .split(',')
+    .map((item) => item.trim().toLowerCase())
+    .filter(Boolean);
+  if (entries.length === 0) return false;
+
+  const id = identity.id?.trim().toLowerCase();
+  const email = identity.email?.trim().toLowerCase();
+  return Boolean((id && entries.includes(id)) || (email && entries.includes(email)));
+}
+
+/** Личная генерация задач включена в Pro и Team; безлимит — тоже. */
 export function canGenerateTasks(plan: BudgetPlan): boolean {
-  return plan === 'pro' || plan === 'team';
+  return plan === 'pro' || plan === 'team' || plan === 'unlimited';
 }
 
 /** Подпись тарифа для интерфейса и писем. */
 export function planLabel(plan: BudgetPlan): string {
+  if (plan === 'unlimited') return 'Безлимит';
   if (plan === 'team') return 'Team';
   if (plan === 'pro') return 'Pro';
   if (plan === 'standard') return 'Standard';

@@ -2,6 +2,7 @@ import { TOKEN_TOP_UP } from '../billing/catalog';
 import {
   BUDGET_TTL_SEC,
   DEFAULT_BUDGET_LIMITS,
+  UNLIMITED_WEEKLY_TOKENS,
   budgetState,
   compactTokens,
   formatBudget,
@@ -40,6 +41,10 @@ export function planLimits(): BudgetLimits {
     standard: readLimit('STANDARD_WEEKLY_TOKENS', DEFAULT_BUDGET_LIMITS.standard),
     pro: readLimit('PRO_WEEKLY_TOKENS', DEFAULT_BUDGET_LIMITS.pro),
     team: readLimit('TEAM_WEEKLY_TOKENS', DEFAULT_BUDGET_LIMITS.team),
+    unlimited: readLimit(
+      'UNLIMITED_WEEKLY_TOKENS',
+      DEFAULT_BUDGET_LIMITS.unlimited ?? UNLIMITED_WEEKLY_TOKENS,
+    ),
   };
 }
 
@@ -75,7 +80,9 @@ function resolve(options: BudgetOptions) {
   const plan = options.plan ?? DEFAULT_PLAN;
   const now = options.now ?? Date.now();
   const store = options.store ?? getKv();
-  const limit = (options.limits ?? planLimits())[plan];
+  const limit =
+    (options.limits ?? planLimits())[plan] ??
+    (plan === 'unlimited' ? DEFAULT_BUDGET_LIMITS.unlimited ?? UNLIMITED_WEEKLY_TOKENS : 0);
 
   return { plan, now, store, limit };
 }
