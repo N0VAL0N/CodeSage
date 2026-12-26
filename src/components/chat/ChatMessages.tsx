@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, type ReactNode } from "react";
+import { ChevronDown, Plus, Sparkles } from "lucide-react";
 
 import { MarkdownText } from "@/components/chat/MarkdownText";
 import { groupChatEvents, type ChatEventItem } from "@/lib/client/chat-events";
@@ -56,6 +57,8 @@ export function ChatMessages({ items, empty, className, onSuggestion }: ChatMess
   return (
     <div
       ref={scrollRef}
+      role="log"
+      aria-label="Диалог"
       className={cn("min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4", className)}
     >
       {items.length === 0 ? empty : null}
@@ -76,7 +79,12 @@ export function ChatMessages({ items, empty, className, onSuggestion }: ChatMess
               item.role === "user" ? "items-end" : "items-start",
             )}
           >
-            <p className="text-[10px] uppercase tracking-wide text-muted-foreground">{item.author}</p>
+            <p className="flex items-center gap-1.5 text-[10px] uppercase tracking-wide text-muted-foreground">
+              {item.role === "assistant" ? (
+                <Sparkles className="size-3 text-primary" aria-hidden="true" />
+              ) : null}
+              {item.author}
+            </p>
             <div
               className={cn(
                 "max-w-[92%] break-words rounded-2xl px-3 py-2 text-sm leading-6",
@@ -84,12 +92,16 @@ export function ChatMessages({ items, empty, className, onSuggestion }: ChatMess
                 item.role === "assistant" &&
                   (item.status === "error"
                     ? "border border-destructive/40 bg-destructive/10 text-destructive"
-                    : "border border-border/60"),
+                    : "border border-border/50 bg-muted/15"),
               )}
             >
               {item.role === "assistant" && (hasThinking || hasSteps) ? (
-                <details className="mb-2 rounded-xl border border-border/50 bg-muted/20 px-2.5 py-2 text-[11px] leading-5 text-muted-foreground">
-                  <summary className="flex cursor-pointer select-none items-center gap-1.5 font-medium">
+                <details className="group mb-2 rounded-xl border border-border/50 bg-muted/20 px-2.5 py-2 text-[11px] leading-5 text-muted-foreground">
+                  <summary className="flex cursor-pointer list-none select-none items-center gap-1.5 font-medium [&::-webkit-details-marker]:hidden">
+                    <ChevronDown
+                      className="size-3 shrink-0 transition-transform group-open:rotate-180"
+                      aria-hidden="true"
+                    />
                     <span>{detailsTitle}</span>
                     {item.status === "streaming" && item.text.length === 0 ? (
                       <span className="animate-pulse">…</span>
@@ -103,36 +115,38 @@ export function ChatMessages({ items, empty, className, onSuggestion }: ChatMess
 
                   <div className="mt-2 space-y-2 border-t border-border/40 pt-2">
                     {hasThinking ? (
-                      <p className="whitespace-pre-wrap break-words font-mono text-[11px] leading-5">
-                        {thinking}
-                      </p>
+                      <div className="space-y-1">
+                        <p className="text-[10px] uppercase tracking-wide text-muted-foreground/70">
+                          Рассуждения
+                        </p>
+                        <p className="whitespace-pre-wrap break-words font-mono text-[11px] leading-5">
+                          {thinking}
+                        </p>
+                      </div>
                     ) : null}
 
                     {hasSteps ? (
-                      <div className="space-y-1">
-                        {timeline.map((entry) =>
-                          entry.kind === "event" ? (
+                      <div className="space-y-1 border-l border-border/40 pl-2">
+                        {timeline.map((entry) => {
+                          const key = entry.kind === "event" ? entry.event.id : entry.id;
+                          const label = entry.kind === "event" ? entry.event.label : entry.label;
+                          const detail = entry.kind === "event" ? entry.event.detail : entry.detail;
+
+                          return (
                             <details
-                              key={entry.event.id}
+                              key={key}
                               className="rounded-lg border border-border/40 bg-background/40 px-2 py-1.5"
                             >
-                              <summary className="cursor-pointer font-mono">{entry.event.label}</summary>
+                              <summary className="flex cursor-pointer list-none items-center gap-1.5 font-mono [&::-webkit-details-marker]:hidden">
+                                <ChevronDown className="size-3 shrink-0 opacity-60" aria-hidden="true" />
+                                <span className="truncate">{label}</span>
+                              </summary>
                               <p className="mt-1 whitespace-pre-wrap break-words font-mono text-[10px] leading-4">
-                                {entry.event.detail}
+                                {detail}
                               </p>
                             </details>
-                          ) : (
-                            <details
-                              key={entry.id}
-                              className="rounded-lg border border-border/40 bg-background/40 px-2 py-1.5"
-                            >
-                              <summary className="cursor-pointer font-mono">{entry.label}</summary>
-                              <p className="mt-1 whitespace-pre-wrap break-words font-mono text-[10px] leading-4">
-                                {entry.detail}
-                              </p>
-                            </details>
-                          ),
-                        )}
+                          );
+                        })}
                       </div>
                     ) : null}
                   </div>
@@ -163,8 +177,9 @@ export function ChatMessages({ items, empty, className, onSuggestion }: ChatMess
                     type="button"
                     onClick={() => onSuggestion?.(suggestion.prompt)}
                     disabled={!onSuggestion}
-                    className="rounded-full border border-border/60 px-3 py-1 text-left text-[11px] leading-5 text-muted-foreground transition-colors hover:border-border hover:text-foreground disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-muted/30 px-3 py-1 text-left text-[11px] leading-5 text-muted-foreground transition-colors hover:border-primary/50 hover:bg-primary/10 hover:text-foreground disabled:opacity-50"
                   >
+                    <Plus className="size-3 shrink-0" aria-hidden="true" />
                     {suggestion.label}
                   </button>
                 ))}

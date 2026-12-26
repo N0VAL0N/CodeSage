@@ -32,6 +32,38 @@ describe("parseMarkdown", () => {
     expect(streaming).toEqual([{ type: "code", language: "ts", code: "const x = 1;" }]);
   });
 
+  it("разбирает таблицу с выравниванием и инлайн-разметкой", () => {
+    const blocks = parseMarkdown(
+      "| Шаг | Статус | Время |\n| :--- | :---: | ---: |\n| **Первый** | готово | `1s` |\n| Второй | в работе | 2 |",
+    );
+
+    expect(blocks).toEqual([
+      {
+        type: "table",
+        headers: ["Шаг", "Статус", "Время"],
+        align: ["left", "center", "right"],
+        rows: [
+          ["**Первый**", "готово", "`1s`"],
+          ["Второй", "в работе", "2"],
+        ],
+      },
+    ]);
+  });
+
+  it("не считает таблицей строку с | без разделителя и держит экранированный |", () => {
+    expect(parseMarkdown("a | b\nпросто текст")).toEqual([
+      { type: "paragraph", text: "a | b\nпросто текст" },
+    ]);
+
+    const blocks = parseMarkdown("| A | B |\n| --- | --- |\n| x \\| y | z |");
+    expect(blocks[0]).toEqual({
+      type: "table",
+      headers: ["A", "B"],
+      align: [null, null],
+      rows: [["x | y", "z"]],
+    });
+  });
+
   it("поддерживает нумерованные списки и безопасные ссылки", () => {
     expect(parseMarkdown("1. раз\n2. два")[0]).toEqual({
       type: "list",

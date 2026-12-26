@@ -19,7 +19,13 @@ export type MarkdownBlock =
   | { type: "heading"; level: number; text: string }
   | { type: "list"; ordered: boolean; items: string[] }
   | { type: "code"; language: string | null; code: string }
-  | { type: "quote"; text: string };
+  | { type: "quote"; text: string }
+  | {
+      type: "table";
+      headers: string[];
+      rows: string[][];
+      align: Array<"left" | "center" | "right" | null>;
+    };
 
 const SAFE_HREF = /^(https?:\/\/|mailto:|#|\/)/i;
 
@@ -115,6 +121,41 @@ function isListLine(line: string): boolean {
   return LIST_MARKER.test(line);
 }
 
+const TABLE_SEPARATOR_CELL = /^:?-{3,}:?$/;
+const CELL_PIPE = "\u0000";
+
+export type MarkdownAlign = "left" | "center" | "right" | null;
+
+/** Делит строку таблицы по `|`; экранированный `\|` остаётся внутри ячейки. */
+function splitTableRow(line: string): string[] {
+  const trimmed = line.trim().replace(/^\|/, "").replace(/\|$/, "");
+  return trimmed
+    .replace(/\\\|/g, CELL_PIPE)
+    .split("|")
+    .map((cell) => cell.split(CELL_PIPE).join("|").trim());
+}
+
+function tableAlign(cell: string): MarkdownAlign {
+  const compact = cell.replace(/\s+/g, "");
+  if (!TABLE_SEPARATOR_CELL.test(compact)) return null;
+  const left = compact.startsWith(":");
+  const right = compact.endsWith(":");
+  if (left && right) return "center";
+  if (right) return "right";
+  if (left) return "left";
+  return null;
+}
+
+function isTableSeparator(line: string): boolean {
+  if (!line.includes("|")) return false;
+  const cells = splitTableRow(line);
+  return cells.length > 0 && cells.every((cell) => TABLE_SEPARATOR_CELL.test(cell.replace(/\s+/g, "")));
+}
+
+function isTableStart(lines: string[], index: number): boolean {
+  return index + 1 < lines.length && lines[index].includes("|") && isTableSeparator(lines[index + 1]);
+}
+
 /** Разбирает текст ответа на блоки. Незакрытый ``` при стриме — тоже код. */
 export function parseMarkdown(source: string): MarkdownBlock[] {
   const normalized = source.replace(/\r\n?/g, "\n");
@@ -175,6 +216,28 @@ export function parseMarkdown(source: string): MarkdownBlock[] {
       continue;
     }
 
+    if (isTableStart(lines, index)) {
+      const headers = splitTableRow(lines[index]);
+      const separator = splitTableRow(lines[index + 1]);
+      const align = headers.map((_, cellIndex) => tableAlign(separator[cellIndex] ?? ""));
+      const rows: string[][] = [];
+      index += 2;
+
+      while (
+        index < lines.length &&
+        lines[index].trim().length > 0 &&
+        !FENCE.test(lines[index]) &&
+        lines[index].includes("|")
+      ) {
+        const cells = splitTableRow(lines[index]);
+        rows.push(headers.map((_, cellIndex) => cells[cellIndex] ?? ""));
+        index += 1;
+      }
+
+      blocks.push({ type: "table", headers, rows, align });
+      continue;
+    }
+
     const paragraph: string[] = [];
     while (
       index < lines.length &&
@@ -182,7 +245,8 @@ export function parseMarkdown(source: string): MarkdownBlock[] {
       !FENCE.test(lines[index]) &&
       !/^(#{1,6})\s+/.test(lines[index]) &&
       !/^\s*>/.test(lines[index]) &&
-      !isListLine(lines[index])
+      !isListLine(lines[index]) &&
+      !isTableStart(lines, index)
     ) {
       paragraph.push(lines[index]);
       index += 1;

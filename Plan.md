@@ -17,7 +17,7 @@
 
 ## 2. Текущее состояние
 
-**Стек:** Next.js 16.5.1 (App Router, Turbopack, React 19.3), Tailwind v4, shadcn `base-vega` на `@base-ui/react`, `lucide-react`, Drizzle ORM + Neon (`neon-http`), Vitest. Тестов — 95 файлов / 701.
+**Стек:** Next.js 16.5.1 (App Router, Turbopack, React 19.3), Tailwind v4, shadcn `base-vega` на `@base-ui/react`, `lucide-react`, Drizzle ORM + Neon (`neon-http`), Vitest. Тестов — 95 файлов / 703.
 
 **Работает:**
 - [x] Маркетинг: `/`, `/how-it-works`, `/security`, `/pricing`, `/business` — полный RU-контент.
@@ -230,6 +230,7 @@ commercial-safe: `npm run licenses:check` падает только на GPL/AGP
 | Рефакторинг Phase 1 | закрыт | `b8415f4` | `tool-events`, `tool-runner`, `patches`; `runner.ts` ~1300 → 887 строк; тесты `tool-runner`/`tool-events`/`patches` |
 | Ручной прогон: расход токенов | наблюдение | — | тот же сайт, что в первом тесте (не хуже): токенов ≈ в 5 раз меньше; есть что улучшать — продолжаем завтра |
 | Визуал генерируемого UI | закрыт | — | `VISUAL_DESIGN_GUIDE` в промпте разработки, `STARTER_STYLES` и шаблон «Лендинг», follow-up «Усилить визуал», шаги дизайна в планировщике |
+| Вывод агента в чате | закрыт | — | markdown-таблицы с выравниванием, кнопка копирования кода, читаемые «Размышления и шаги» с шевроном и «+» на кнопках-рекомендациях |
 
 
 ## 7. Идеи CodeSage (всё, что обсуждали)

@@ -1,10 +1,12 @@
 "use client";
 
-import { useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Check, Copy } from "lucide-react";
 
 import {
   parseInline,
   parseMarkdown,
+  type MarkdownAlign,
   type MarkdownInline,
 } from "@/lib/client/markdown";
 import { cn } from "@/lib/utils";
@@ -56,6 +58,97 @@ interface MarkdownTextProps {
   className?: string;
 }
 
+function alignClass(align: MarkdownAlign): string {
+  if (align === "center") return "text-center";
+  if (align === "right") return "text-right";
+  return "text-left";
+}
+
+/** Кнопка копирования кода: ответ агента часто содержит команды и сниппеты. */
+function CopyCodeButton({ code }: { code: string }) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (timer.current !== null) window.clearTimeout(timer.current);
+    },
+    [],
+  );
+
+  const copy = async () => {
+    if (!navigator.clipboard) return;
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+      if (timer.current !== null) window.clearTimeout(timer.current);
+      timer.current = window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      // Буфер обмена недоступен (http или запрет) — оставляем кнопку без ошибки.
+    }
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={() => void copy()}
+      aria-label={copied ? "Код скопирован" : "Скопировать код"}
+      className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+    >
+      {copied ? (
+        <Check className="size-3 text-success" aria-hidden="true" />
+      ) : (
+        <Copy className="size-3" aria-hidden="true" />
+      )}
+      <span>{copied ? "Скопировано" : "Копировать"}</span>
+    </button>
+  );
+}
+
+function TableBlock({
+  headers,
+  rows,
+  align,
+}: {
+  headers: string[];
+  rows: string[][];
+  align: MarkdownAlign[];
+}) {
+  return (
+    <div className="overflow-x-auto rounded-xl border border-border/60">
+      <table className="w-full border-collapse text-xs leading-5">
+        <thead className="bg-muted/40 text-[10px] uppercase tracking-wide text-muted-foreground">
+          <tr>
+            {headers.map((header, headerIndex) => (
+              <th
+                key={headerIndex}
+                scope="col"
+                className={cn("whitespace-nowrap px-3 py-2 font-medium", alignClass(align[headerIndex] ?? null))}
+              >
+                {renderInline(parseInline(header))}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, rowIndex) => (
+            <tr key={rowIndex} className="border-t border-border/50 odd:bg-background/40">
+              {row.map((cell, cellIndex) => (
+                <td
+                  key={cellIndex}
+                  className={cn("px-3 py-2 align-top", alignClass(align[cellIndex] ?? null))}
+                >
+                  {renderInline(parseInline(cell))}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 /**
  * Ответ модели как форматированный текст. HTML из ответа не исполняется:
  * парсер возвращает только данные, а React экранирует строки сам.
@@ -69,16 +162,21 @@ export function MarkdownText({ text, className }: MarkdownTextProps) {
         if (block.type === "code") {
           return (
             <div key={index} className="overflow-hidden rounded-xl border border-border/60">
-              {block.language ? (
-                <div className="border-b border-border/60 bg-muted/40 px-3 py-1 font-mono text-[10px] uppercase tracking-wide text-muted-foreground">
-                  {block.language}
-                </div>
-              ) : null}
+              <div className="flex items-center justify-between gap-2 border-b border-border/60 bg-muted/40 px-3 py-1">
+                <span className="font-mono text-[10px] uppercase tracking-wide text-muted-foreground">
+                  {block.language ?? "код"}
+                </span>
+                <CopyCodeButton code={block.code} />
+              </div>
               <pre className="overflow-x-auto bg-muted/25 p-3 font-mono text-[12px] leading-5">
                 <code>{block.code}</code>
               </pre>
             </div>
           );
+        }
+
+        if (block.type === "table") {
+          return <TableBlock key={index} headers={block.headers} rows={block.rows} align={block.align} />;
         }
 
         if (block.type === "heading") {
