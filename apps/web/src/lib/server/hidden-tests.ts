@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { createContext, runInContext } from 'node:vm';
 
 import type { AssignmentFile, HiddenTest } from '@/lib/classes/assignment-logic';
@@ -59,6 +60,41 @@ type EsbuildApi = typeof import('esbuild-wasm');
 
 let esbuildPromise: Promise<EsbuildApi> | null = null;
 
+/**
+ * Каталог приложения. В dev/vitest это `apps/web`, на Vercel — Root Directory:
+ * лаунчер (`___next_launcher.cjs`) делает `process.chdir(__dirname)`, поэтому
+ * `process.cwd()` и там указывает на приложение.
+ */
+function appDir(): string {
+  return process.cwd();
+}
+
+/**
+ * Копия esbuild-wasm внутри приложения (`apps/web/.runtime/esbuild-wasm`, её
+ * делает `scripts/sync-wasm.js`). Нужна на Vercel: пакет читает `esbuild.wasm` и
+ * `wasm_exec_node.js` из своего каталога в рантайме, а в serverless-бандл эти
+ * файлы попадают только из копии внутри проекта (см. `outputFileTracingIncludes`
+ * в `next.config.ts`).
+ */
+function runtimeEsbuildEntry(): string {
+  return path.join(appDir(), '.runtime', 'esbuild-wasm', 'lib', 'main.js');
+}
+
+/** Сначала копия из `.runtime`, иначе обычный пакет из node_modules. */
+async function loadEsbuildModule(): Promise<EsbuildApi> {
+  const entry = runtimeEsbuildEntry();
+  const { existsSync } = await import('node:fs');
+
+  if (existsSync(entry)) {
+    // require по абсолютному пути переменной: сборщик не трогает такой вызов.
+    const { createRequire } = await import('node:module');
+    const requireFromApp = createRequire(path.join(appDir(), 'package.json'));
+    return requireFromApp(entry) as EsbuildApi;
+  }
+
+  return import('esbuild-wasm');
+}
+
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -70,7 +106,7 @@ function alreadyInitialized(error: unknown): boolean {
 /** Один инстанс wasm на процесс: повторный `initialize` в dev/HMR отвечает ошибкой. */
 async function getEsbuild(): Promise<EsbuildApi> {
   if (!esbuildPromise) {
-    esbuildPromise = import('esbuild-wasm')
+    esbuildPromise = loadEsbuildModule()
       .then(async (mod) => {
         try {
           await mod.initialize({});

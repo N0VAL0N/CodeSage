@@ -2,12 +2,13 @@
   "name": "@codesage/web",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "postinstall": "node scripts/patch-almostnode.js && node scripts/sync-wasm.js",
-    "predev": "node scripts/sync-wasm.js",
-    "dev": "next dev",
-    "prebuild": "node scripts/sync-wasm.js",
-    "build": "next build",
+    "dev": "node scripts/patch-almostnode.js && node scripts/sync-wasm.js && next dev",
+    "build": "node scripts/patch-almostnode.js && node scripts/sync-wasm.js && next build",
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",

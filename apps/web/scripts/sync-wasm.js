@@ -3,8 +3,9 @@
  * Копирует wasm-ассеты из node_modules в public/, чтобы Next.js отдавал их статикой.
  *
  * Почему не в git: 8 грамматик (~8.7 МБ) + esbuild.wasm (~13 МБ) — это 22 МБ бинарей,
- * которые нужно держать в синхроне с версиями пакетов. `postinstall`/`predev`/`prebuild`
- * вызывают этот скрипт, а он кэширует результат: файлы с тем же размером не перезаписываются.
+ * которые нужно держать в синхроне с версиями пакетов. Скрипт вызывают `postinstall`,
+ * `dev` и `build` (не `pre*`-хуки: turbo и pnpm их не запускают), а он кэширует
+ * результат: файлы с тем же размером не перезаписываются.
  * --force перекачивает всё заново.
  */
 const fs = require('fs');
@@ -63,6 +64,24 @@ const JOBS = [
     from: path.join(NODE_MODULES, 'esbuild-wasm'),
     to: path.join(ROOT, 'public', 'esbuild'),
     files: ['esbuild.wasm'],
+  },
+  // Серверный рантайм esbuild-wasm (скрытые тесты сдачи). Пакет читает
+  // `esbuild.wasm` и `wasm_exec_node.js` из своего каталога в рантайме, поэтому
+  // копия лежит внутри apps/web: трассировщик Next добирает её в serverless-бандл
+  // через outputFileTracingIncludes (`./.runtime/esbuild-wasm/**`), а глоб из
+  // корня монорепо через `..` не матчится.
+  {
+    from: path.join(NODE_MODULES, 'esbuild-wasm'),
+    to: path.join(ROOT, '.runtime', 'esbuild-wasm'),
+    files: [
+      'package.json',
+      'lib/main.js',
+      'bin/esbuild',
+      'wasm_exec_node.js',
+      // wasm_exec_node.js требует ./wasm_exec (Go-загрузчик wasm)
+      'wasm_exec.js',
+      'esbuild.wasm',
+    ],
   },
 ];
 
@@ -124,6 +143,8 @@ for (const job of JOBS) {
       continue;
     }
 
+    // `file` может быть вложенным (`lib/main.js`): создаём подкаталог на месте.
+    fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.copyFileSync(source, target);
     copied += 1;
     console.log(`✅ ${relative(target)} ← ${relative(source)}`);

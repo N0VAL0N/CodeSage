@@ -46,6 +46,8 @@ next-env.d.ts
 apps/web/public/wasm/
 apps/web/public/esbuild/
 apps/web/public/monaco/
+# серверный рантайм esbuild-wasm для скрытых тестов (тоже sync-wasm.js)
+apps/web/.runtime/
 
 # turbo
 .turbo

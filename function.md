@@ -380,6 +380,12 @@ assignments { title, description, starterFiles[], hiddenTests[], stack, allowCre
   файл в CJS, `node:vm` исполняет модуль и harness в **разных** контекстах; в контекст модуля не
   попадают `expect`, `__scope` и функции основного realm — подменить проверку нельзя. Таймауты:
   1 000 мс тест, 1 500 мс модуль, 6 000 мс сдача; экспортов ≤ 200.
+- Запуск esbuild-wasm в serverless: `sync-wasm.js` кладёт копию пакета в `apps/web/.runtime/esbuild-wasm`
+  (там же `esbuild.wasm` и `wasm_exec_node.js`, которые пакет читает с диска в рантайме),
+  `next.config.ts` включает её в трейс `/api/assignments/**` через `outputFileTracingIncludes`,
+  `hidden-tests.ts` грузит копию через `createRequire` (фолбэк — обычный `import('esbuild-wasm')`).
+  `process.cwd()` в функциях Vercel — это `apps/web` (лаунчер делает `process.chdir`), поэтому
+  относительные пути `public/wasm` и `.runtime/...` работают и в облаке.
 - Тесты отдаются только преподавателю (студенту чужое задание — 404). Полный отчёт (план, запросы,
   шаги, результаты) — `GET /api/assignments/[id]/submission/[submissionId]`, только teacher.
 - Лимиты формы (`assignment-logic.ts`): 20 файлов, 40 000 символов/файл, 200 000 всего, ≤ 10 тестов,

@@ -3,6 +3,31 @@
 > Хронология релизов и блоков: что сделано и когда. README держит только актуальное
 > описание продукта и правила запуска, здесь — журнал от первого дня до сегодня.
 
+### 26.12.2026 — готовность к Vercel после переезда в монорепо
+
+Гейт: `tsc` + `lint` + `test` (97 файлов / 722 теста) + `build` (чистая сборка без
+`public/wasm` и `.next`), `check-types` в `packages/content`.
+
+- **Трассировка файлов из корня монорепо.** `apps/web/next.config.ts` получил
+  `outputFileTracingRoot` на корень воркспейса: без него `packages/content` и корневой
+  `node_modules` (в pnpm — `node_modules/.pnpm`) в serverless-бандл не попадают.
+- **Сборка больше не зависит от `pre*`-хуков.** `turbo` и `pnpm` не запускают `prebuild`/`predev`,
+  поэтому `patch-almostnode.js` и `sync-wasm.js` переехали прямо в `dev` и `build`
+  (`postinstall` остался). Чистая сборка (`public/wasm`, `public/esbuild`, `public/monaco`
+  удалены) проходит и заново раскладывает ассеты.
+- **Скрытые тесты выживают в serverless.** `esbuild-wasm` читает `esbuild.wasm` и
+  `wasm_exec_node.js` из своего каталога в рантайме, трассировщик их не видит, а глоб
+  `outputFileTracingIncludes` с `..` не матчится. Поэтому `sync-wasm.js` кладёт копию пакета
+  (`package.json`, `lib/main.js`, `bin/esbuild`, `wasm_exec_node.js`, `wasm_exec.js`,
+  `esbuild.wasm`) в `apps/web/.runtime/esbuild-wasm` (в `.gitignore` и eslint-игноре), а
+  `hidden-tests.ts` грузит её через `createRequire` с фолбэком на `import('esbuild-wasm')`.
+  Проверено по `.nft.json`: все шесть файлов есть в трейсе каждого `/api/assignments/**`.
+- **pnpm 10 и install-скрипты.** В `pnpm-workspace.yaml` — `onlyBuiltDependencies: esbuild,
+  @swc/core`; в `apps/web/package.json` — `engines.node: ">=22"`.
+- **Документы.** README: раздел «Деплой на Vercel» (Root Directory `apps/web`, единственный
+  `pnpm-lock.yaml`, Node 22.x, переменные окружения, что не ломать в конфиге). `AGENTS.md`:
+  правило про `.runtime`, трейсинг и lock-файл.
+
 ### 26.12.2026 — монорепо, пакет контента и чистка «Маршрута»
 
 Гейт: `check-types` + `lint` + `test` (97 файлов / 722 теста) + `build` (в `apps/web`), плюс

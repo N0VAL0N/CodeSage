@@ -100,6 +100,28 @@ packages/content                                  пакет @codesage/content: 
 - **Vercel:** Root Directory проекта — `apps/web`, build command — `pnpm build`
   (или `turbo run build` из корня воркспейса), output — `.next` внутри `apps/web`.
 
+### Деплой на Vercel
+
+1. **Root Directory** проекта — `apps/web` (Settings → Build and Deployment). Framework Preset
+   определяется как Next.js сам; Install Command и Build Command можно не переопределять:
+   `pnpm install` идёт из корня воркспейса, сборка — `pnpm build` (или `turbo run build` из корня).
+   **Include files outside the root directory in the Build Step** оставьте включённым — иначе
+   сборка не увидит `packages/content`.
+2. **Lock-файл в репозитории должен быть один — `pnpm-lock.yaml`.** Vercel выбирает менеджер пакетов
+   по lock-файлу, а npm не понимает `workspace:*`: старый `package-lock.json` удаляем одним коммитом
+   с новым lock-файлом — `corepack enable pnpm && pnpm install && git rm package-lock.json`.
+3. **Node.js 22.x** (в `apps/web/package.json` — `engines.node: ">=22"`).
+4. **Переменные окружения** (Production и Preview) — из таблицы ниже: `DEEPSEEK_API_KEY`,
+   `DATABASE_URL`, `UPSTASH_REDIS_REST_URL`/`UPSTASH_REDIS_REST_TOKEN` (или `KV_REST_API_*`),
+   `CODESAGE_TESTER_TOKENS`, при необходимости лимиты и квоты. Сборка проходит и без них, но
+   рантайм без ключей отвечает понятной ошибкой.
+5. **Что в конфиге важно не сломать:** `outputFileTracingRoot` указывает на корень монорепо;
+   `outputFileTracingIncludes` тащит `public/wasm` в `/api/**` и копию esbuild-wasm
+   (`.runtime/esbuild-wasm`) в `/api/assignments/**`; `sync-wasm.js` и `patch-almostnode.js`
+   вызываются прямо в `dev`/`build`, а не через `pre*`-хуки (turbo и pnpm их не запускают).
+   На Vercel лаунчер Next делает `process.chdir(__dirname)`, поэтому `process.cwd()` в функциях —
+   это `apps/web` (на это опираются чтение грамматик и загрузка копии esbuild-wasm).
+
 ## Быстрый старт
 
 ```bash
@@ -137,7 +159,7 @@ pnpm dev                                   # http://localhost:3000 (turbo → @c
 | Команда | Что делает |
 |---|---|
 | `pnpm dev` / `pnpm build` / `pnpm lint` / `pnpm test` / `pnpm check-types` | корень: `turbo run …` по воркспейсам (`apps/web`, `packages/content`) |
-| `pnpm --filter @codesage/web run start` | прод-запуск Next.js после сборки (wasm синхронизируется в `predev`/`prebuild`) |
+| `pnpm --filter @codesage/web run start` | прод-запуск Next.js после сборки (wasm синхронизируется в `dev`/`build` и `postinstall`) |
 | `pnpm --filter @codesage/web test` / `… run test:watch` | Vitest: сейчас **97 файлов / 722 теста** |
 | `pnpm --filter @codesage/web run licenses:check` | аудит лицензий по установленным `node_modules` (коммерческая совместимость) |
 | `pnpm --filter @codesage/web run test:cache` | проверка кэш-префиксов промптов |

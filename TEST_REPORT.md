@@ -334,3 +334,22 @@ npm run dev
 - **Ручная проверка после выкладки:** `pnpm install` → `pnpm dev`; на Vercel выставить Root Directory
   `apps/web` и `CODESAGE_TESTER_TOKENS`; проверить редирект `/app` → `/home`, `/tasks` (генератор и
   сохранённые задачи) и что старые `/tasks/<id>` отдают 404.
+
+## 19. Автоматический прогон 26.12.2026 — готовность к Vercel
+
+- **Гейт** (`apps/web`): `npm run check-types` — зелёный; `npm run lint` — зелёный; `npm test` —
+  **97 файлов / 722 теста**; `npm run build` — зелёный; `npm run check-types` в `packages/content` —
+  зелёный.
+- **Чистая сборка:** удалены `apps/web/public/wasm`, `apps/web/public/esbuild`,
+  `apps/web/public/monaco` и `apps/web/.next` → `npm run build` заново разложил ассеты
+  (`sync-wasm.js` теперь внутри `build`, а не в `prebuild`) и собрал приложение.
+- **Трейсинг файлов в бандле:** `outputFileTracingRoot` — корень монорепо;
+  `/api/agent/browser` — 9 грамматик `public/wasm` в `.nft.json`; каждый
+  `/api/assignments/**` — 6 файлов `.runtime/esbuild-wasm` (`package.json`, `lib/main.js`,
+  `bin/esbuild`, `wasm_exec_node.js`, `wasm_exec.js`, `esbuild.wasm`), итого 189 файлов трейса.
+- **Копия esbuild-wasm самодостаточна:** отдельный скрипт загрузил
+  `apps/web/.runtime/esbuild-wasm/lib/main.js` через `createRequire`, вызвал `initialize({})` и
+  `transform()` — `OK "const x = 1;\nexport default x;\n"` (без обращения к `node_modules`).
+- **Осталось руками:** `corepack enable pnpm` → `pnpm install` (создаст `pnpm-lock.yaml`) →
+  `git rm package-lock.json` → коммит; в Vercel — Root Directory `apps/web`, Node 22.x, переменные
+  окружения для Production и Preview; затем ручная проверка после выкладки (см. §18).
