@@ -25,6 +25,7 @@ import { clearRemoteHistory, loadRemoteHistory } from "@/lib/client/agent-sessio
 import { clearChatItems, loadChatItems, saveChatItems } from "@/lib/client/chat-storage";
 import { getActiveCode } from "@/lib/client/editor-state";
 import { applyPatchEntry } from "@/lib/client/patch-apply";
+import { readProjectRules } from "@/lib/client/project-rules";
 import { refreshProjectSkeleton } from "@/lib/client/skeleton-refresh";
 import {
   addUsage,
@@ -444,6 +445,11 @@ export function useAgentChat({
           // Граф — подсказка первому контексту; без него агент работает как раньше.
         }
 
+        // Правила проекта (AGENTS.md/HARDCODE.md/.codesage/rules.md) читаем из
+        // песочницы: сервер положит их в динамическую часть контекста, поэтому
+        // агент знает конвенции репозитория с первого раунда.
+        const projectRules = await readProjectRules(ide.files, ide.readFile);
+
         // Тот же конверт, что у наставника: префикс кэша из скелета и политики,
         // активный файл — в динамической части.
         const payload = buildContext({
@@ -457,6 +463,7 @@ export function useAgentChat({
         const result = await runAgent({
           engine,
           payload,
+          projectRules,
           userMessage: text,
           onChunk: (chunk) => appendToAgent(agentId, (item) => ({ ...item, text: item.text + chunk })),
           onThinking: (chunk) =>

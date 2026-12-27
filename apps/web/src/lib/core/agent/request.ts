@@ -3,6 +3,7 @@ import type { AgentChatResponse } from '../../../types/agent';
 import type { BudgetState } from './budget';
 import type { AgentMessage } from './history';
 import type { LoopKind } from './loop-guard';
+import type { ProjectRuleFile } from './project-rules';
 import type { ContourId } from '../profiles';
 
 /**
@@ -42,6 +43,8 @@ export interface AgentRequestOptions {
   assignmentId?: string;
   /** Автономный режим: сервер дописывает правила профиля и не спрашивает клиента. */
   autonomous?: boolean;
+  /** Правила проекта (AGENTS.md/HARDCODE.md/.codesage/rules.md) — динамическая часть контекста. */
+  projectRules?: ProjectRuleFile[];
   signal?: AbortSignal;
   onText?: (text: string) => void;
   onReasoning?: (text: string) => void;
@@ -242,6 +245,11 @@ export async function requestAgent(
         ...(options.assignmentId ? { assignmentId: options.assignmentId } : {}),
         // Автономный режим — только просьба: сервер всё равно проверит контур.
         ...(options.autonomous ? { autonomous: true } : {}),
+        // Правила проекта: сервер берёт только известные имена файлов и кладёт
+        // их в динамическую часть контекста, а не в кэш-префикс.
+        ...(options.projectRules && options.projectRules.length > 0
+          ? { projectRules: options.projectRules }
+          : {}),
       }),
       signal: options.signal,
     });

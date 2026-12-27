@@ -19,6 +19,7 @@ import {
   type AgentMessage,
 } from '@/lib/core/agent/history';
 import { parseToolArguments } from '@/lib/core/agent/tool-args';
+import { injectProjectRules, sanitizeProjectRules } from '@/lib/core/agent/project-rules';
 import { isFinalToolCallFinish } from '@/lib/core/agent/tool-call-stream';
 import { safeCheckRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
 import { getSessionUser, GUEST_PLAN } from '@/lib/server/auth';
@@ -208,6 +209,8 @@ export async function POST(req: Request) {
       autonomous?: unknown;
       /** Клиент просит SSE-поток: текст приходит по мере генерации. */
       stream?: unknown;
+      /** Правила проекта: AGENTS.md / HARDCODE.md / .codesage/rules.md из корня воркспейса. */
+      projectRules?: unknown;
     };
 
     // Неизвестный контур — ошибка клиента, а не повод молча работать «как получится»:
@@ -336,6 +339,10 @@ export async function POST(req: Request) {
       profile,
       { autonomous },
     );
+
+    // Правила проекта — динамическая часть: третье system-сообщение после
+    // инструкции контура. Кэш-префикс (сообщение №1) остаётся нетронутым.
+    const withRules = injectProjectRules(messages, sanitizeProjectRules(body.projectRules));
     const tools = filterTools(ideTools, profile);
     // Старая история без reasoning_content в thinking-режиме может дать 400:
     // на этот раунд честно выключаем thinking, а не роняем диалог.
@@ -364,7 +371,7 @@ export async function POST(req: Request) {
 
           try {
             const result = await askAgentStream(
-              messages as OpenAI.Chat.ChatCompletionMessageParam[],
+              withRules as OpenAI.Chat.ChatCompletionMessageParam[],
               tools,
               {
                 final: isFinal,
@@ -491,7 +498,7 @@ export async function POST(req: Request) {
 
     const response = await getDeepSeek().chat.completions.create({
       model: 'deepseek-flash',
-      messages: messages as OpenAI.Chat.ChatCompletionMessageParam[],
+      messages: withRules as OpenAI.Chat.ChatCompletionMessageParam[],
       tools,
       tool_choice: isFinal ? 'none' : 'auto',
       temperature: 0.1,

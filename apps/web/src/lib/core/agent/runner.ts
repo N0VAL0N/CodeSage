@@ -2,6 +2,7 @@ import type { CodePatch, ContextPayload } from '../types';
 import type { CodeSageEngine } from '../../ide/engine';
 import type { ToolScope } from '../../ide/tools/executor';
 import { checkAssignmentFileAccess } from '../../classes/assignment-logic';
+import type { ProjectRuleFile } from './project-rules';
 import { parseAIResponse } from '../diff/parser';
 import { PatchStreamTracker } from '../diff/stream';
 import {
@@ -195,6 +196,12 @@ export interface AgentRunnerOptions {
    * сообщение задачи вместе со скелетом: модель видит связи без повторных чтений.
    */
   projectGraph?: string;
+  /**
+   * Правила проекта (`AGENTS.md`, `HARDCODE.md`, `.codesage/rules.md`).
+   * Уходят на сервер: он вставляет их в динамическую часть контекста, поэтому
+   * кэш-префикс не меняется.
+   */
+  projectRules?: ProjectRuleFile[];
 }
 
 /**
@@ -331,6 +338,7 @@ export async function runAgent({
   autonomous: requestedAutonomous,
   assignment,
   projectGraph,
+  projectRules,
   signal,
 }: AgentRunnerOptions): Promise<AgentRunResult> {
   const baseProfile = getProfile(contour);
@@ -642,6 +650,7 @@ export async function runAgent({
       planHash,
       assignmentId: assignment?.id,
       autonomous,
+      projectRules,
       signal,
       // Живой текст: пользователь видит ответ до конца раунда.
       onText: handleText,
@@ -828,6 +837,7 @@ export async function runAgent({
           planHash,
           assignmentId: assignment?.id,
           autonomous,
+          projectRules,
           signal,
           onText: onChunk,
           onReasoning: onThinking,
