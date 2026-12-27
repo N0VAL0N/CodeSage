@@ -86,4 +86,75 @@ describe('project templates', () => {
     expect(normalizeProjectName('   ')).toBe('Мой проект');
     expect(normalizeProjectName('x'.repeat(100))).toHaveLength(60);
   });
+
+  it('«Пустой» шаблон — только README с именем проекта', () => {
+    const project = buildTemplateProject('empty', 'Чистый лист');
+
+    expect(project.files.map((file) => file.path)).toEqual(['README.md']);
+    expect(project.files[0].content).toContain('Чистый лист');
+  });
+
+  it('ТГ-бот: chat содержит grammY, тесты и CI-пайплайн', () => {
+    const project = buildTemplateProject('tg-bot-chat', 'Бот-эхо');
+    const byPath = new Map(project.files.map((file) => [file.path, file.content]));
+
+    expect([...byPath.keys()]).toEqual(
+      expect.arrayContaining([
+        'package.json',
+        'src/bot.js',
+        'src/reply.js',
+        'test/reply.test.js',
+        '.github/workflows/ci.yml',
+      ]),
+    );
+    expect(byPath.get('package.json')).toContain('grammy');
+    expect(byPath.get('src/bot.js')).toContain('BOT_TOKEN');
+    expect(byPath.get('src/reply.js')).toContain('export function buildReply');
+    // Имя проекта экранируется: кавычка не должна ломать сгенерированный JS.
+    const quoted = buildTemplateProject('tg-bot-chat', 'Бот "кавычки"');
+    const reply = quoted.files.find((file) => file.path === 'src/reply.js')?.content ?? '';
+    expect(reply).toContain('\\"кавычки\\"');
+    expect(byPath.get('.github/workflows/ci.yml')).toContain('npm test');
+  });
+
+  it('ТГ-бот: мини-приложение подключает SDK Telegram и публикуется на Pages', () => {
+    const project = buildTemplateProject('tg-bot-app', 'Мини-апп');
+    const byPath = new Map(project.files.map((file) => [file.path, file.content]));
+
+    expect(byPath.get('index.html')).toContain('telegram-web-app.js');
+    expect(byPath.get('src/app.js')).toContain('Telegram.WebApp');
+    expect(byPath.get('styles.css')).toContain(STARTER_STYLES);
+    expect(byPath.get('.github/workflows/pages.yml')).toContain('actions/deploy-pages');
+    // `${{ … }}` в YAML — не интерполяция шаблона, а текст для GitHub Actions.
+    expect(byPath.get('.github/workflows/pages.yml')).toContain('${{ steps.deployment.outputs.page_url }}');
+  });
+
+  it('APK-шаблон готовит Capacitor-обёртку и сборку в GitHub Actions', () => {
+    const project = buildTemplateProject('apk', 'Моё приложение');
+    const byPath = new Map(project.files.map((file) => [file.path, file.content]));
+
+    expect([...byPath.keys()]).toEqual(
+      expect.arrayContaining([
+        'www/index.html',
+        'www/styles.css',
+        'www/app.js',
+        'capacitor.config.json',
+        'package.json',
+        '.github/workflows/android.yml',
+      ]),
+    );
+
+    const config = JSON.parse(byPath.get('capacitor.config.json') ?? '{}') as {
+      appName?: string;
+      webDir?: string;
+    };
+    expect(config.webDir).toBe('www');
+    expect(config.appName).toBe('Моё приложение');
+
+    const workflow = byPath.get('.github/workflows/android.yml') ?? '';
+    expect(workflow).toContain('npx cap add android');
+    expect(workflow).toContain('./gradlew assembleDebug');
+    expect(workflow).toContain('actions/upload-artifact');
+    expect(byPath.get('package.json')).toContain('@capacitor/android');
+  });
 });
