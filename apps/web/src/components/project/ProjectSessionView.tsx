@@ -108,12 +108,14 @@ type CenterTab = (typeof CENTER_TABS)[number]["id"];
  * Монтируется с `key={sessionId}` — новая сессия даёт чистый чат и чистый план.
  */
 export function ProjectSessionView({ session }: { session: ProjectSession }) {
-  const chat = useMentorChat(session.sessionId);
+  // Режим задания: квоту наставник не списывает (сервер её не считает), поэтому
+  // шкалы токенов в панели нет — ни самой плашки, ни строки с расходом.
+  const assignment = session.assignment;
+  const chat = useMentorChat(session.sessionId, assignment?.id ?? null);
   const plan = usePlan(session.sessionId);
   const ide = useIdeEngine(session.sessionId);
   const { buildPreview, setDomProbe, setPreviewOpener, showLastPreview } = ide;
   const browserAgent = useBrowserAgent();
-  const assignment = session.assignment;
   // Анти-чит работает только в режиме задания и не блокирует действия.
   const assignmentMonitor = useAssignmentMonitor(Boolean(assignment));
 
@@ -985,12 +987,14 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
                       onStop={chat.stop}
                       onNewChat={chat.reset}
                     />
-                    <BudgetMeter
-                      budget={chat.budget}
-                      note="Квота общая с агентом."
-                      className="shrink-0"
-                    />
-                    {chat.usageLog.length > 0 ? (
+                    {!assignment ? (
+                      <BudgetMeter
+                        budget={chat.budget}
+                        note="Квота общая с агентом."
+                        className="shrink-0"
+                      />
+                    ) : null}
+                    {!assignment && chat.usageLog.length > 0 ? (
                       <details className="shrink-0 px-1 pb-1 text-[11px] text-muted-foreground">
                         <summary className="cursor-pointer font-mono">
                           Токены {formatTokens(mentorTotalTokens)} · кэш{" "}

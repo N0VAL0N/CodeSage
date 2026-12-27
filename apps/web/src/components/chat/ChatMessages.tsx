@@ -59,7 +59,7 @@ export function ChatMessages({ items, empty, className, onSuggestion }: ChatMess
       ref={scrollRef}
       role="log"
       aria-label="Диалог"
-      className={cn("min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4", className)}
+      className={cn("scroll-slim min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4", className)}
     >
       {items.length === 0 ? empty : null}
 

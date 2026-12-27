@@ -675,7 +675,7 @@ export function MinimalWorkspace({
                       </button>
                     </div>
                   ) : (
-                    <div className="max-h-56 shrink-0 space-y-2 overflow-y-auto border-t border-border/60 px-3 py-2">
+                    <div className="scroll-slim max-h-56 shrink-0 space-y-2 overflow-y-auto border-t border-border/60 px-3 py-2">
                       <div className="flex items-center justify-between gap-2">
                         <p className="text-[11px] font-medium">
                           Правки агента · {filesLabel(agentChat.summary.files.length)}
@@ -809,7 +809,7 @@ export function MinimalWorkspace({
               ))}
             </div>
 
-            <div className="min-h-0 flex-1 overflow-y-auto p-3">
+            <div className="scroll-slim min-h-0 flex-1 overflow-y-auto p-3">
               {activeRightTab === "terminal" ? (
                 <TerminalPane logs={logs} onRun={run} defaultOpen={logs.length > 0} />
               ) : null}

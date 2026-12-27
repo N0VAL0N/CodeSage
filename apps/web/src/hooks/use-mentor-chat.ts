@@ -50,7 +50,7 @@ const USAGE_LOG_LIMIT = 12;
  * Чат с наставником поверх SSE (/api/mentor/chat).
  * Отдаёт сообщения, признаки стрима и статистику по токенам/кэшу.
  */
-export function useMentorChat(sessionId: string | null) {
+export function useMentorChat(sessionId: string | null, assignmentId?: string | null) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -241,6 +241,7 @@ export function useMentorChat(sessionId: string | null) {
             message: text,
             stepId: stepId ?? undefined,
             project: project ?? undefined,
+            assignmentId: assignmentId ?? undefined,
             code: active?.content.slice(0, MAX_CODE_CHARS),
             fileName: active?.path,
           }),
@@ -300,7 +301,7 @@ export function useMentorChat(sessionId: string | null) {
         setIsStreaming(false);
       }
     },
-    [patchMessage, sessionId],
+    [assignmentId, patchMessage, sessionId],
   );
 
   return { messages, isStreaming, error, totals, usageLog, attempt, budget, send, stop, reset };

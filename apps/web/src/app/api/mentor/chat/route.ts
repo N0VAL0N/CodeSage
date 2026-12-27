@@ -6,7 +6,8 @@ import {
   safeReadBudget,
 } from '@/lib/server/token-budget';
 import { billableTokens, budgetResetSeconds, isBudgetExhausted } from '@/lib/core/agent/budget';
-import { budgetActor } from '@/lib/server/auth';
+import { budgetActor, getSessionUser } from '@/lib/server/auth';
+import { AssignmentError, loadAssignmentForAgent } from '@/lib/server/assignments';
 import { getPlanRepository } from '@/lib/server/plan-store';
 import { safeCheckRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
 import { getOrRestoreSession } from '@/lib/server/session-store';
@@ -20,6 +21,46 @@ const MAX_MESSAGE_CHARS = 4_000;
 /** Код студента в промпт уходит куском: полный файл не нужен, чтобы задать вопрос. */
 const MAX_CODE_CHARS = 6_000;
 const MAX_ERROR_CHARS = 500;
+
+/**
+ * Режим задания класса.
+ *
+ * Клиент присылает только id задания — членство в классе проверяет сервер, до
+ * платного вызова модели. Возвращает либо отказ (401/403/404/503), либо признак
+ * «работаем в режиме задания»: там недельная квота не списывается.
+ */
+async function checkAssignmentAccess(
+  req: Request,
+  assignmentId: string | null,
+): Promise<{ denied: Response } | { inAssignment: boolean }> {
+  if (!assignmentId) return { inAssignment: false };
+
+  const user = await getSessionUser(req);
+  if (!user) {
+    return { denied: new Response('Режим задания доступен после входа', { status: 401 }) };
+  }
+
+  try {
+    await loadAssignmentForAgent(user.id, assignmentId);
+  } catch (error: unknown) {
+    if (error instanceof AssignmentError) {
+      return {
+        denied: new Response(error.message, {
+          status: error.code === 'not_found' ? 404 : 403,
+        }),
+      };
+    }
+
+    console.error('[Mentor] Задание недоступно:', error);
+    return {
+      denied: new Response('База данных недоступна: режим задания временно выключен', {
+        status: 503,
+      }),
+    };
+  }
+
+  return { inAssignment: true };
+}
 
 export async function POST(req: Request) {
   if (!isSameOrigin(req)) {
@@ -35,19 +76,6 @@ export async function POST(req: Request) {
     });
   }
 
-  // Недельная квота общая с агентом: наставник и агент тратят один бюджет.
-  // Ключ — аккаунт, если пользователь вошёл, иначе IP (см. `src/lib/server/auth.ts`).
-  const budgetNow = Date.now();
-  const actor = await budgetActor(req);
-  const budget = await safeReadBudget(actor.key, { plan: actor.plan, now: budgetNow });
-
-  if (budget && isBudgetExhausted(budget)) {
-    return new Response(budgetExhaustedMessage(budget, budgetNow), {
-      status: 429,
-      headers: { 'Retry-After': String(budgetResetSeconds(budget, budgetNow)) },
-    });
-  }
-
   try {
     const body = (await req.json()) as MentorChatRequest;
 
@@ -57,6 +85,28 @@ export async function POST(req: Request) {
 
     if (body.message.length > MAX_MESSAGE_CHARS) {
       return new Response(`Сообщение слишком длинное (>${MAX_MESSAGE_CHARS} символов)`, { status: 413 });
+    }
+
+    // Режим задания: членство в классе проверяем до модели, квоту не трогаем.
+    const access = await checkAssignmentAccess(req, body.assignmentId ?? null);
+    if ('denied' in access) return access.denied;
+    const inAssignment = access.inAssignment;
+
+    // Недельная квота общая с агентом: наставник и агент тратят один бюджет.
+    // Ключ — аккаунт, если пользователь вошёл, иначе IP (см. `src/lib/server/auth.ts`).
+    // В режиме задания квота не действует: границы держат политика файлов и анти-оффтоп.
+    const budgetNow = Date.now();
+    const actor = await budgetActor(req);
+
+    if (!inAssignment) {
+      const budget = await safeReadBudget(actor.key, { plan: actor.plan, now: budgetNow });
+
+      if (budget && isBudgetExhausted(budget)) {
+        return new Response(budgetExhaustedMessage(budget, budgetNow), {
+          status: 429,
+          headers: { 'Retry-After': String(budgetResetSeconds(budget, budgetNow)) },
+        });
+      }
     }
 
     const session = getOrRestoreSession(body.sessionId, body.project);
@@ -135,12 +185,18 @@ export async function POST(req: Request) {
 
               // Квоту списываем по факту: заголовки уже отправлены, поэтому
               // остаток уходит отдельным событием SSE.
-              const charged = await safeChargeBudget(actor.key, billableTokens(counters), {
-                plan: actor.plan,
-                now: Date.now(),
-              });
+              // В режиме задания квота не тратится: шкала в панели не нужна, поэтому
+              // явно говорим клиенту «бюджета нет», чтобы старый остаток не висел.
+              const charged = inAssignment
+                ? null
+                : await safeChargeBudget(actor.key, billableTokens(counters), {
+                    plan: actor.plan,
+                    now: Date.now(),
+                  });
 
-              if (charged) {
+              if (inAssignment) {
+                controller.enqueue(encoder.encode('event: budget\ndata: null\n\n'));
+              } else if (charged) {
                 controller.enqueue(
                   encoder.encode(`event: budget\ndata: ${JSON.stringify(charged)}\n\n`),
                 );
