@@ -30,14 +30,17 @@ describe('readProjectFiles', () => {
     expect(result.skipped).toBe(0);
   });
 
-  it('не тащит секреты и тесты', async () => {
+  it('не тащит секреты, зависимости и сгенерированные ассеты', async () => {
     const result = await readProjectFiles([
       picked('.env', 'DEEPSEEK_API_KEY=secret'),
+      picked('node_modules/next/index.js', 'module.exports = {};'),
+      picked('.turbo/cache/state.json', '{}'),
+      picked('public/monaco/vs/loader.js', '/* minified */'),
       picked('src/App.test.tsx', 'export {};'),
       picked('src/App.tsx', 'export {};'),
     ]);
 
-    expect(result.files.map((file) => file.path)).toEqual(['src/App.tsx']);
-    expect(result.skipped).toBe(2);
+    expect(result.files.map((file) => file.path)).toEqual(['src/App.test.tsx', 'src/App.tsx']);
+    expect(result.skipped).toBe(4);
   });
 });

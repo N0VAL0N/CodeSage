@@ -4,11 +4,12 @@ import type { AntiCheatSummary } from '@/lib/classes/anti-cheat';
 /**
  * Отчёт по сдаче задания: данные без БД, сети и Node.
  *
- * Один формат используют три стороны: клиент собирает план и запросы агента,
- * сервер добавляет результаты скрытых тестов, преподаватель читает всё это в
- * одном JSON. Поэтому поля ограничены и нормализованы здесь, а не в роуте:
- * доверять клиентскому отчёту как источнику правды нельзя, но и потерять его
- * целиком из-за одного лишнего поля тоже неправильно.
+ * В режиме задания агента нет (`isTutorOnlyContext`), поэтому работу студента
+ * ведёт наставник: его диалог, расход токенов и уровень подсказки — это и есть
+ * «как студент шёл к решению». Сервер добавляет результаты скрытых тестов,
+ * преподаватель читает всё это в одном JSON. Поля ограничены и нормализованы
+ * здесь, а не в роуте: доверять клиентскому отчёту как источнику правды
+ * нельзя, но и потерять его целиком из-за одного лишнего поля тоже неправильно.
  */
 
 export type HiddenTestStatus = 'passed' | 'failed';
@@ -46,15 +47,28 @@ export interface SubmissionAttempt {
   files: number;
 }
 
+/** Что наставник выдал на шаге: сколько попыток и какой уровень подсказки. */
+export interface SubmissionMentorSummary {
+  stepId: string | null;
+  attempts: number;
+  hintLevel: number;
+  /** Текст последней подсказки наставника (обрезан). */
+  hint: string | null;
+  /** Лимит подсказок на этот шаг исчерпан — дальше наставник даёт готовый код. */
+  exhausted: boolean;
+}
+
 export interface SubmissionReport {
-  /** План агента на момент сдачи: узлы, статусы и инструкции. */
+  /** План наставника на момент сдачи: узлы, статусы и инструкции. */
   plan?: RealtimePlan | null;
-  /** Запросы студента и ответы агента по порядку. */
+  /** Запросы студента и ответы наставника по порядку. */
   requests?: SubmissionRequestEntry[];
-  /** Шаги инструментов: что именно делал агент. */
+  /** Шаги инструментов. В учебном контуре их нет — поле остаётся для старых отчётов. */
   events?: SubmissionEventEntry[];
   /** Расход токенов за сессию. */
   usage?: SubmissionUsage;
+  /** Последняя попытка на шаге наставника: уровень подсказки и её исчерпание. */
+  mentor?: SubmissionMentorSummary;
   /** Результаты скрытых тестов. Источник правды — сервер. */
   tests?: HiddenTestResult[];
   /** История сдач: сервер дописывает каждую попытку, клиент её не присылает. */
@@ -198,6 +212,19 @@ function parseAttempts(value: unknown): SubmissionAttempt[] {
     });
 }
 
+function parseMentor(value: unknown): SubmissionMentorSummary | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const raw = value as Record<string, unknown>;
+
+  return {
+    stepId: typeof raw.stepId === 'string' && raw.stepId.length > 0 ? raw.stepId.slice(0, 120) : null,
+    attempts: asCount(raw.attempts),
+    hintLevel: asCount(raw.hintLevel),
+    hint: typeof raw.hint === 'string' ? raw.hint.slice(0, SUBMISSION_MAX_MESSAGE) : null,
+    exhausted: raw.exhausted === true,
+  };
+}
+
 function parseAntiCheat(value: unknown): AntiCheatSummary | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
   const raw = value as Record<string, unknown>;
@@ -273,6 +300,9 @@ export function parseSubmissionReport(input: unknown): SubmissionReport | null {
 
   const antiCheat = parseAntiCheat(raw.antiCheat);
   if (antiCheat) report.antiCheat = antiCheat;
+
+  const mentor = parseMentor(raw.mentor);
+  if (mentor) report.mentor = mentor;
 
   if (typeof raw.checkedAt === 'string') report.checkedAt = raw.checkedAt.slice(0, 40);
   if (typeof raw.note === 'string' && raw.note.trim().length > 0) {

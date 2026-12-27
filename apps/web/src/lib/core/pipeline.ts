@@ -13,7 +13,7 @@ import { formatSkeleton } from './skeleton/formatter';
 import { maskSource } from './masker/masker';
 import { detectInjection } from './injection/detector';
 import { buildContext } from './context/builder';
-import { isIgnoredPath } from './paths';
+import { isAnalysisExcludedPath } from './paths';
 
 /** Файл, который не попал в скелет из-за ошибки парсера (а не политики отбора). */
 export interface ParsedFileFailure {
@@ -46,7 +46,7 @@ export async function processProject(input: ProcessProjectInput): Promise<Pipeli
   for (const file of input.files) {
     // Тесты/сборки в скелет не нужны, а строковые примеры инъекций в тестах
     // детектор принимает за атаку и блокирует весь проект.
-    if (isIgnoredPath(file.path)) {
+    if (isAnalysisExcludedPath(file.path)) {
       skipped += 1;
       continue;
     }

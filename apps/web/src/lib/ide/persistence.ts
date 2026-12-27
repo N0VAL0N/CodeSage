@@ -6,6 +6,8 @@
  * а не падает молча.
  */
 
+import { IGNORED_SEGMENTS, isGeneratedAssetPath } from '@/lib/core/paths';
+
 export interface WorkspaceSnapshot {
   version: 1;
   savedAt: number;
@@ -24,7 +26,8 @@ export const MAX_SNAPSHOT_CHARS = 1_500_000;
 /** Один файл больше этого в localStorage не кладём — это уже бинарь или бандл. */
 export const MAX_FILE_CHARS = 400_000;
 
-const IGNORED_SEGMENTS = new Set(['node_modules', '.git', 'dist', '.next']);
+/** Служебные каталоги берём из одного списка продукта (`lib/core/paths.ts`). */
+const IGNORED_SEGMENTS_SET = new Set(IGNORED_SEGMENTS);
 
 /** Минимум от Storage, чтобы функции можно было тестировать без браузера. */
 export interface SnapshotStorage {
@@ -36,7 +39,8 @@ export interface SnapshotStorage {
 export function isWorkspacePath(path: string): boolean {
   const clean = path.replace(/\\/g, '/').replace(/^\/+/, '');
   if (!clean) return false;
-  return !clean.split('/').some((segment) => IGNORED_SEGMENTS.has(segment));
+  if (isGeneratedAssetPath(clean)) return false;
+  return !clean.split('/').some((segment) => IGNORED_SEGMENTS_SET.has(segment));
 }
 
 export interface SnapshotBuild {

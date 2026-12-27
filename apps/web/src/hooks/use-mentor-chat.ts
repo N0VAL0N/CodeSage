@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { clearChatItems, loadChatItems, saveChatItems } from "@/lib/client/chat-storage";
+import { appendMentorTurn } from "@/lib/client/agent-report";
 import { getActiveCode } from "@/lib/client/editor-state";
 import { drainSse } from "@/lib/client/sse";
 import { readProjectEnvelope } from "@/lib/client/session-storage";
@@ -134,10 +135,18 @@ export function useMentorChat(sessionId: string | null, assignmentId?: string | 
       streamingRef.current = true;
       setIsStreaming(true);
 
+      // Отчёт преподавателю собирается из этого же потока: текст ответа,
+      // расход токенов и последняя попытка на шаге наставника.
+      let answer = "";
+      let lastUsage: Partial<Usage> | null = null;
+      let lastAttempt: MentorAttempt | null = null;
+      let failure: string | null = null;
+
       const handleEvent = (event: string, data: string) => {
         if (event === "attempt") {
           try {
-            setAttempt(JSON.parse(data) as MentorAttempt);
+            lastAttempt = JSON.parse(data) as MentorAttempt;
+            setAttempt(lastAttempt);
           } catch {
             // Событие информативное: без него чат продолжает работать.
           }
@@ -178,6 +187,7 @@ export function useMentorChat(sessionId: string | null, assignmentId?: string | 
             return;
           }
           if (!payload.text) return;
+          answer += payload.text;
           patchMessage(mentorId, (message) => ({ ...message, text: message.text + payload.text }));
           return;
         }
@@ -190,6 +200,7 @@ export function useMentorChat(sessionId: string | null, assignmentId?: string | 
             return;
           }
           const usage = normalizeUsage(payload);
+          lastUsage = payload;
           const entry: UsageEntry = {
             ...usage,
             index: requestIndex,
@@ -290,6 +301,7 @@ export function useMentorChat(sessionId: string | null, assignmentId?: string | 
             : String(cause);
 
         if (!aborted) setError(detail);
+        failure = aborted ? "Остановлено пользователем" : detail;
         patchMessage(mentorId, (message) => ({
           ...message,
           status: aborted ? "done" : "error",
@@ -299,6 +311,18 @@ export function useMentorChat(sessionId: string | null, assignmentId?: string | 
         streamingRef.current = false;
         abortRef.current = null;
         setIsStreaming(false);
+
+        // Ход наставника — в отчёт сессии: в задании агента нет, и преподаватель
+        // должен видеть именно работу наставника (ответ, попытку, токены).
+        const response = answer || failure || "";
+        if (response.length > 0 || lastAttempt) {
+          appendMentorTurn(sessionId, {
+            request: text,
+            response,
+            usage: lastUsage,
+            attempt: lastAttempt,
+          });
+        }
       }
     },
     [assignmentId, patchMessage, sessionId],

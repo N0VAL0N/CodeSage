@@ -5,7 +5,7 @@
 
 ### 27.12.2026 — правила проекта в контексте, лицензии организаций, CI и каркас десктопа
 
-Гейт: `check-types` + `lint` + `test` (**99 файлов / 735 тестов**) + `build` из корня (`turbo`) +
+Гейт: `check-types` + `lint` + `test` (**100 файлов / 747 тестов**) + `build` из корня (`turbo`) +
 `licenses:check`; тот же набор заведён в GitHub Actions.
 
 - **Лендинг вынесен в `apps/web/src/landing/`.** `pages/classic|v2`, `components/classic|v2|chrome`,
@@ -37,6 +37,22 @@
   оболочки — `apps/desktop/` (Tauri 2: `src-tauri/` + `README.md` с честным списком недоделок): он
   **не собирался** и в `pnpm build` не входит; задача оболочки — дать агенту полный доступ к диску
   и настоящий гейт вместо одного `esbuild-wasm` в браузере.
+- **Типы маршрутов без CI-сюрпризов.** `check-types` в `apps/web` — это `next typegen && tsc --noEmit`:
+  глобальные `LayoutProps`/`PageProps`/`RouteContext` появляются до `tsc`, и лейауты снова пишут
+  `LayoutProps<"/">` вместо инлайна. Проверено на чистом `.next/types`.
+- **Папка целиком.** Отбор путей разделён на два уровня (`lib/core/paths.ts`): `isIgnoredPath` —
+  зависимости, сборки, тулчейны (`node_modules`, `.git`, `.next`, `.turbo`, `.vercel`, `.runtime`,
+  `dist`, `build`, `out`, `coverage`, `target`, `vendor`) и сгенерированные ассеты
+  `public/monaco|wasm|esbuild`; `isAnalysisExcludedPath` добавляет тесты, `.d.ts`, `.min.*` — они
+  остаются в песочнице, но не идут в скелет. Лимит импорта поднят с 200/250 до **600 файлов** и в
+  `readFolder`, и в `readProjectFiles`; `persistence.ts` берёт тот же список каталогов для снимка.
+- **Классы: лицензия организации или «Тестировщик».** `canCreateClasses(plan, hasActiveLicense)` в
+  `lib/billing/institution.ts`; `createClass` принимает `user` (`SessionUser` с тарифом), остальным —
+  `403 license_required` до записи в БД.
+- **Отчёт преподавателю — про наставника.** В режиме задания агента нет, поэтому `useMentorChat` пишет
+  ход в отчёт через `appendMentorTurn` (`report.mentor`: попытка, уровень подсказки, исчерпание), а
+  `SubmissionReport` подписывает секции наставником; пустые «План агента» и «Агент не вызывал
+  инструменты» больше не вводят в заблуждение.
 
 ### 26.12.2026 — готовность к Vercel после переезда в монорепо
 ### 26.12.2026 — готовность к Vercel после переезда в монорепо

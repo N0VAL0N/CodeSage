@@ -52,14 +52,15 @@
 
 | Где | Значение | Заметка |
 |---|---|---|
-| `apps/web/src/lib/ide/folder-access.ts` | `MAX_FOLDER_FILES = 200`, `MAX_FOLDER_FILE_CHARS = 400_000` | импорт папки с диска |
+| `apps/web/src/lib/ide/folder-access.ts` | `MAX_FOLDER_FILES = 600`, `MAX_FOLDER_FILE_CHARS = 400_000` | импорт папки с диска |
 | `apps/web/src/lib/ide/persistence.ts` | `MAX_SNAPSHOT_CHARS = 1_500_000`, `MAX_FILE_CHARS = 400_000`; файлы проекта — `codesage:project:<id>` | снимок в localStorage |
 | `apps/web/src/hooks/use-ide-engine.ts` | `AUTO_PERSIST_DELAY_MS = 700` | дебаунс автосохранения файлов проекта |
 | `apps/web/src/lib/client/chat-storage.ts` | `MAX_STORED_CHAT_ITEMS = 100` | локальная история чата |
 | `apps/web/src/lib/ide/tools/search.ts` | 8 файлов, 4 строки/файл, 2 000 символов ответа | `search_code` |
 | `apps/web/src/lib/ide/index/symbols.ts` | `SYMBOL_FILES_LIMIT = 400`, `SYMBOL_RESULT_LIMIT = 20`, `SYMBOL_MAX_CHARS = 2_000` | индекс символов |
 | `apps/web/src/lib/ide/graph.ts` | `GRAPH_MAX_FILES = 80`, `GRAPH_MAX_EDGES = 240` | граф импортов/вызовов |
-| `apps/web/src/lib/client/project-files.ts` | 250 файлов, 160 КБ/файл, 4 МБ всего | импорт проекта |
+| `apps/web/src/lib/client/project-files.ts` | 600 файлов, 160 КБ/файл, 4 МБ всего | импорт проекта (тесты и `.d.ts` тоже остаются в песочнице) |
+| `apps/web/src/lib/core/paths.ts` | `IGNORED_SEGMENTS`: node_modules, .git, .next, .turbo, .vercel, .runtime, dist, build, out, coverage, target, vendor; сгенерированные ассеты — `public/monaco|wasm|esbuild` (`GENERATED_ASSET_SEGMENTS`) | что не читается, не анализируется и не пишется; тесты/.d.ts/.min.* отсекает только `isAnalysisExcludedPath` |
 | `apps/web/src/lib/client/commands.ts` | 400 файлов и 40 команд в палитре | `Cmd/Ctrl+K` |
 | `apps/web/src/lib/client/workspace-layout.ts` | левая панель 224–420 px, правая 320–640 px, дефолт 288/400 | раскладка |
 | `apps/web/src/lib/client/project-templates.ts` | имя проекта ≤ 60 символов | шаблоны |

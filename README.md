@@ -217,9 +217,10 @@ Actions (`.github/workflows/ci.yml`) на push в `main`, на PR и вручн�
 - **Правила проекта — в динамической части контекста**: `AGENTS.md`, `HARDCODE.md`,
   `.codesage/rules.md` вставляются третьим system-сообщением (`injectProjectRules`), кэш-префикс
   не меняется.
-- **Классы — по лицензии организации**: `createClass` проверяет `hasClassLicense`
-  (`org_licenses.kind` = `teacher` | `university` | `company`) и отвечает `403 license_required`;
-  `users.plan` остаётся личным тарифом.
+- **Классы — по лицензии организации или тарифу «Тестировщик»**: `createClass` проверяет
+  `canCreateClasses(plan, hasClassLicense)` (`org_licenses.kind` = `teacher` | `university` |
+  `company` либо `users.plan = tester`) и отвечает `403 license_required` остальным; `users.plan`
+  в остальном остаётся личным тарифом.
 
 ## Структура
 

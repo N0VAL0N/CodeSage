@@ -13,7 +13,7 @@
     "lint": "eslint",
     "test": "vitest run",
     "test:watch": "vitest",
-    "check-types": "tsc --noEmit",
+    "check-types": "next typegen && tsc --noEmit",
     "test:cache": "tsx scripts/test-cache.ts",
     "cost:agent": "tsx scripts/estimate-agent-cost.ts",
     "db:push": "drizzle-kit push",

@@ -1,17 +1,21 @@
 import type {
   SubmissionEventEntry,
+  SubmissionMentorSummary,
   SubmissionRequestEntry,
   SubmissionUsage,
 } from '@/lib/classes/test-results';
 
 /**
- * Что агент сделал в этой сессии — для отчёта преподавателю.
+ * Что ИИ сделал в этой сессии — для отчёта преподавателю.
  *
- * План уже живёт в `work-plan.ts`, а вот запросы и шаги инструментов нигде не
- * сохранялись: они были только в React-состоянии `AgentPanel`. Держим их в
- * localStorage рядом с сессией, чтобы сдача могла приложить отчёт, даже если
- * вкладку перезагрузили. Это не телеметрия и не источник правды: сервер
- * нормализует данные и всё равно исполняет тесты сам.
+ * В «Разработке» это агент: запросы, ответы и шаги инструментов. В режиме
+ * задания агента нет (`isTutorOnlyContext`), там работает наставник — его
+ * запросы, ответы, расход токенов и уровень подсказки пишутся в тот же отчёт.
+ * План живёт в `work-plan.ts`, а запросы и шаги нигде не сохранялись: они были
+ * только в React-состоянии панели чата. Держим их в localStorage рядом с
+ * сессией, чтобы сдача могла приложить отчёт, даже если вкладку перезагрузили.
+ * Это не телеметрия и не источник правды: сервер нормализует данные и всё равно
+ * исполняет тесты сам.
  */
 
 const STORAGE_KEY = 'codesage:agent-reports:v1';
@@ -22,6 +26,8 @@ interface StoredReport {
   requests: SubmissionRequestEntry[];
   events: SubmissionEventEntry[];
   usage: SubmissionUsage;
+  /** Наставник: попытка на шаге, уровень подсказки. Агент его не пишет. */
+  mentor: SubmissionMentorSummary | null;
   updatedAt: number;
 }
 
@@ -35,6 +41,19 @@ let cachedReports: Record<string, StoredReport> = {};
 
 function emptyUsage(): SubmissionUsage {
   return { promptTokens: 0, completionTokens: 0, cacheHitTokens: 0, cacheMissTokens: 0 };
+}
+
+function parseMentor(value: unknown): SubmissionMentorSummary | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const raw = value as Partial<SubmissionMentorSummary>;
+
+  return {
+    stepId: typeof raw.stepId === 'string' && raw.stepId.length > 0 ? raw.stepId : null,
+    attempts: Math.max(0, Number(raw.attempts) || 0),
+    hintLevel: Math.max(0, Number(raw.hintLevel) || 0),
+    hint: typeof raw.hint === 'string' ? raw.hint : null,
+    exhausted: raw.exhausted === true,
+  };
 }
 
 function parseReports(raw: string | null): Record<string, StoredReport> {
@@ -58,6 +77,7 @@ function parseReports(raw: string | null): Record<string, StoredReport> {
           cacheHitTokens: Number(usage.cacheHitTokens) || 0,
           cacheMissTokens: Number(usage.cacheMissTokens) || 0,
         },
+        mentor: parseMentor(entry.mentor),
         updatedAt: typeof entry.updatedAt === 'number' ? entry.updatedAt : 0,
       };
     }
@@ -113,16 +133,25 @@ export interface AgentTurnInput {
   rejected?: boolean;
 }
 
-/** Добавляет ход диалога и шаги инструментов в отчёт сессии. */
-export function appendAgentTurn(sessionId: string, input: AgentTurnInput): void {
-  const now = Date.now();
+/** Ход диалога с наставником: та же запись плюс попытка на шаге. */
+export interface MentorTurnInput {
+  request: string;
+  response: string;
+  usage?: Partial<SubmissionUsage> | null;
+  attempt?: SubmissionMentorSummary | null;
+}
+
+function emptyReport(): StoredReport {
+  return { requests: [], events: [], usage: emptyUsage(), mentor: null, updatedAt: 0 };
+}
+
+function writeTurn(
+  sessionId: string,
+  previous: StoredReport,
+  input: { request: string; response: string; events?: SubmissionEventEntry[]; usage?: Partial<SubmissionUsage> | null; mentor?: SubmissionMentorSummary | null },
+  now: number,
+): void {
   const reports = readReports();
-  const previous = reports[sessionId] ?? {
-    requests: [],
-    events: [],
-    usage: emptyUsage(),
-    updatedAt: 0,
-  };
 
   const requests: SubmissionRequestEntry[] = [
     ...previous.requests,
@@ -147,15 +176,47 @@ export function appendAgentTurn(sessionId: string, input: AgentTurnInput): void 
       requests,
       events,
       usage,
+      mentor: input.mentor ?? previous.mentor,
       updatedAt: now,
     },
   });
+}
+
+/** Добавляет ход диалога с агентом и шаги инструментов в отчёт сессии. */
+export function appendAgentTurn(sessionId: string, input: AgentTurnInput): void {
+  const now = Date.now();
+  const previous = readReports()[sessionId] ?? emptyReport();
+  writeTurn(sessionId, previous, input, now);
+}
+
+/**
+ * Добавляет ход диалога с наставником (режим задания, агента там нет) и его
+ * последнюю попытку на шаге: преподаватель видит, сколько подсказок получил
+ * студент и на каком уровне.
+ */
+export function appendMentorTurn(sessionId: string, input: MentorTurnInput): void {
+  const now = Date.now();
+  const previous = readReports()[sessionId] ?? emptyReport();
+
+  writeTurn(
+    sessionId,
+    previous,
+    {
+      request: input.request,
+      response: input.response,
+      usage: input.usage,
+      mentor: input.attempt ?? previous.mentor,
+    },
+    now,
+  );
 }
 
 export interface AgentReportSnapshot {
   requests: SubmissionRequestEntry[];
   events: SubmissionEventEntry[];
   usage: SubmissionUsage;
+  /** Наставник: последняя попытка на шаге. `null` — наставник ещё не отвечал. */
+  mentor: SubmissionMentorSummary | null;
 }
 
 export function getAgentReportSnapshot(sessionId: string): AgentReportSnapshot {
@@ -165,6 +226,7 @@ export function getAgentReportSnapshot(sessionId: string): AgentReportSnapshot {
     requests: report?.requests ?? [],
     events: report?.events ?? [],
     usage: report?.usage ?? emptyUsage(),
+    mentor: report?.mentor ?? null,
   };
 }
 

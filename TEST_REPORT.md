@@ -388,3 +388,31 @@ npm run dev
 - **Осталось руками:** `pnpm --filter @codesage/web run db:push` (колонка `org_licenses.kind`),
   выпуск ключа преподавателя (`keys:generate "Имя" 1 pro teacher`) и проверка создания класса с
   ним: `/profile` → активация → `/classes` → «Создать класс».
+
+## 21. Автоматический прогон 27.12.2026 — папка целиком, право на классы, отчёт наставника, typegen
+
+- **Гейт из корня (`turbo`):** `pnpm check-types` — зелёный (2/2); `pnpm lint` — зелёный;
+  `pnpm test` — **100 файлов / 747 тестов**; `pnpm build` — зелёный.
+- **`next typegen` вместо инлайна:** `check-types` в `apps/web/package.json` теперь
+  `next typegen && tsc --noEmit`; лейауты вернулись к `LayoutProps<"/">`. Проверено на чистом
+  `.next/types`: каталог удалён, `pnpm run check-types` — типы сгенерированы, `tsc` без ошибок.
+- **Импорт папки целиком:** `lib/core/paths.ts` разделён на `isIgnoredPath` (зависимости, сборки,
+  тулчейны, сгенерированные ассеты `public/monaco|wasm|esbuild`) и `isAnalysisExcludedPath` (плюс
+  тесты, `.d.ts`, `.min.*` — только для скелета); `pipeline.ts` зовёт второй. `MAX_FOLDER_FILES` и
+  `MAX_FILES` подняты до 600, `persistence.ts` использует тот же список `IGNORED_SEGMENTS`.
+  Тесты: `paths.test.ts` (новые группы путей и `isGeneratedAssetPath`), `folder-access.test.ts`
+  (тулчейны и ассеты пропускаются, `src/__tests__` читается), `persistence.test.ts`,
+  `project-files.test.ts` (`.env`, `node_modules`, `.turbo`, `public/monaco` — пропущены;
+  `App.test.tsx` — в песочнице).
+- **Классы:** `canCreateClasses(plan, hasActiveLicense)` в `lib/billing/institution.ts` — активная
+  лицензия организации **или** тариф «Тестировщик»/безлимит; `createClass` принимает `user`
+  (`SessionUser`), `app/api/classes/route.ts` передаёт его целиком. Тесты:
+  `institution.test.ts` — матрица тарифов.
+- **Отчёт преподавателю:** `useMentorChat` собирает ответ, usage и `attempt` из SSE и пишет ход
+  через `appendMentorTurn` (`report.mentor`), `ProjectSessionView` кладёт его в отчёт сдачи,
+  `parseSubmissionReport` нормализует `mentor`, `SubmissionReport` подписывает секции наставником
+  (план показывается только если он есть, пустые «План агента»/«Шаги инструментов» скрыты). Новый
+  тест `lib/client/__tests__/agent-report.test.ts` и кейс `mentor` в `test-results.test.ts`.
+- **Десктоп (проверка, без сборки):** `apps/desktop/src-tauri/src/main.rs` — Tauri-окно плюс
+  сайдкар `next start`; команд Tauri, терминала, `git` и локального гейта нет, поэтому сегодня это
+  веб-приложение в WebView, а не «реальный десктоп» (записано в `apps/desktop/README.md`).

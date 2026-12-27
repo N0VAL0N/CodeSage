@@ -2,9 +2,9 @@ import Link from "next/link";
 
 /**
  * Вход и регистрация — без сайдбара: одна колонка и ничего лишнего.
- * Тип пропсов инлайновый: `LayoutProps` есть только после `next build`.
+ * `LayoutProps<'/'>` генерирует `next typegen` (первый шаг `pnpm check-types`).
  */
-export default function AuthLayout({ children }: { children: React.ReactNode }) {
+export default function AuthLayout({ children }: LayoutProps<"/">) {
   return (
     <div className="flex flex-1 flex-col items-center justify-center px-6 py-16">
       <Link href="/" className="text-lg font-semibold tracking-tight">

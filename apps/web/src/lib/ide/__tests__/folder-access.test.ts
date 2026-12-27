@@ -119,6 +119,34 @@ describe('readFolder', () => {
     expect(skipped).toEqual([]);
   });
 
+  it('пропускает тулчейны и сгенерированные ассеты, но берёт тесты', async () => {
+    const root = fakeDir('project', {
+      src: fakeDir('src', {
+        'App.tsx': fakeFile('App.tsx', 'export default 1;'),
+        __tests__: fakeDir('__tests__', { 'App.test.tsx': fakeFile('App.test.tsx', 'export {};') }),
+      }),
+      '.turbo': fakeDir('.turbo', { 'cache.json': fakeFile('cache.json', '{}') }),
+      '.runtime': fakeDir('.runtime', { 'worker.js': fakeFile('worker.js', 'x') }),
+      '.vercel': fakeDir('.vercel', { 'config.json': fakeFile('config.json', '{}') }),
+      coverage: fakeDir('coverage', { 'lcov.info': fakeFile('lcov.info', 'x') }),
+      target: fakeDir('target', { 'debug.rs': fakeFile('debug.rs', 'fn main() {}') }),
+      public: fakeDir('public', {
+        'favicon.svg': fakeFile('favicon.svg', '<svg/>'),
+        monaco: fakeDir('monaco', { vs: fakeDir('vs', { 'loader.js': fakeFile('loader.js', 'x') }) }),
+        wasm: fakeDir('wasm', { 'a.js': fakeFile('a.js', 'x') }),
+        esbuild: fakeDir('esbuild', { 'b.js': fakeFile('b.js', 'x') }),
+      }),
+    });
+
+    const { files } = await readFolder(root);
+
+    expect(Object.keys(files).sort()).toEqual([
+      'public/favicon.svg',
+      'src/App.tsx',
+      'src/__tests__/App.test.tsx',
+    ]);
+  });
+
   it('помечает бинарный текст и слишком большой файл как пропущенные', async () => {
     const root = fakeDir('project', {
       'broken.ts': fakeFile('broken.ts', 'const a = \u0000;'),

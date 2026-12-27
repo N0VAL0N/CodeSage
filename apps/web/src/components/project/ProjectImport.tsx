@@ -203,8 +203,9 @@ export function ProjectImport({ onSession }: { onSession: (session: ProjectSessi
           {Math.round(MAX_FILE_BYTES / 1024)} КБ на файл
         </p>
         <p className="mt-1 text-[11px] text-muted-foreground/80">
-          node_modules, сборки и тесты (__tests__, *.test.*, *.spec.*) пропускаются. В анализ
-          уходит только код, стили и остальные файлы остаются в песочнице.
+          node_modules, сборки, тулчейны и сгенерированные ассеты (public/monaco, public/wasm,
+          public/esbuild) пропускаются. В песочницу попадают все текстовые файлы проекта, включая
+          тесты и декларации; в анализ идёт только код.
         </p>
 
         <div className="mt-5 flex flex-col items-center justify-center gap-3 sm:flex-row">
@@ -266,8 +267,9 @@ export function ProjectImport({ onSession }: { onSession: (session: ProjectSessi
         </div>
       ) : skipped > 0 ? (
         <p className="mt-4 rounded-2xl border border-dashed border-border/60 p-4 text-xs leading-5 text-muted-foreground">
-          Текстовых файлов воркспейса не нашлось — пропущено {skipped}. Тесты (__tests__,
-          *.test.*, *.spec.*), декларации .d.ts, сборки и node_modules не импортируются.
+          Текстовых файлов воркспейса не нашлось — пропущено {skipped}. Секреты (.env),
+          зависимости и сборки (node_modules, dist, .next, .turbo, target, coverage) не
+          импортируются.
         </p>
       ) : null}
 

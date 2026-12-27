@@ -25,10 +25,10 @@ export const metadata: Metadata = {
     "CodeSage учит читать, проверять и вести код, который пишут нейросети: сократический наставник в песочнице, маскирование секретов и аудит для компаний.",
 };
 
-// Тип пропсов пишем инлайном, а не через глобальный `LayoutProps<'/'>`:
-// он живёт в сгенерированном `.next/types/routes.d.ts` и на чистом клоне
-// (CI, где `tsc` идёт до `next build`) даёт TS2304 «Cannot find name 'LayoutProps'».
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+// `LayoutProps<'/'>` — глобальный тип из `.next/types/routes.d.ts`: его пишет
+// `next typegen`, и он стоит первым шагом в `pnpm check-types`, поэтому на
+// чистом клоне (CI, где `tsc` идёт раньше `next build`) тип уже есть.
+export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="ru"

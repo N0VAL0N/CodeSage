@@ -1,13 +1,17 @@
+import type { BudgetPlan } from "../core/agent/budget";
 import { INSTITUTION_KINDS, type InstitutionKind } from "./catalog";
 
 /**
  * Когда организация даёт право вести классы.
  *
- * Право создать класс — это активная лицензия организации (`org_licenses.kind`
- * из `INSTITUTION_CATALOG`) и не истёкший срок: личный тариф `users.plan` про
- * классы ничего не знает. Пользователь связан с лицензией через активационный
- * ключ (`activation_keys.usedByUserId`), поэтому «есть ли у него право» — вопрос
- * к одной строке лицензии, а не к списку ролей.
+ * Право создать класс даёт активная лицензия организации (`org_licenses.kind`
+ * из `INSTITUTION_CATALOG`) с не истёкшим сроком **или** личный тариф
+ * «Тестировщик» (`users.plan = 'tester'`): он выдаётся только токеном из
+ * `CODESAGE_TESTER_TOKENS` и открывает преподавательские сценарии, включая
+ * классы. Остальные личные тарифы (Free/Standard/Pro/Team) классы не создают —
+ * им нужна лицензия. Пользователь связан с лицензией через активационный ключ
+ * (`activation_keys.usedByUserId`), поэтому «есть ли у него право» — вопрос к
+ * одной строке лицензии и к полю `users.plan`, а не к списку ролей.
  *
  * Модуль чистый (без БД и `next/*`): его используют и сервер, и тесты.
  */
@@ -29,4 +33,15 @@ export function isActiveClassLicense(
 
   const until = license.validUntil instanceof Date ? license.validUntil : new Date(license.validUntil);
   return Number.isFinite(until.getTime()) && until.getTime() > now.getTime();
+}
+
+/** Личные тарифы, которым классы доступны без лицензии организации. */
+const CLASS_CREATOR_PLANS: readonly BudgetPlan[] = ["tester", "unlimited"];
+
+/**
+ * Итоговое право создать класс: активная лицензия организации или тариф
+ * «Тестировщик» (внутренний безлимит — тот же уровень доступа).
+ */
+export function canCreateClasses(plan: BudgetPlan, hasActiveLicense: boolean): boolean {
+  return hasActiveLicense || CLASS_CREATOR_PLANS.includes(plan);
 }

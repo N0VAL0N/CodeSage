@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { PROJECT_IMPORT_EXTENSIONS, WORKSPACE_EXTENSIONS } from '../formats';
 import {
+  isAnalysisExcludedPath,
+  isGeneratedAssetPath,
   isIgnoredPath,
   isProjectImportPath,
   isSupportedPath,
@@ -84,9 +86,63 @@ describe('форматы воркспейса', () => {
   });
 });
 
+describe('импорт папки целиком: тесты остаются в песочнице', () => {
+  it('тесты и декларации в песочницу попадают, а в анализ — нет', () => {
+    expect(isProjectImportPath('src/lib/core/__tests__/detector.test.ts')).toBe(true);
+    expect(isProjectImportPath('src/App.test.tsx')).toBe(true);
+    expect(isProjectImportPath('types/global.d.ts')).toBe(true);
+    expect(isSupportedPath('src/App.test.tsx')).toBe(false);
+    expect(isSupportedPath('types/global.d.ts')).toBe(false);
+    expect(isIgnoredPath('src/App.test.tsx')).toBe(false);
+  });
+});
+
 describe('isIgnoredPath', () => {
-  it('тесты игнорируются, даже если расширение поддерживается', () => {
-    expect(isIgnoredPath('src/lib/core/__tests__/detector.test.ts')).toBe(true);
-    expect(isIgnoredPath('src/lib/core/pipeline.ts')).toBe(false);
+  it('не пускает зависимости, сборки, тулчейны и сгенерированные ассеты', () => {
+    const ignored = [
+      'node_modules/next/index.js',
+      '.git/config',
+      '.next/types/routes.d.ts',
+      '.turbo/cache/a.json',
+      '.runtime/esbuild-wasm/main.js',
+      '.vercel/output/config.json',
+      'apps/web/dist/chunk.js',
+      'apps/web/build/main.js',
+      'out/main.js',
+      'apps/desktop/src-tauri/target/debug/build.rs',
+      'coverage/lcov.info',
+      'vendor/lib.js',
+      'apps/web/public/monaco/vs/loader.js',
+      'apps/web/public/wasm/esbuild.js',
+      'public/esbuild/worker.js',
+    ];
+
+    for (const path of ignored) {
+      expect(isIgnoredPath(path), path).toBe(true);
+    }
+
+    expect(isIgnoredPath('apps/web/src/lib/core/pipeline.ts')).toBe(false);
+    expect(isIgnoredPath('public/logo.svg')).toBe(false);
+  });
+});
+
+describe('isAnalysisExcludedPath', () => {
+  it('добавляет к служебным путям тесты, декларации и минифицированные бандлы', () => {
+    expect(isAnalysisExcludedPath('src/lib/core/__tests__/detector.test.ts')).toBe(true);
+    expect(isAnalysisExcludedPath('src/hooks/use-plan.test.ts')).toBe(true);
+    expect(isAnalysisExcludedPath('types/global.d.ts')).toBe(true);
+    expect(isAnalysisExcludedPath('public/app.min.js')).toBe(true);
+    expect(isAnalysisExcludedPath('node_modules/next/index.js')).toBe(true);
+    expect(isAnalysisExcludedPath('src/lib/core/pipeline.ts')).toBe(false);
+  });
+});
+
+describe('isGeneratedAssetPath', () => {
+  it('ловит только копии node_modules под public', () => {
+    expect(isGeneratedAssetPath('apps/web/public/monaco/vs/editor.js')).toBe(true);
+    expect(isGeneratedAssetPath('public/wasm/tree-sitter.wasm')).toBe(true);
+    expect(isGeneratedAssetPath('public/esbuild/esbuild.js')).toBe(true);
+    expect(isGeneratedAssetPath('src/lib/monaco.ts')).toBe(false);
+    expect(isGeneratedAssetPath('public/index.html')).toBe(false);
   });
 });

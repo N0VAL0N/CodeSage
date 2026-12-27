@@ -37,7 +37,12 @@ export {
   WORKSPACE_EXTENSIONS,
 };
 
-export const MAX_FILES = 250;
+/**
+ * Те же 600 файлов, что и у импорта папки: проект из нескольких сотен
+ * исходников должен помещаться целиком (тесты и `.d.ts` теперь тоже
+ * остаются в песочнице).
+ */
+export const MAX_FILES = 600;
 export const MAX_FILE_BYTES = 160 * 1024;
 const MAX_TOTAL_BYTES = 4 * 1024 * 1024;
 

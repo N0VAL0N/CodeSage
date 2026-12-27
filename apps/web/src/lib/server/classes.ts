@@ -5,7 +5,8 @@ import { and, count, desc, eq, inArray } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { activationKeys, classMembers, classes, orgLicenses } from '@/db/schema';
 import { generateInviteCode, normalizeInviteCode, validateClassName, validateClassDescription, type ClassRole } from '@/lib/classes/logic';
-import { isActiveClassLicense } from '@/lib/billing/institution';
+import { canCreateClasses, isActiveClassLicense } from '@/lib/billing/institution';
+import type { BudgetPlan } from '@/lib/core/agent/budget';
 import { isUniqueViolation } from '@/lib/server/api-errors';
 
 /**
@@ -29,11 +30,13 @@ export interface ClassSummary {
 export type ClassErrorCode = 'invalid' | 'not_found' | 'already_member' | 'code_conflict' | 'license_required';
 
 /**
- * Можно ли заводить классы: нужна активная лицензия организации.
+ * Право вести классы: активная лицензия организации **или** тариф
+ * «Тестировщик».
  *
  * Пользователь связан с лицензией через активационный ключ: ключ выдаётся на
  * лицензию (`activation_keys.licenseId`), при активации помнит, кто его ввёл.
- * Личный тариф (`users.plan`) здесь ни при чём — он про недельную квоту.
+ * Тариф «Тестировщик» (`users.plan`) открывает тот же сценарий без лицензии —
+ * это единственный личный тариф с таким правом, остальным нужна организация.
  */
 export async function hasClassLicense(userId: string): Promise<boolean> {
   const db = getDb();
@@ -148,20 +151,22 @@ export async function getMyClass(userId: string, classId: string): Promise<Class
 }
 
 export async function createClass(
-  userId: string,
+  user: { id: string; plan: BudgetPlan },
   input: { name: string; description?: string | null },
 ): Promise<ClassSummary> {
+  const userId = user.id;
   const name = validateClassName(input.name);
   if (!name.ok) throw new ClassError('invalid', name.error);
 
   const description = validateClassDescription(input.description);
   if (!description.ok) throw new ClassError('invalid', description.error);
 
-  // Вести классы может только преподаватель с активной лицензией организации.
-  if (!(await hasClassLicense(userId))) {
+  // Вести классы может преподаватель с активной лицензией организации или
+  // владелец тарифа «Тестировщик»: остальным — отказ до записи в БД.
+  if (!canCreateClasses(user.plan, await hasClassLicense(userId))) {
     throw new ClassError(
       'license_required',
-      'Создавать классы могут преподаватели с активной лицензией («Преподаватель», «ВУЗ» или «Компания»). Активируйте ключ в профиле.',
+      'Создавать классы могут преподаватели с активной лицензией («Преподаватель», «ВУЗ» или «Компания») и владельцы тарифа «Тестировщик». Активируйте ключ в профиле.',
     );
   }
 

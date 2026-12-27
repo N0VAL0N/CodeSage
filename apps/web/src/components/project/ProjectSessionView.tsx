@@ -418,8 +418,9 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
 
   const submissionLocked = submitLocked || assignment?.locked === true;
 
-  // Сдача — снимок текущих файлов песочницы плюс отчёт: план агента, его
-  // запросы и шаги инструментов. Тесты исполняет сервер, клиент их не видит.
+  // Сдача — снимок текущих файлов песочницы плюс отчёт: в режиме задания
+  // агента нет, поэтому в отчёт идёт работа наставника (его диалог, токены и
+  // уровень подсказки). Тесты исполняет сервер, клиент их не видит.
   const handleSubmit = useCallback(async () => {
     if (!assignment) return;
 
@@ -429,19 +430,20 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
       const files = await Promise.all(
         ide.files.map(async (path) => ({ path, content: await ide.readFile(path) })),
       );
-      const agent = getAgentReportSnapshot(session.sessionId);
-      const report = {
+      const report = getAgentReportSnapshot(session.sessionId);
+      const payload = {
         plan: getWorkPlanSnapshot(session.sessionId),
-        requests: agent.requests,
-        events: agent.events,
-        usage: agent.usage,
+        requests: report.requests,
+        events: report.events,
+        usage: report.usage,
+        mentor: report.mentor,
         antiCheat: assignmentMonitor.getSummary(),
       };
 
       const response = await fetch(`/api/assignments/${assignment.id}/submission`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ files, report }),
+        body: JSON.stringify({ files, report: payload }),
       });
       const data = (await response.json()) as {
         error?: string;

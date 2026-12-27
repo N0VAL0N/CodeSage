@@ -40,7 +40,12 @@ export interface DirectoryHandleLike {
   removeEntry?(name: string): Promise<void>;
 }
 
-const MAX_FOLDER_FILES = 200;
+/**
+ * Лимит файлов импорта папки. Проект из нескольких сотен исходников — норма
+ * (у самого CodeSage ~600 файлов без `public/monaco`), поэтому 600: зависимостей
+ * и сборок тут уже нет, а память вкладки и бюджет снимка всё равно ограничены.
+ */
+const MAX_FOLDER_FILES = 600;
 const MAX_FOLDER_FILE_CHARS = 400_000;
 
 const HANDLE_DB = 'codesage-handles';

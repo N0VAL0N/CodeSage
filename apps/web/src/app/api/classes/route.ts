@@ -56,7 +56,7 @@ export async function POST(req: Request) {
   if (!body) return NextResponse.json({ error: 'Тело запроса должно быть JSON' }, { status: 400 });
 
   try {
-    const created = await createClass(user.id, {
+    const created = await createClass(user, {
       name: typeof body.name === 'string' ? body.name : '',
       description: typeof body.description === 'string' ? body.description : null,
     });

@@ -89,6 +89,32 @@ describe('parseSubmissionReport', () => {
     });
   });
 
+  it('сохраняет попытку наставника: уровень подсказки и её исчерпание', () => {
+    const report = parseSubmissionReport({
+      mentor: {
+        stepId: 'step-1',
+        attempts: 3,
+        hintLevel: 2,
+        hint: 'Посмотри на условие цикла',
+        exhausted: true,
+        secret: 'лишнее поле',
+      },
+      requests: [
+        { role: 'user', text: 'не работает тест' },
+        { role: 'assistant', text: 'проверь границу цикла' },
+      ],
+    });
+
+    expect(report?.mentor).toEqual({
+      stepId: 'step-1',
+      attempts: 3,
+      hintLevel: 2,
+      hint: 'Посмотри на условие цикла',
+      exhausted: true,
+    });
+    expect(report?.requests?.[1].text).toBe('проверь границу цикла');
+  });
+
   it('возвращает null для не-объекта', () => {
     expect(parseSubmissionReport(null)).toBeNull();
     expect(parseSubmissionReport('[]')).toBeNull();

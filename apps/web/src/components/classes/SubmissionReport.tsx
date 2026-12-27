@@ -8,9 +8,10 @@ import { cn } from "@/lib/utils";
 /**
  * Полный отчёт по сдаче для преподавателя.
  *
- * Секции идут в порядке, в котором их удобно проверять: сначала итог тестов,
- * затем план и диалог с агентом, и только потом код решения. Длинные тексты
- * свёрнуты в `<details>`, чтобы список работ оставался читаемым.
+ * Секции идут в порядке, в котором их удобно проверять: сначала итог тестов и
+ * анти-чит, затем работа наставника (агента в режиме задания нет), и только
+ * потом код решения. Длинные тексты свёрнуты в `<details>`, чтобы список работ
+ * оставался читаемым.
  */
 
 export interface SubmissionReportViewProps {
@@ -65,6 +66,7 @@ export function SubmissionReportView({ submission }: SubmissionReportViewProps) 
   const tests = report.tests ?? [];
   const attempts = report.attempts ?? [];
   const antiCheat = report.antiCheat;
+  const mentor = report.mentor;
 
   const downloadJson = () => {
     const blob = new Blob([JSON.stringify(submission, null, 2)], {
@@ -175,10 +177,38 @@ export function SubmissionReportView({ submission }: SubmissionReportViewProps) 
           )}
         </Section>
 
-        <Section title="План агента" meta={plan.length > 0 ? `${plan.length} шаг(ов)` : undefined}>
-          {plan.length === 0 ? (
-            <p className="text-muted-foreground">План не строился: студент не запускал агента.</p>
+        <Section
+          title="Наставник"
+          meta={
+            mentor
+              ? `попыток ${mentor.attempts} · подсказка ${mentor.hintLevel}`
+              : undefined
+          }
+        >
+          {mentor ? (
+            <div className="space-y-1">
+              <p className="text-muted-foreground">
+                Попыток на шаге: {mentor.attempts}, уровень подсказки: {mentor.hintLevel}.
+                {mentor.exhausted
+                  ? " Лимит подсказок исчерпан — дальше наставник может показать готовый код."
+                  : ""}
+              </p>
+              {mentor.stepId ? (
+                <p className="font-mono text-[10px] text-muted-foreground">шаг: {mentor.stepId}</p>
+              ) : null}
+              {mentor.hint ? (
+                <p className="whitespace-pre-wrap break-words font-mono text-[10px] leading-5">
+                  {mentor.hint}
+                </p>
+              ) : null}
+            </div>
           ) : (
+            <p className="text-muted-foreground">Студент не обращался к наставнику.</p>
+          )}
+        </Section>
+
+        {plan.length > 0 ? (
+          <Section title="План наставника" meta={`${plan.length} шаг(ов)`}>
             <ol className="space-y-2">
               {plan.map((node) => (
                 <li key={node.id}>
@@ -197,8 +227,8 @@ export function SubmissionReportView({ submission }: SubmissionReportViewProps) 
                 </li>
               ))}
             </ol>
-          )}
-        </Section>
+          </Section>
+        ) : null}
       </div>
 
 
@@ -225,9 +255,9 @@ export function SubmissionReportView({ submission }: SubmissionReportViewProps) 
         )}
       </Section>
 
-      <Section title="Запросы и ответы агента" meta={`${requests.length}`}>
+      <Section title="Диалог с наставником" meta={`${requests.length}`}>
         {requests.length === 0 ? (
-          <p className="text-muted-foreground">Студент не обращался к агенту.</p>
+          <p className="text-muted-foreground">Студент не обращался к наставнику.</p>
         ) : (
           <ol className="max-h-72 space-y-2 overflow-auto pr-1">
             {requests.map((entry, index) => (
@@ -241,7 +271,7 @@ export function SubmissionReportView({ submission }: SubmissionReportViewProps) 
                 )}
               >
                 <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                  {entry.role === "user" ? "студент" : "агент"}
+                  {entry.role === "user" ? "студент" : "наставник"}
                 </p>
                 <p className="whitespace-pre-wrap break-words">{entry.text}</p>
               </li>
@@ -250,10 +280,9 @@ export function SubmissionReportView({ submission }: SubmissionReportViewProps) 
         )}
       </Section>
 
-      <Section title="Шаги инструментов" meta={`${events.length}`}>
-        {events.length === 0 ? (
-          <p className="text-muted-foreground">Агент не вызывал инструменты.</p>
-        ) : (
+      {/* В учебном контуре инструментов нет: секция остаётся для старых отчётов. */}
+      {events.length > 0 ? (
+        <Section title="Шаги инструментов" meta={`${events.length}`}>
           <ul className="max-h-48 space-y-1 overflow-auto pr-1">
             {events.map((event, index) => (
               <li key={`${event.name}-${index}`} className="font-mono text-[10px] leading-5">
@@ -264,8 +293,8 @@ export function SubmissionReportView({ submission }: SubmissionReportViewProps) 
               </li>
             ))}
           </ul>
-        )}
-      </Section>
+        </Section>
+      ) : null}
 
       <Section title="Решение" meta={filesLabel(submission.files.length)}>
         {submission.files.length === 0 ? (
@@ -288,7 +317,7 @@ export function SubmissionReportView({ submission }: SubmissionReportViewProps) 
 
       {report.usage ? (
         <p className="text-[11px] text-muted-foreground">
-          Токены: вход {report.usage.promptTokens} · ответ {report.usage.completionTokens} · кэш{" "}
+          Токены наставника: вход {report.usage.promptTokens} · ответ {report.usage.completionTokens} · кэш{" "}
           {report.usage.cacheHitTokens} · промахи {report.usage.cacheMissTokens}
         </p>
       ) : null}

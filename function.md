@@ -294,6 +294,12 @@ system[1]: buildSystemInstruction(profile, { autonomous })             ← за�
   `WORKSPACE_EXTENSIONS` (VFS), `PROJECT_IMPORT_EXTENSIONS` (импорт). JS/TS/JSX/TSX, Python, Rust, Go,
   C, C++, C#, JSON/CSS/HTML/MD/конфиги; `.env` не импортируется; HTML/CSS/SCSS и нативные языки имеют
   `loader: null` (esbuild их не собирает).
+- **Отбор путей — два уровня** (`src/lib/core/paths.ts`): `isIgnoredPath` — зависимости, сборки,
+  тулчейны (`node_modules`, `.git`, `.next`, `.turbo`, `.vercel`, `.runtime`, `dist`, `build`, `out`,
+  `coverage`, `target`, `vendor`) и сгенерированные ассеты `public/monaco|wasm|esbuild`; их нет ни в
+  песочнице, ни в анализе, ни в снимке. `isAnalysisExcludedPath` добавляет тесты, `.d.ts` и `.min.*` —
+  они остаются в VFS (проект виден целиком), но в скелет не идут, иначе литералы инъекций в тестах
+  блокируют проект.
 - **Предпросмотр** — `detectPreviewEntry` (`src/lib/ide/preview-entry.ts`): JS/TS → esbuild;
   HTML → инлайн локальных CSS/JS; CSS-only → образец страницы; Python → Pyodide из CDN (лениво);
   Rust/Go/C/C++/C# → честная ошибка «внешний тулчейн»; SCSS/SASS/LESS/MD пока не компилируются.
@@ -305,8 +311,10 @@ system[1]: buildSystemInstruction(profile, { autonomous })             ← за�
   (шрифт 10–24, таб 2–8, wrap, minimap, тема, автосохранение), F12 через индекс символов,
   форматирование lazy Prettier, поиск/замена по проекту, файловые операции в проводнике.
 - **Экспорт и импорт**: ZIP (`fflate`, без `.env`/`.git`/`node_modules`), папка на диске через
-  File System Access API (`folder-access.ts`: ≤ 200 файлов, 400 000 символов/файл; handle в IndexedDB),
-  импорт проекта — ≤ 250 файлов, 160 КБ/файл, 4 МБ всего.
+  File System Access API (`folder-access.ts`: ≤ 600 файлов, 400 000 символов/файл; handle в IndexedDB),
+  импорт проекта — ≤ 600 файлов, 160 КБ/файл, 4 МБ всего. Папка и импорт берут все текстовые файлы
+  воркспейса, включая тесты и `.d.ts`; пропускаются только зависимости, сборки, тулчейны и
+  сгенерированные ассеты (`public/monaco`, `public/wasm`, `public/esbuild`).
 - **Проект с нуля** — `project-templates.ts`: «Лендинг», React+TS, TS, JS, HTML, Python; шаблон
   проходит тот же `/api/project/analyze` и маскер, стартовые файлы — первый чекпоинт;
   `STARTER_STYLES` дают дизайн-токены, «Лендинг» собирает hero, карточки, шаги, FAQ.
@@ -398,8 +406,11 @@ assignments { title, description, starterFiles[], hiddenTests[], stack, allowCre
   `hidden-tests.ts` грузит копию через `createRequire` (фолбэк — обычный `import('esbuild-wasm')`).
   `process.cwd()` в функциях Vercel — это `apps/web` (лаунчер делает `process.chdir`), поэтому
   относительные пути `public/wasm` и `.runtime/...` работают и в облаке.
-- Тесты отдаются только преподавателю (студенту чужое задание — 404). Полный отчёт (план, запросы,
-  шаги, результаты) — `GET /api/assignments/[id]/submission/[submissionId]`, только teacher.
+- Тесты отдаются только преподавателю (студенту чужое задание — 404). Полный отчёт (диалог с
+  наставником, токены, попытка на шаге, результаты) — `GET /api/assignments/[id]/submission/[submissionId]`,
+  только teacher. Агента в режиме задания нет, поэтому отчёт пишет `useMentorChat` через
+  `appendMentorTurn`: `report.requests`, `report.usage` и `report.mentor` (попытка, уровень подсказки,
+  исчерпание); подписи в `SubmissionReport` — про наставника.
 - Лимиты формы (`assignment-logic.ts`): 20 файлов, 40 000 символов/файл, 200 000 всего, ≤ 10 тестов,
   4 000 символов/тест. `stack` и `allowMultipleSubmissions` обязательны вместе с тестами и стартовыми файлами.
 - Анти-чит (`anti-cheat.ts` + `use-assignment-monitor`): время, вставки, копирования — сигналы в
@@ -433,9 +444,10 @@ assignments { title, description, starterFiles[], hiddenTests[], stack, allowCre
   «Преподаватель» 990 ₽/место (от 1), «ВУЗ» 490 ₽/место (от 30), «Компания» 790 ₽/место (от 5);
   скидка за объём 10/20/30/40% с 20/50/100/200 мест. `org_licenses.kind`
   (`teacher` | `university` | `company`) + активная лицензия даёт право создавать классы
-  (`hasClassLicense` в `src/lib/server/classes.ts` → `403 license_required`), а `users.plan`
-  остаётся личным тарифом. Карточки и смета — в `PlanPanel` (`/profile#plans`), ключи —
-  `keys:generate "<имя>" <мест> [plan] [kind]`.
+  (`hasClassLicense` в `src/lib/server/classes.ts`), а без лицензии это право есть только у тарифа
+  «Тестировщик» (и внутреннего безлимита) — итог решает `canCreateClasses(plan, hasActiveLicense)`
+  в `src/lib/billing/institution.ts`, отказ `403 license_required` до записи в БД. Карточки и
+  смета — в `PlanPanel` (`/profile#plans`), ключи — `keys:generate "<имя>" <мест> [plan] [kind]`.
 - **Активация** (`POST /api/billing/activate`, нужна сессия/`CODESAGE_DEV_USER_ID`): сначала
   проверяется токен тестировщика из `CODESAGE_TESTER_TOKENS` (`isTesterToken`: список через запятую,
   без регистра и пробелов; совпадение → `users.plan='tester'`, не одноразовый, без срока), затем
@@ -460,8 +472,8 @@ users ─┬─1:1─ learning_progress (xp, completed_keys JSON, streak_days, l
 organizations ─1:N─ org_licenses (kind, plan, total_seats, used_seats, valid_until) ─1:N─ activation_keys
 ```
 
-- `submissions` уникален по `(assignment_id, student_id)`; `report` — JSON с планом, запросами,
-  шагами, usage, результатами тестов и `attempts`.
+- `submissions` уникален по `(assignment_id, student_id)`; `report` — JSON с диалогом наставника
+  (`requests`), `usage`, `mentor` (попытка на шаге), результатами тестов и `attempts`.
 - Многошаговые записи — `db.batch` или условный `UPDATE` (транзакций у `neon-http` нет).
 - Изменения схемы требуют `pnpm --filter @codesage/web run db:push` против `apps/web/.env.local`.
 

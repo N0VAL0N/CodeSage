@@ -1,6 +1,14 @@
 /**
- * Политика отбора файлов для анализа. Чистая логика без Node/DOM API,
- * чтобы её одинаково использовали клиент (чтение папки) и ядро (pipeline).
+ * Политика отбора файлов. Чистая логика без Node/DOM API, чтобы её одинаково
+ * использовали клиент (импорт папки) и ядро (pipeline).
+ *
+ * Уровней строгости два, и путать их нельзя:
+ * - `isIgnoredPath` — зависимости, сборки, тулчейны и сгенерированные ассеты:
+ *   их нет ни в песочнице, ни в анализе;
+ * - `isAnalysisExcludedPath` — то же плюс тесты, декларации и минифицированные
+ *   бандлы: в песочнице они остаются (проект виден целиком, как на диске), а в
+ *   скелет не идут — строковые примеры инъекций в тестах детектор принимает за
+ *   атаку и блокирует весь проект (импорт собственного репозитория падал так).
  */
 
 import {
@@ -24,21 +32,30 @@ import {
  */
 export const SUPPORTED_EXTENSIONS = CODE_EXTENSIONS;
 
-/** Служебные папки: не код проекта, в скелете не нужны. */
-const IGNORED_SEGMENTS = [
+/**
+ * Каталоги зависимостей, сборок и тулчейнов: не исходники проекта.
+ *
+ * Список один на весь продукт: им пользуются импорт папки, импорт проекта,
+ * снимок в localStorage (`persistence.ts`) и запись правок обратно на диск.
+ * Новый каталог добавляй сюда, а не в отдельный список.
+ */
+export const IGNORED_SEGMENTS = [
   "node_modules",
   ".git",
   ".next",
   ".turbo",
   ".vercel",
+  ".runtime",
   "dist",
   "build",
   "out",
   "coverage",
+  "target",
   "vendor",
-  // Тесты и фикстуры. Тела тестов в скелете бесполезны, а строковые примеры
-  // prompt-инъекций в тестах детектор принимает за атаку и блокирует весь проект
-  // (импорт собственного репозитория падал именно так).
+];
+
+/** Тесты и фикстуры: в песочнице они есть, в скелет не идут. */
+const ANALYSIS_SKIPPED_SEGMENTS = [
   "__tests__",
   "__mocks__",
   "__snapshots__",
@@ -51,33 +68,60 @@ const IGNORED_SEGMENTS = [
 ];
 
 /** Тестовые файлы рядом с исходниками: foo.test.ts, foo.spec.tsx, foo.stories.tsx. */
-const IGNORED_FILE_PATTERN = /\.(test|spec|stories|bench)\.[^/]+$/;
+const TEST_FILE_PATTERN = /\.(test|spec|stories|bench)\.[^/]+$/;
+
+/**
+ * Сгенерированные ассеты: копии `node_modules` в `public` (`monaco`, `wasm`,
+ * `esbuild`). Это не исходники проекта, а сотни минифицированных файлов: они
+ * не должны занимать лимит импорта и бюджет снимка.
+ */
+const GENERATED_ASSET_SEGMENTS = ["monaco", "wasm", "esbuild"];
 
 /** Приводим путь к виду `src/app/page.tsx` на любой платформе. */
 export function normalizeProjectPath(path: string): string {
   return path.replace(/\\/g, "/").replace(/^\.?\//, "");
 }
 
-/** Декларации, минифицированные бандлы, тестовые и служебные пути. */
+/** Путь под `public/` содержит сгенерированные ассеты (`monaco`, `wasm`, `esbuild`). */
+export function isGeneratedAssetPath(path: string): boolean {
+  const segments = normalizeProjectPath(path).toLowerCase().split("/");
+  const publicIndex = segments.indexOf("public");
+  if (publicIndex < 0) return false;
+
+  return segments
+    .slice(publicIndex + 1)
+    .some((segment) => GENERATED_ASSET_SEGMENTS.includes(segment));
+}
+
+/** Зависимости, сборки и сгенерированные ассеты: не исходники вообще. */
 export function isIgnoredPath(path: string): boolean {
   const lower = normalizeProjectPath(path).toLowerCase();
+
+  if (isGeneratedAssetPath(lower)) return true;
+
+  return lower.split("/").some((segment) => IGNORED_SEGMENTS.includes(segment));
+}
+
+/** Путь не идёт в анализ: тесты, декларации, минифицированные бандлы и служебное. */
+export function isAnalysisExcludedPath(path: string): boolean {
+  const lower = normalizeProjectPath(path).toLowerCase();
+
+  if (isIgnoredPath(lower)) return true;
 
   if (lower.endsWith(".d.ts") || lower.endsWith(".min.js") || lower.endsWith(".min.mjs")) {
     return true;
   }
 
-  if (IGNORED_FILE_PATTERN.test(lower)) {
-    return true;
-  }
+  if (TEST_FILE_PATTERN.test(lower)) return true;
 
-  return lower.split("/").some((segment) => IGNORED_SEGMENTS.includes(segment));
+  return lower.split("/").some((segment) => ANALYSIS_SKIPPED_SEGMENTS.includes(segment));
 }
 
 /** Путь содержит код, который ядро умеет парсить. */
 export function isSupportedPath(path: string): boolean {
   const lower = normalizeProjectPath(path).toLowerCase();
 
-  if (isIgnoredPath(lower)) {
+  if (isAnalysisExcludedPath(lower)) {
     return false;
   }
 
@@ -86,7 +130,7 @@ export function isSupportedPath(path: string): boolean {
 
 /**
  * Путь — текст, который воркспейс держит в VFS и показывает в редакторе.
- * Шире анализа: сюда входят CSS, JSON, HTML и документация.
+ * Шире анализа: сюда входят CSS, JSON, HTML, документация и тесты.
  */
 export function isWorkspaceTextPath(path: string): boolean {
   const lower = normalizeProjectPath(path).toLowerCase();

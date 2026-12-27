@@ -39,10 +39,27 @@ describe('isWorkspacePath', () => {
   it('отбрасывает служебные каталоги и пустые пути', () => {
     expect(isWorkspacePath('src/App.tsx')).toBe(true);
     expect(isWorkspacePath('/src/main.tsx')).toBe(true);
+    expect(isWorkspacePath('src/__tests__/App.test.tsx')).toBe(true);
     expect(isWorkspacePath('node_modules/react/index.js')).toBe(false);
     expect(isWorkspacePath('.git/config')).toBe(false);
     expect(isWorkspacePath('dist/bundle.js')).toBe(false);
     expect(isWorkspacePath('')).toBe(false);
+  });
+
+  it('не пускает тулчейны, кэши и сгенерированные ассеты в снимок', () => {
+    for (const path of [
+      '.turbo/cache/a.json',
+      '.runtime/worker.js',
+      '.vercel/config.json',
+      'coverage/lcov.info',
+      'apps/desktop/src-tauri/target/debug.rs',
+      '.next/types/routes.d.ts',
+      'apps/web/public/monaco/vs/loader.js',
+      'public/wasm/a.js',
+      'public/esbuild/b.js',
+    ]) {
+      expect(isWorkspacePath(path), path).toBe(false);
+    }
   });
 });
 

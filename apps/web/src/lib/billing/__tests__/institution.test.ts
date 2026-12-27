@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { INSTITUTION_CATALOG, institutionQuote, institutionTariff } from '../catalog';
-import { isActiveClassLicense, isClassCreatorKind } from '../institution';
+import { canCreateClasses, isActiveClassLicense, isClassCreatorKind } from '../institution';
 
 describe('institutionQuote', () => {
   it('считает итог как места × цену места и держит цену круглой', () => {
@@ -61,5 +61,22 @@ describe('isActiveClassLicense', () => {
     expect(isClassCreatorKind('company')).toBe(true);
     expect(isClassCreatorKind('Company')).toBe(false);
     expect(isClassCreatorKind(null)).toBe(false);
+  });
+});
+
+describe('canCreateClasses', () => {
+  it('классы создаёт активная лицензия организации', () => {
+    for (const plan of ['free', 'standard', 'pro', 'team'] as const) {
+      expect(canCreateClasses(plan, true), plan).toBe(true);
+    }
+  });
+
+  it('без лицензии классы создаёт только «Тестировщик» и безлимит', () => {
+    expect(canCreateClasses('tester', false)).toBe(true);
+    expect(canCreateClasses('unlimited', false)).toBe(true);
+    expect(canCreateClasses('free', false)).toBe(false);
+    expect(canCreateClasses('standard', false)).toBe(false);
+    expect(canCreateClasses('pro', false)).toBe(false);
+    expect(canCreateClasses('team', false)).toBe(false);
   });
 });
