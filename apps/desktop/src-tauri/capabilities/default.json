@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Окно CodeSage: только базовые права ядра, плагинов пока нет",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

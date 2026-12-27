@@ -47,6 +47,8 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 
 **Гейт перед любым коммитом:** из корня `pnpm check-types` → `pnpm lint` → `pnpm test` → `pnpm build` (это `turbo run …`); без turbo то же по отдельности в `apps/web`: `npm run check-types`, `npm run lint`, `npm test`, `npm run build`, плюс `npm run check-types` в `packages/content`.
 
+**CI и десктоп.** GitHub Actions (`.github/workflows/ci.yml`) гоняет тот же гейт на push в `main`, на PR и вручную: `pnpm install --frozen-lockfile` → `check-types` → `lint` → `test` → `build` → `licenses:check`. Vercel собирает прод, но тесты не запускает, поэтому прогон `vitest` — только CI или локальная машина. Каркас десктопной оболочки — `apps/desktop/` (Tauri 2, `src-tauri/` + `README.md`); он **не собирался**, в `pnpm build` не входит, и его задача — дать агенту полный доступ к диску и настоящий гейт.
+
 **Правила, которые легко нарушить**
 
 - Кэш-префикс — инвариант: первый system-месседж (`contextPayload.cachePrefix`) не меняется никогда, второй — `buildSystemInstruction(profile, { autonomous })` из `apps/web/src/lib/core/profiles/instruction.ts` (автономные правила дописываются только при включённом режиме); правка текста промпта меняет префикс у всех контуров, поэтому такие изменения — отдельным коммитом. Промпт требует «план → действие в том же ответе»: «Не отвечай текстом о том, что собираешься сделать; сразу вызывай инструмент». Цены тарифов — контент продукта, разрешены; выдуманные метрики (`uptime`, млн пользователей), отзывы, логотипы и названия моделей (`GPT-5` и т.п.) запрещены.

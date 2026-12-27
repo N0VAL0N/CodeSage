@@ -1,0 +1,46 @@
+name: CI
+
+# Гейт перед мержем: типы, линт, тесты, сборка и лицензии.
+# Vercel собирает прод, но тесты не запускает, поэтому vitest/tsc живут здесь.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      # postinstall тянет wasm-файлы (sync-wasm.js) и патчит almostnode —
+      # без них сборка предпросмотра и скрытые тесты не работают.
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm check-types
+
+      - run: pnpm lint
+
+      - run: pnpm test
+
+      - run: pnpm build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+
+      - run: pnpm --filter @codesage/web run licenses:check
