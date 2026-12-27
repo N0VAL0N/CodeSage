@@ -3,6 +3,36 @@
 > Хронология релизов и блоков: что сделано и когда. README держит только актуальное
 > описание продукта и правила запуска, здесь — журнал от первого дня до сегодня.
 
+### 27.12.2026 — GitHub push/pull, шаблоны ботов и APK, свобода «Тестировщика»
+
+Гейт: `check-types` + `lint` + `test` (**103 файла / 784 теста**) + `build` из корня.
+
+- **Блок 19 закрыт: push и pull в GitHub.** `lib/server/github.ts` держит PAT в KV
+  (`codesage:github:<userId>`), проверяет его `GET /user` и говорит с `api.github.com` по Git
+  Data API (blob → tree → commit → ref, перемотка без `force`); наружу уходит только логин
+  (`GET /api/github/connection`, POST/DELETE — подключить/отключить). В клиентском бандле токена
+  нет. Панель `GithubPanel` живёт на вкладке «Изменения» рядом с `HistoryPanel`: push — снимок
+  файлов одним коммитом, pull — с авточекпоинтом. Правила путей и лимиты — `lib/github/repo.ts`
+  (`.env`, `node_modules`, сборки и бинарь не уезжают и не забираются; 400 файлов / 1,5 МБ на
+  push). Тесты: `lib/github/__tests__/repo.test.ts` и `lib/server/__tests__/github.test.ts`
+  (подменённый `fetch`: порядок вызовов, заголовок Authorization, конфликт ветки, лимиты).
+- **Блок 7+8: шаблоны и сборки.** Новые шаблоны: «Пустой», «ТГ-бот: чат» (Node.js + grammY,
+  `test/reply.test.js` на `node --test`, `.github/workflows/ci.yml`), «ТГ-бот: мини-приложение»
+  (Telegram WebApp SDK, `.github/workflows/pages.yml`), «APK (Android)» (Capacitor: `www/`,
+  `capacitor.config.json`, `.github/workflows/android.yml` с `gradlew assembleDebug` и
+  `upload-artifact`). Браузер APK не собирает — это делают Actions после push из панели «GitHub».
+  `STARTER_STYLES` вынесены в `project-template-styles.ts`, чтобы не было циклического импорта.
+- **«Тестировщик» печатает ключи без покупки.** `ensureOwnedLicense` + `freeLicenseTemplate`
+  (`FREE_LICENSE_SEATS = 1000`, `FREE_LICENSE_MONTHS = 120`, `FREE_LICENSE_PLAN = "pro"`) заводят
+  лицензию вида «Преподаватель» на первом заходе в `/classes/[id]/keys`; ученикам из неё приходит
+  `pro`, а не `tester` — иначе флаг из env утекал бы по напечатанному ключу.
+- **Почему ключ не срабатывал на сайте:** `licenses:issue` создал ключ в 15:37, а код с веткой
+  `CODESAGE-LIC-` уехал в `main` только в 18:23 — прод до деплоя искал ключ в `activation_keys`
+  и отвечал «Ключ не найден». Прогон `db:push` по рабочей БД показал одно расхождение — PK
+  `class_members`, остальные таблицы и колонки уже были на месте. Локальный смоук против той же
+  БД подтвердил путь: `activateLicenseClaim` → `users.plan = pro`, личный ключ → `seatsLeft = 2`;
+  тестовые строки удалены.
+
 ### 27.12.2026 — ключи как продукт: лицензия → класс → личные ключи учеников
 
 Гейт: `check-types` + `lint` + `test` (**101 файл / 756 тестов**) + `build` из корня.

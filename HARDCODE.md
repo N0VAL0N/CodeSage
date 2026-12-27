@@ -45,6 +45,7 @@
 | `/api/classes/**`, `/api/assignments/**` | `CLASSES_RATE_LIMIT` | 30 |
 | `/api/progress` | `PROGRESS_RATE_LIMIT` | 60 |
 | `/api/billing/activate` | `BILLING_ACTIVATE_RATE_LIMIT` | 10 |
+| `/api/github/{connection,push,pull}` | `GITHUB_RATE_LIMIT` | 20 |
 
 Все окна — `60_000` мс; `MAX_KEYS = 5_000` в `apps/web/src/lib/server/rate-limit.ts`.
 
@@ -65,6 +66,8 @@
 | `apps/web/src/lib/client/workspace-layout.ts` | левая панель 224–420 px, правая 320–640 px, дефолт 288/400 | раскладка |
 | `apps/web/src/lib/client/project-templates.ts` | имя проекта ≤ 60 символов | шаблоны |
 | `apps/web/src/lib/ide/runtime.ts` | Pyodide 0.26.4 (CDN), `http://`/CDN ассеты не инлайнятся | Python-предпросмотр |
+| `apps/web/src/lib/github/repo.ts` | `MAX_PUSH_FILES = 400`, `MAX_PUSH_BYTES = 1_500_000`, `MAX_PUSH_PATH_CHARS = 240`, PAT 20–255 символов | GitHub push/pull: лимиты на снимок и пути |
+| `apps/web/src/lib/server/github.ts` | `BLOB_CHUNK = 8` файлов на пачку запросов, `MAX_MESSAGE_CHARS = 500` | Git Data API: blob → tree → commit → ref |
 
 ## Редактор и UI
 
@@ -95,6 +98,7 @@
 | `apps/web/src/lib/billing/pricing.ts` | наценка/курс юаня и окна peak/off-peak | юнит-экономика |
 | `apps/web/src/lib/billing/plan.ts` | `student_pro` / `student_edu` → Standard; `pro` → Pro; `generator` / `student_generator` / `pro_plus` → Team | лицензии |
 | `apps/web/src/lib/billing/key-code.ts` | личный ключ ученика `CODESAGE-` + 2 группы по 4, ключ лицензии `CODESAGE-LIC-` + 3 группы по 4; алфавит 32 символа без `0/O/1/I` | коды активации |
+| `apps/web/src/lib/billing/institution.ts` | `FREE_LICENSE_SEATS = 1000`, `FREE_LICENSE_MONTHS = 120`, `FREE_LICENSE_PLAN = "pro"` | «Тестировщик»/безлимит получают лицензию без покупки (`ensureOwnedLicense`); ученикам приходит Pro, а не `tester` |
 | `apps/web/scripts/licenses-issue.ts` | срок лицензии по умолчанию 12 мес. (1–60), тариф мест по умолчанию `pro` | ключ лицензии |
 | `apps/web/src/lib/classes/logic.ts` | `KEY_LABEL_MAX = 80`, минимум 2 символа у имени в ключе | подпись личного ключа |
 | `apps/web/src/lib/server/task-quota.ts` | Free 3 задачи/день (исторический fallback; Pro/Team безлимитны) | `DEFAULT_FREE_DAILY_TASKS` |

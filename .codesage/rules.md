@@ -21,6 +21,10 @@
   и `safeChargeBudget` после; в режиме задания квота не списывается.
 - Квота и лимиты — через `KvStore.incr` (`INCRBY`), не `get` + `set`.
 - Ключи провайдеров и KV-токены — только в `lib/server/*` и route handlers.
+- Токен GitHub (PAT) живёт в KV под ключом пользователя и наружу не возвращается:
+  клиент знает только логин, а push/pull идут через `/api/github/push|pull`
+  (`lib/server/github.ts`, Git Data API). Пути и лимиты — `lib/github/repo.ts`;
+  `.env`, `node_modules` и сборки не уезжают и не забираются.
 - Схема БД (`apps/web/src/db/schema.ts`) меняется вместе с `db:push`.
 - Лендинг живёт в `apps/web/src/landing/`, `app/` — только маршруты; `landing/`
   не импортирует `lib/ide`, `components/project`, `lib/server`.

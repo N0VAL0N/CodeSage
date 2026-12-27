@@ -307,6 +307,16 @@ system[1]: buildSystemInstruction(profile, { autonomous })             ← за�
 - **Git и чекпоинты**: `GitEngine.ensureCheckpoint` коммитит грязное состояние (или HEAD),
   `GitEngine.restore` возвращает файлы коммита и удаляет добавленные после (HEAD не двигается);
   ветки — `branches/createBranch/checkoutBranch`, переключение только на чистом дереве.
+- **GitHub (push/pull)** — серверный мост `src/lib/server/github.ts` + панель `GithubPanel` на
+  вкладке «Изменения». PAT вводится в браузере один раз, проверяется `GET /user` и остаётся в KV
+  (`codesage:github:<userId>`); наружу отдаётся только логин (`GET /api/github/connection`,
+  POST/DELETE — подключить/отключить). Push (`POST /api/github/push`) — Git Data API:
+  blob на файл → tree без `base_tree` (точный снимок, удаления тоже уезжают) → commit → ref
+  (`force: false`, при ушедшей вперёд ветке `409 conflict`). Pull (`POST /api/github/pull`) —
+  `git/trees?recursive=1` + blobs в base64; в песочницу попадает только текст форматов воркспейса
+  (`isPushablePath`: без `.env`, `node_modules`, сборок и бинаря), перед заменой файлов —
+  авточекпоинт. Правила путей, разбор `owner/repo` или ссылки и лимиты (`MAX_PUSH_FILES` 400,
+  `MAX_PUSH_BYTES` 1,5 МБ) — `src/lib/github/repo.ts` (чистый, общий для сервера и UI).
 - **Редактор**: Monaco из локальной раздачи `/monaco/vs` (без CDN), вкладки (≤ 12), настройки
   (шрифт 10–24, таб 2–8, wrap, minimap, тема, автосохранение), F12 через индекс символов,
   форматирование lazy Prettier, поиск/замена по проекту, файловые операции в проводнике.
@@ -315,9 +325,15 @@ system[1]: buildSystemInstruction(profile, { autonomous })             ← за�
   импорт проекта — ≤ 600 файлов, 160 КБ/файл, 4 МБ всего. Папка и импорт берут все текстовые файлы
   воркспейса, включая тесты и `.d.ts`; пропускаются только зависимости, сборки, тулчейны и
   сгенерированные ассеты (`public/monaco`, `public/wasm`, `public/esbuild`).
-- **Проект с нуля** — `project-templates.ts`: «Лендинг», React+TS, TS, JS, HTML, Python; шаблон
-  проходит тот же `/api/project/analyze` и маскер, стартовые файлы — первый чекпоинт;
-  `STARTER_STYLES` дают дизайн-токены, «Лендинг» собирает hero, карточки, шаги, FAQ.
+- **Проект с нуля** — `project-templates.ts`: «Лендинг», React+TS, TS, JS, HTML, Python, а в
+  `project-templates-apps.ts` — «Пустой» (только README), «ТГ-бот: чат» (Node.js + grammY,
+  `test/reply.test.js` и `.github/workflows/ci.yml`), «ТГ-бот: мини-приложение» (Mini App с
+  Telegram SDK + `.github/workflows/pages.yml`) и «APK (Android)» (Capacitor: `www/`,
+  `capacitor.config.json`, `.github/workflows/android.yml` с `gradlew assembleDebug` и
+  `upload-artifact`). Шаблон проходит тот же `/api/project/analyze` и маскер, стартовые файлы —
+  первый чекпоинт; `STARTER_STYLES` (вынесены в `project-template-styles.ts`) дают дизайн-токены,
+  «Лендинг» собирает hero, карточки, шаги, FAQ. APK в браузере не собирается — это делают
+  Actions после push из панели «GitHub».
 - **Ключи состояния в браузере**: `codesage:projects:v1`, `codesage:project-meta:<id>`,
   `codesage:project:<id>` (файлы), `codesage:project-session`, `codesage:workspace-mode`,
   `codesage:workspace-layout`, `codesage:editor-tabs:v1`, `codesage:theme`, `codesage:learning-progress`.
@@ -455,6 +471,11 @@ assignments { title, description, starterFiles[], hiddenTests[], stack, allowCre
   тариф лицензии, `used_seats + 1` и запись в `class_members` (`student`) сразу в тот класс.
   `keys:generate` остался админским обходом (лицензия без владельца, прав не даёт). Карточки и
   смета — в `PlanPanel` (`/profile#plans`), блок лицензии — в профиле (`GET /api/billing/license`).
+- **«Тестировщик» и безлимит печатают ключи без покупки**: `ensureOwnedLicense`
+  (`src/lib/server/licenses.ts`) на первом заходе в ключи класса заводит владельцу лицензию по
+  шаблону `freeLicenseTemplate` (`FREE_LICENSE_SEATS = 1000`, `FREE_LICENSE_MONTHS = 120`,
+  `FREE_LICENSE_PLAN = "pro"`). Ученикам из такой лицензии приходит `pro`, а не `tester` — иначе
+  флаг из env утекал бы любому, кто ввёл напечатанный ключ.
 - **Активация** (`POST /api/billing/activate`, нужна сессия/`CODESAGE_DEV_USER_ID`): три ветки в
   одном поле — токен тестировщика из `CODESAGE_TESTER_TOKENS` (`isTesterToken`: список через
   запятую, без регистра и пробелов; совпадение → `users.plan='tester'`, не одноразовый, без
@@ -541,6 +562,9 @@ license_keys (key_code, kind, plan, seats, months, is_used, used_by_user_id) —
 | `GET /api/tasks/quota` | доступ к генератору задач (`unlimited` для Pro/Team/tester, иначе 403) |
 | `POST /api/billing/activate` | активация: токен тестировщика, ключ лицензии или личный ключ ученика |
 | `GET /api/billing/license` | лицензии владельца: вид, места, срок (профиль) |
+| `GET/POST/DELETE /api/github/connection` | подключение GitHub: статус (логин, без токена), сохранить PAT в KV, отключить |
+| `POST /api/github/push` | снимок файлов песочницы → коммит в ветке (Git Data API, быстрая перемотка) |
+| `POST /api/github/pull` | файлы ветки → песочница (только текст форматов воркспейса) |
 | `POST /api/support/chat` | поддержка: FAQ → LLM под общей квотой |
 
 ## 14. Инварианты логики (коротко)
@@ -555,18 +579,20 @@ license_keys (key_code, kind, plan, seats, months, is_used, used_by_user_id) —
 8. Новый хардкод — именованная константа + строка в `HARDCODE.md`; что должно меняться без выкладки — env.
 9. Правила проекта (`AGENTS.md`, `HARDCODE.md`, `.codesage/rules.md`) — третье system-сообщение, а не часть `cachePrefix`; пути валидирует сервер.
 10. Создавать классы может только владелец активной лицензии (`org_licenses.ownerUserId`) или «Тестировщик»; личный ключ ученика прав вести классы не даёт, а место в лицензии занимается в момент выдачи ключа.
+11. Токен GitHub живёт только в KV на сервере: клиент видит логин, а не PAT; push/pull идут через серверный мост по Git Data API, `.env` и служебные каталоги не уезжают и не забираются.
 
 Полные правила с «граблями» — в [`AGENTS.md`](./AGENTS.md).
 
 ## 15. Тесты и гейт
 
-- Vitest: **99 файлов / 735 тестов** (`pnpm test` из корня или `cd apps/web && npm test`).
+- Vitest: **103 файла / 784 теста** (`pnpm test` из корня или `cd apps/web && npm test`).
   Покрыты чистые слои: агент (runner, tool-runner, patches, action-guard, loop-guard, history,
   tool-args, tool-call-stream, project-rules), план и прогресс, форматы и парсер, маскер, диффы,
   IDE (compiler, graph, symbols, browser plan/run/snapshot, persistence, git-engine, zip/folder),
   billing/plan и инстанции-лицензии (`institution`), классы (assignment-logic, dashboard,
   hidden-tests, test-results, anti-cheat), server (kv, rate-limit, token-budget, chat-store,
-  password), support/knowledge, landing/style-switch.
+  password, github-мост на подменённом `fetch`), github/repo, шаблоны проектов, support/knowledge,
+  landing/style-switch.
 - Гейт перед коммитом: `pnpm check-types` → `pnpm lint` → `pnpm test` → `pnpm build`;
   отдельно `pnpm --filter @codesage/web run licenses:check` (лицензии по `node_modules`). В CI
   (`.github/workflows/ci.yml`) этот же набор идёт на push в `main`, PR и вручную.

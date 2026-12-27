@@ -452,3 +452,38 @@ npm run dev
 - **Руками:** `db:push`; `licenses:issue teacher 1 pro 12`; ввод ключа в `/profile` (право создавать
   классы появилось); `/classes` → класс → «Ключи» → ключ «Иванов Илья»; вход вторым аккаунтом,
   ввод ключа → тариф и класс.
+
+## 23. Автоматический прогон 27.12.2026 — GitHub push/pull, шаблоны ботов/APK, свобода «Тестировщика»
+
+- **Гейт:** `check-types` — зелёный; `lint` — зелёный; `test` — **103 файла / 784 теста**;
+  `build` — зелёный.
+- **GitHub-мост** (`lib/server/github.ts`, `lib/github/repo.ts`, `lib/client/github.ts`,
+  `components/project/GithubPanel.tsx`, `app/api/github/{connection,push,pull}/route.ts`): PAT
+  хранится в KV (`codesage:github:<userId>`), наружу — только логин; push идёт через Git Data API
+  (blob → tree без `base_tree` → commit → ref, `force: false`), pull — только текст форматов
+  воркспейса (`.env`, `node_modules`, сборки и бинарь отбрасываются); лимиты 400 файлов / 1,5 МБ;
+  `GITHUB_RATE_LIMIT` (20 в минуту). Панель — на вкладке «Изменения» рядом с `HistoryPanel`.
+- **Проверка «токена нет в бандле»:** grep по `apps/web/.next/static/**/*.js` на `api.github.com`
+  и `codesage:github:` — 0 совпадений.
+- **Тесты:** `lib/github/__tests__/repo.test.ts` (11 кейсов: `parseRepoRef`, `normalizeBranch`,
+  `isPushablePath`, `isValidGithubToken`, лимиты, `sanitizePushFiles`) и
+  `lib/server/__tests__/github.test.ts` (10 кейсов на подменённом `fetch`: подключение и статус,
+  отказ 401, `not_connected`, новый коммит со снимком, конфликт 422, лимиты до сети, плохие
+  repo/branch, pull с base64 и бинарём, отсутствующая ветка).
+- **Шаблоны** (`project-templates-apps.ts` + `project-template-styles.ts`): «Пустой»,
+  «ТГ-бот: чат» (grammY, `node --test`, CI), «ТГ-бот: мини-приложение» (Telegram SDK, Pages),
+  «APK (Android)» (Capacitor, Gradle, artifact). Сгенерированные JS проверены `node --check`,
+  тесты бота прогнаны `node --test` (3/3), `${{ … }}` в `pages.yml` остался текстом YAML.
+  В `project-templates.test.ts` добавлено 5 кейсов.
+- **«Тестировщик» без лицензии:** `ensureOwnedLicense` + `freeLicenseTemplate`
+  (`FREE_LICENSE_SEATS = 1000`, `FREE_LICENSE_MONTHS = 120`, `FREE_LICENSE_PLAN = "pro"`);
+  `listClassKeys`/`createClassKey` берут лицензию через `ensureOwnedLicense`; 3 кейса в
+  `institution.test.ts`.
+- **Рабочая БД и смоук:** `pnpm --filter @codesage/web run db:push` — применилось только
+  выравнивание PK `class_members` (`license_keys`, `org_licenses.owner_user_id`,
+  `activation_keys.class_id/label` уже были). Локальный смоук против той же БД:
+  `activateLicenseClaim` (pro, 3 места) → `users.plan = pro`, `activateLicenseKey` →
+  `seatsLeft = 2`; тестовые записи удалены.
+- **Руками (осталось на пользователе):** вставить PAT в панели «GitHub» и сделать push в тестовый
+  репозиторий; проверить сборку APK во вкладке Actions; повторно ввести ключ
+  `CODESAGE-LIC-Y6KY-FE4U-CYYZ` на проде после деплоя `85334c6`.

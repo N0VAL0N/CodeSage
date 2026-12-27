@@ -18,10 +18,17 @@
   сразу, «Стоп» обрывает раунд, «Повторить» повторяет последний запрос. Перед каждой правкой
   ставится git-чекпоинт, откат — одной кнопкой в «Истории».
 - **Проект с нуля или импорт.** `/project/new` принимает папку/файлы, демо и модалку
-  «Создать с нуля»: Лендинг, React + TypeScript, TypeScript, JavaScript, HTML + CSS или Python.
-  В шаблонах уже есть дизайн-токены и классы (`STARTER_STYLES`), а «Лендинг» собирает hero,
-  карточки, шаги и FAQ. Шаблон проходит тот же анализ и маскер, стартовые файлы сразу
-  становятся первым чекпоинтом.
+  «Создать с нуля»: Лендинг, React + TypeScript, TypeScript, JavaScript, HTML + CSS, Python,
+  **Пустой**, **ТГ-бот: чат** (Node.js + grammY, тесты и CI), **ТГ-бот: мини-приложение**
+  (Mini App + публикация на GitHub Pages) и **APK (Android)** (Capacitor-обёртка + сборка APK
+  в GitHub Actions). В шаблонах уже есть дизайн-токены и классы (`STARTER_STYLES`), а «Лендинг»
+  собирает hero, карточки, шаги и FAQ. Шаблон проходит тот же анализ и маскер, стартовые файлы
+  сразу становятся первым чекпоинтом.
+- **GitHub: push и pull.** Панель «GitHub» на вкладке «Изменения»: вставляешь personal access
+  token (право `repo`) — он уходит на сервер и живёт в KV, в браузер не возвращается (виден
+  только логин). Push отправляет снимок файлов одним коммитом в выбранную ветку через Git Data
+  API, pull забирает текст файлов ветки (перед этим авточекпоинт). Сборка APK и деплой Mini App
+  работают через `.github/workflows` из шаблонов — браузер APK не собирает.
 - **Форматы воркспейса — один реестр.** `apps/web/src/lib/core/formats.ts` решает, что попадёт в VFS,
   что уйдёт в анализ и что соберёт предпросмотр: JS/TS/JSX/TSX, Python, Rust, Go, C, C++,
   C#, CSS/HTML/MD/конфиги. На сервер отправляется только код; `.env` остаётся на устройстве.
@@ -160,6 +167,7 @@ pnpm dev                                   # http://localhost:3000 (turbo → @c
 | `LESSONS_RATE_LIMIT`, `SUPPORT_RATE_LIMIT` | генерация черновиков заданий и чат поддержки в минуту (10 / 20) | значения по умолчанию |
 | `SUPPORT_MAX_TOKENS` | лимит ответа бота поддержки (800) | 800 |
 | `AUTH_RATE_LIMIT`, `CLASSES_RATE_LIMIT`, `PROGRESS_RATE_LIMIT` | попытки входа/регистрации, запросы классов и прогресса в минуту (10 / 30 / 60) | значения по умолчанию |
+| `GITHUB_RATE_LIMIT` | подключение GitHub, push и pull в минуту (20) | значение по умолчанию; токен GitHub пользователя хранится в KV, не в env |
 | `DATABASE_URL` | Postgres (Neon): аккаунты, сессии, прогресс (`learning_progress`), классы, лицензии | вход, классы, биллинг и синхронизация прогресса отвечают 503, остальное работает |
 | `CODESAGE_DEV_USER_ID` | активация ключа и квота без входа (только вне продакшена) | `/api/billing/activate` отвечает 401 |
 
@@ -169,7 +177,7 @@ pnpm dev                                   # http://localhost:3000 (turbo → @c
 |---|---|
 | `pnpm dev` / `pnpm build` / `pnpm lint` / `pnpm test` / `pnpm check-types` | корень: `turbo run …` по воркспейсам (`apps/web`, `packages/content`) |
 | `pnpm --filter @codesage/web run start` | прод-запуск Next.js после сборки (wasm синхронизируется в `dev`/`build` и `postinstall`) |
-| `pnpm --filter @codesage/web test` / `… run test:watch` | Vitest: сейчас **99 файлов / 735 тестов** |
+| `pnpm --filter @codesage/web test` / `… run test:watch` | Vitest: сейчас **103 файла / 784 теста** |
 | `pnpm --filter @codesage/web run licenses:check` | аудит лицензий по установленным `node_modules` (коммерческая совместимость) |
 | `pnpm --filter @codesage/web run test:cache` | проверка кэш-префиксов промптов |
 | `pnpm --filter @codesage/web run db:push` / `… db:studio` | миграции и студия Drizzle (читают `apps/web/.env.local`) |
