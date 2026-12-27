@@ -44,6 +44,24 @@ export function validateClassDescription(
   return valid(value);
 }
 
+/** Имя ученика в списке личных ключей: преподаватель видит его вместо кода. */
+const KEY_LABEL_MIN = 2;
+export const KEY_LABEL_MAX = 80;
+
+/**
+ * Подпись личного ключа. Без имени список ключей класса превращается в набор
+ * кодов, и преподаватель не понимает, кому какой отдал, — поэтому имя
+ * обязательно, а не «если захочется».
+ */
+export function validateKeyLabel(input: string): Validation<string> {
+  const value = input.trim().replace(/\s+/g, " ");
+
+  if (value.length < KEY_LABEL_MIN) return invalid("Укажите имя ученика: оно появится в списке ключей.");
+  if (value.length > KEY_LABEL_MAX) return invalid(`Имя длиннее ${KEY_LABEL_MAX} символов.`);
+
+  return valid(value);
+}
+
 /** Пробелы и дефисы люди вставляют по привычке: «ABCD-EFGH» = «abcdefgh». */
 export function normalizeInviteCode(input: string): string {
   return input.replace(/[\s-]/g, '').toUpperCase();

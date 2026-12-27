@@ -1,6 +1,13 @@
 import { NextResponse } from "next/server";
 
-import { LicenseError, activateLicenseKey, activateTesterToken, type LicenseErrorCode } from "@/lib/billing/license-logic";
+import { isLicenseCode, normalizeActivationCode } from "@/lib/billing/key-code";
+import {
+  LicenseError,
+  activateLicenseClaim,
+  activateLicenseKey,
+  activateTesterToken,
+  type LicenseErrorCode,
+} from "@/lib/billing/license-logic";
 import { TESTER_TOKENS_ENV, isTesterToken } from "@/lib/billing/tester-token";
 import { getSessionUser } from "@/lib/server/auth";
 import { safeCheckRateLimit, getClientKey, isSameOrigin } from "@/lib/server/rate-limit";
@@ -17,15 +24,19 @@ const STATUS_BY_CODE: Record<LicenseErrorCode, number> = {
 };
 
 /**
- * Активация ключа вуза/школы или токена «Тестировщика». Ключ привязывается к
- * аккаунту, поэтому роут требует сессию: без входа ответ 401 (не 500 и не
- * «активировано в никуда»).
+ * Активация кода. Один роут на три продуктовых сценария, потому что поле в
+ * профиле одно — «введите ключ»:
  *
- * Сначала код сверяется со списком токенов из env `CODESAGE_TESTER_TOKENS`
- * (через запятую): совпадение включает тариф `tester` без обращения к таблице
- * ключей. Иначе код ищется в `activation_keys` как обычный ключ лицензии.
- * Локально вместо формы можно задать `CODESAGE_DEV_USER_ID` — эта подстановка
- * живёт в `src/lib/server/auth.ts` и в продакшене полностью игнорируется.
+ * 1. Токен из env `CODESAGE_TESTER_TOKENS` → тариф «Тестировщик» (не тратится).
+ * 2. Ключ лицензии `CODESAGE-LIC-…` (выдаётся после оплаты) → организация и
+ *    лицензия с владельцем: появляется право создавать классы и места для учеников.
+ * 3. Личный ключ ученика `CODESAGE-XXXX-XXXX` (печатает преподаватель в классе)
+ *    → тариф лицензии, место в ней и запись в класс.
+ *
+ * Ключ привязывается к аккаунту, поэтому роут требует сессию: без входа ответ
+ * 401 (не 500 и не «активировано в никуда»). Локально вместо формы можно задать
+ * `CODESAGE_DEV_USER_ID` — эта подстановка живёт в `src/lib/server/auth.ts` и в
+ * продакшене полностью игнорируется.
  */
 export async function POST(req: Request) {
   if (!isSameOrigin(req)) {
@@ -64,6 +75,12 @@ export async function POST(req: Request) {
     if (isTesterToken(code, process.env[TESTER_TOKENS_ENV])) {
       const tester = await activateTesterToken(user.id);
       return NextResponse.json(tester);
+    }
+
+    // Ключ лицензии узнаётся по префиксу: это покупка преподавателя, а не место.
+    if (isLicenseCode(normalizeActivationCode(code))) {
+      const claim = await activateLicenseClaim(user.id, code, { ownerName: user.name });
+      return NextResponse.json(claim);
     }
 
     const result = await activateLicenseKey(user.id, code);

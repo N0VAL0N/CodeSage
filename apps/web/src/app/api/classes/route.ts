@@ -21,6 +21,7 @@ const STATUS_BY_CODE: Record<ClassError['code'], number> = {
   already_member: 409,
   code_conflict: 500,
   license_required: 403,
+  no_seats: 409,
 };
 
 function unauthorized() {

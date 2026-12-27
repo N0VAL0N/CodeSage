@@ -20,6 +20,7 @@
     "db:generate": "drizzle-kit generate",
     "db:studio": "drizzle-kit studio",
     "keys:generate": "tsx scripts/generate-keys.ts",
+    "licenses:issue": "tsx scripts/licenses-issue.ts",
     "licenses:check": "node scripts/check-licenses.mjs"
   },
   "dependencies": {

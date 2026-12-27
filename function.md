@@ -440,18 +440,27 @@ assignments { title, description, starterFiles[], hiddenTests[], stack, allowCre
 | Безлимит | `unlimited` | 1B (потолок) | внутренний список `CODESAGE_UNLIMITED_USERS` |
 
 - Цены: Standard 690 ₽/мес, Pro 1990 ₽/мес, Team 6990 ₽/мес; докупка +2M за 299 ₽.
-- **Лицензии организаций** (`INSTITUTION_CATALOG` + `institutionQuote(kind, seats)` в `catalog.ts`):
+- **Лицензии и ключи** (`INSTITUTION_CATALOG` + `institutionQuote(kind, seats)` в `catalog.ts`):
   «Преподаватель» 990 ₽/место (от 1), «ВУЗ» 490 ₽/место (от 30), «Компания» 790 ₽/место (от 5);
-  скидка за объём 10/20/30/40% с 20/50/100/200 мест. `org_licenses.kind`
-  (`teacher` | `university` | `company`) + активная лицензия даёт право создавать классы
-  (`hasClassLicense` в `src/lib/server/classes.ts`), а без лицензии это право есть только у тарифа
-  «Тестировщик» (и внутреннего безлимита) — итог решает `canCreateClasses(plan, hasActiveLicense)`
-  в `src/lib/billing/institution.ts`, отказ `403 license_required` до записи в БД. Карточки и
-  смета — в `PlanPanel` (`/profile#plans`), ключи — `keys:generate "<имя>" <мест> [plan] [kind]`.
-- **Активация** (`POST /api/billing/activate`, нужна сессия/`CODESAGE_DEV_USER_ID`): сначала
-  проверяется токен тестировщика из `CODESAGE_TESTER_TOKENS` (`isTesterToken`: список через запятую,
-  без регистра и пробелов; совпадение → `users.plan='tester'`, не одноразовый, без срока), затем
-  одноразовый ключ `activation_keys` (условный `UPDATE` от гонок, места и срок — `org_licenses`).
+  скидка за объём 10/20/30/40% с 20/50/100/200 мест. Продуктовый поток: **ключ лицензии**
+  `CODESAGE-LIC-…` (`scripts/licenses-issue.ts` → `license_keys`) покупатель вводит в профиле →
+  `activateLicenseClaim` создаёт организацию и `org_licenses` с `owner_user_id` и поднимает тариф
+  мест (`budgetPlanFromLicense`). Право вести классы даёт **владение** активной лицензией
+  (`hasClassLicense` в `src/lib/server/classes.ts`, `org_licenses.ownerUserId`) или тариф
+  «Тестировщик»/безлимит — итог решает `canCreateClasses(plan, hasActiveLicense)` в
+  `src/lib/billing/institution.ts`, отказ `403 license_required` до записи в БД. Внутри класса
+  преподаватель печатает **личные ключи учеников**: «Имя → Ключ» (`/classes/[id]/keys`,
+  `listClassKeys`/`createClassKey`), код генерирует `key-code.ts`, свободное место = `totalSeats −`
+  выданные ключи (`licenses.ts`), сверх лицензии `409 no_seats`. Ученик вводит ключ в профиле →
+  тариф лицензии, `used_seats + 1` и запись в `class_members` (`student`) сразу в тот класс.
+  `keys:generate` остался админским обходом (лицензия без владельца, прав не даёт). Карточки и
+  смета — в `PlanPanel` (`/profile#plans`), блок лицензии — в профиле (`GET /api/billing/license`).
+- **Активация** (`POST /api/billing/activate`, нужна сессия/`CODESAGE_DEV_USER_ID`): три ветки в
+  одном поле — токен тестировщика из `CODESAGE_TESTER_TOKENS` (`isTesterToken`: список через
+  запятую, без регистра и пробелов; совпадение → `users.plan='tester'`, не одноразовый, без
+  срока), ключ лицензии по префиксу `CODESAGE-LIC-` (`activateLicenseClaim`), иначе одноразовый
+  личный ключ `activation_keys` (условный `UPDATE` от гонок, места и срок — `org_licenses`,
+  `classId` добавляет ученика в класс).
 - **Недельная квота** (`src/lib/server/token-budget.ts`): ключ `codesage:budget:week:<user|ip>:<ISO-неделя>`,
   TTL 8 дней, `safeReadBudget` до вызова модели и `safeChargeBudget` после; в лимит идут только
   «новые» токены (`billableTokens`: промахи кэша + ответ, попадания в кэш — нет). 80% — мягкое
@@ -468,9 +477,13 @@ users ─┬─1:1─ learning_progress (xp, completed_keys JSON, streak_days, l
        ├─1:N─ sessions (token_hash PK, expires_at)
        ├─1:N─ class_members (role: teacher|student) ──N:1─ classes (invite_code, owner_id)
        ├─1:N─ submissions ──N:1─ assignments (starter_files, hidden_tests, stack, allow_*)
-       └─1:N─ activation_keys (is_used, used_by_user_id, used_at)
-organizations ─1:N─ org_licenses (kind, plan, total_seats, used_seats, valid_until) ─1:N─ activation_keys
+       └─1:N─ activation_keys (class_id, label, is_used, used_by_user_id, used_at)
+organizations ─1:N─ org_licenses (kind, plan, owner_user_id, total_seats, used_seats, valid_until) ─1:N─ activation_keys
+license_keys (key_code, kind, plan, seats, months, is_used, used_by_user_id) — ключи лицензий до погашения
 ```
+
+- `activation_keys.class_id` — класс, куда попадёт ученик после активации личного ключа; `label` —
+  имя, которое видит преподаватель в списке ключей класса.
 
 - `submissions` уникален по `(assignment_id, student_id)`; `report` — JSON с диалогом наставника
   (`requests`), `usage`, `mentor` (попытка на шаге), результатами тестов и `attempts`.
@@ -522,10 +535,12 @@ organizations ─1:N─ org_licenses (kind, plan, total_seats, used_seats, valid
 | `GET/POST /api/progress` | снимок прогресса и мерж/шаг (Postgres `learning_progress`) |
 | `/api/auth/{register,login,logout,me}` | сессии, `PATCH /api/auth/me` — профиль |
 | `/api/classes`, `/api/classes/join`, `GET /api/classes/[id]`, `/reports`, `/dashboard` | классы, отчёты, дашборд |
+| `GET/POST /api/classes/[id]/keys` | личные ключи учеников: список + остаток мест, выдача «Имя → Ключ» (teacher) |
 | `/api/assignments`, `/api/assignments/[id]`, `…/submission`, `…/submission/[submissionId]` | задания, сдача, полный отчёт |
 | `POST /api/lessons/generate` | черновик задания (teacher) или личная задача (Pro/Team/tester) |
 | `GET /api/tasks/quota` | доступ к генератору задач (`unlimited` для Pro/Team/tester, иначе 403) |
-| `POST /api/billing/activate` | активация токена тестировщика или ключа вуза |
+| `POST /api/billing/activate` | активация: токен тестировщика, ключ лицензии или личный ключ ученика |
+| `GET /api/billing/license` | лицензии владельца: вид, места, срок (профиль) |
 | `POST /api/support/chat` | поддержка: FAQ → LLM под общей квотой |
 
 ## 14. Инварианты логики (коротко)
@@ -539,7 +554,7 @@ organizations ─1:N─ org_licenses (kind, plan, total_seats, used_seats, valid
 7. Контент — данные: расширения форматов, задачи, маршрут и подсказки живут в реестрах/пакете, а не в `if` по коду.
 8. Новый хардкод — именованная константа + строка в `HARDCODE.md`; что должно меняться без выкладки — env.
 9. Правила проекта (`AGENTS.md`, `HARDCODE.md`, `.codesage/rules.md`) — третье system-сообщение, а не часть `cachePrefix`; пути валидирует сервер.
-10. Создавать классы может только владелец активной лицензии организации (`org_licenses.kind`); `users.plan` — личный тариф.
+10. Создавать классы может только владелец активной лицензии (`org_licenses.ownerUserId`) или «Тестировщик»; личный ключ ученика прав вести классы не даёт, а место в лицензии занимается в момент выдачи ключа.
 
 Полные правила с «граблями» — в [`AGENTS.md`](./AGENTS.md).
 

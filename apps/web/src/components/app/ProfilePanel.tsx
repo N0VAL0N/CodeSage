@@ -32,12 +32,50 @@ interface ActivationResponse {
   validUntil?: string;
   seatsLeft?: number;
   error?: string;
+  /** Погашен ключ лицензии: появилось право вести классы. */
+  license?: {
+    kindName: string;
+    seats: number;
+    seatsLeft: number;
+    validUntil?: string;
+  };
+  /** Личный ключ из класса: ученик сразу попал в группу. */
+  className?: string;
+}
+
+interface LicenseResponse {
+  licenses?: OwnedLicense[];
+  active?: OwnedLicense | null;
+  error?: string;
+}
+
+/** Лицензия преподавателя в профиле (`GET /api/billing/license`). */
+interface OwnedLicense {
+  id: string;
+  kindName: string;
+  seats: number;
+  issuedKeys: number;
+  seatsLeft: number;
+  validUntil: string;
+  active: boolean;
 }
 
 const FIELD =
   "w-full rounded-lg border border-border/60 bg-background px-3 py-2 text-sm outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50";
 
 const CARD = "rounded-2xl border border-border/60 p-5";
+
+/** Активная лицензия владельца: одна строка, которую видно и после активации ключа. */
+async function refreshLicense(): Promise<OwnedLicense | null> {
+  try {
+    const response = await fetch("/api/billing/license", { cache: "no-store" });
+    if (!response.ok) return null;
+    const data = (await response.json()) as LicenseResponse;
+    return data.active ?? null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Профиль: аккаунт, тариф, прогресс и активация ключа вуза.
@@ -59,6 +97,8 @@ export function ProfilePanel() {
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [profileBusy, setProfileBusy] = useState(false);
+  /** Активная лицензия владельца: `null` — её нет или ещё не прочитали. */
+  const [license, setLicense] = useState<OwnedLicense | null>(null);
 
   const progress = useSyncExternalStore(
     subscribeLearning,
@@ -90,6 +130,22 @@ export function ProfilePanel() {
     };
   }, []);
 
+  // Лицензия нужна только профилю: отдельный запрос, а не поле в `/api/auth/me`.
+  // Зависимость — id пользователя: после входа лицензия подтягивается сама.
+  const userId = me?.user?.id ?? null;
+  useEffect(() => {
+    if (!userId) return;
+
+    let cancelled = false;
+    void refreshLicense().then((active) => {
+      if (!cancelled) setLicense(active);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [userId]);
+
   const level = levelFromXp(progress.xp);
   const solvedTasks = progress.completedKeys.filter((key) => key.startsWith("task:")).length;
   const rawPlan = me?.user?.plan;
@@ -118,15 +174,28 @@ export function ProfilePanel() {
       }
 
       setCode("");
-      setNotice(
-        `Ключ активирован: тариф ${data.plan ? planLabel(budgetPlanFromLicense(data.plan)) : "Standard"}` +
-          (data.validUntil ? ` до ${new Date(data.validUntil).toLocaleDateString("ru-RU")}` : "") +
-          (typeof data.seatsLeft === "number" ? `. Мест осталось: ${data.seatsLeft}.` : "."),
-      );
+
+      if (data.license) {
+        setNotice(
+          `Лицензия «${data.license.kindName}» активирована: ${data.license.seats} мест` +
+            (data.license.validUntil
+              ? ` до ${new Date(data.license.validUntil).toLocaleDateString("ru-RU")}`
+              : "") +
+            ". Право создавать классы появилось — откройте раздел «Классы».",
+        );
+      } else {
+        setNotice(
+          `Ключ активирован: тариф ${data.plan ? planLabel(budgetPlanFromLicense(data.plan)) : "Standard"}` +
+            (data.validUntil ? ` до ${new Date(data.validUntil).toLocaleDateString("ru-RU")}` : "") +
+            (typeof data.seatsLeft === "number" ? `. Мест осталось: ${data.seatsLeft}.` : ".") +
+            (data.className ? ` Вы добавлены в класс «${data.className}».` : ""),
+        );
+      }
 
       // Тариф в шапке и квоте берётся из БД — перечитываем «кто я» и лимит задач.
       invalidateMe();
       setMe(await fetchMe({ force: true }));
+      setLicense(await refreshLicense());
       router.refresh();
     } catch {
       setError("Сеть недоступна: проверьте соединение.");
@@ -320,6 +389,39 @@ export function ProfilePanel() {
 
       <PlanPanel currentPlan={me.user ? budgetPlanFromDb(me.user.plan) : null} />
 
+      {me.user ? (
+        <section className={CARD}>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-sm font-medium">Лицензия преподавателя</p>
+              <p className="mt-1 max-w-2xl text-sm leading-6 text-muted-foreground">
+                {license
+                  ? `Лицензия «${license.kindName}» действует до ${new Date(license.validUntil).toLocaleDateString("ru-RU")}: можно вести классы и печатать личные ключи учеников внутри класса.`
+                  : "Классы и личные ключи учеников открывает лицензия: после оплаты введите ключ лицензии в блоке активации ниже — право создавать классы появится сразу, а места для учеников будут видны в классе."}
+              </p>
+            </div>
+            <span className="shrink-0 rounded-full border border-border/60 px-3 py-1 text-xs">
+              {license
+                ? `${license.kindName} · свободно ${license.seatsLeft} из ${license.seats}`
+                : "Нет активной лицензии"}
+            </span>
+          </div>
+
+          {license ? (
+            <p className="mt-3 text-xs leading-5 text-muted-foreground">
+              Выдано ключей учеников: {license.issuedKeys}.{" "}
+              <Link href="/classes" className="text-foreground underline underline-offset-4">
+                К классам →
+              </Link>
+            </p>
+          ) : (
+            <a href="#plans" className="mt-3 inline-block text-xs text-foreground underline underline-offset-4">
+              Условия для преподавателя, ВУЗа и компании →
+            </a>
+          )}
+        </section>
+      ) : null}
+
       <section className={CARD}>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -374,11 +476,13 @@ export function ProfilePanel() {
       </section>
 
       <section className={CARD}>
-        <p className="text-sm font-medium">Ключ вуза, школы или токен тестировщика</p>
+        <p className="text-sm font-medium">Ключ активации</p>
         <p className="mt-1 text-sm leading-6 text-muted-foreground">
-          Активация привязывает ключ к аккаунту и поднимает тариф. Ключ вуза одноразовый — не
-          передавайте его другим. Токен тестировщика включает тариф «Тестировщик» и не тратится:
-          его выдаёт команда CodeSage.
+          Одно поле на три вида кода. Ключ лицензии («CODESAGE-LIC-…» — его присылают после оплаты)
+          открывает право создавать классы и места для учеников. Личный ключ ученика
+          («CODESAGE-…», его печатает преподаватель внутри класса) даёт тариф и запись в класс.
+          Токен тестировщика включает тариф «Тестировщик» и не тратится. Все коды одноразовые —
+          не передавайте их другим.
         </p>
 
         {me.user ? (
@@ -390,7 +494,7 @@ export function ProfilePanel() {
               id="activation-code"
               value={code}
               onChange={(event) => setCode(event.target.value)}
-              placeholder="CODESAGE-UNI-8F2A-99X или токен тестировщика"
+              placeholder="CODESAGE-LIC-…, CODESAGE-… или токен тестировщика"
               autoComplete="off"
               spellCheck={false}
               className={`${FIELD} font-mono uppercase sm:flex-1`}

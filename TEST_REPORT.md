@@ -420,3 +420,35 @@ npm run dev
   `paths.ts` (без `node_modules`, `.git`, `.next`, `.turbo`, `.runtime`, `target`, `coverage`,
   `vendor`, `public/monaco|wasm|esbuild`) даёт **490 текстовых файлов**, ни одного больше 400 КБ
   (в среднем ~6 КБ, ~3 МБ всего) — в лимит 600 файлов и 4 МБ импорт укладывается целиком.
+
+## 22. Автоматический прогон 27.12.2026 — ключи как продукт: лицензия → класс → ключи учеников
+
+- **Гейт:** `check-types` — зелёный; `lint` — зелёный; `test` — **101 файл / 756 тестов**;
+  `build` — зелёный (прогон ниже).
+- **Три вида кодов в одном поле профиля** (`POST /api/billing/activate`): токен тестировщика
+  (`CODESAGE_TESTER_TOKENS`), ключ лицензии по префиксу `CODESAGE-LIC-` (`activateLicenseClaim`),
+  иначе личный ключ `activation_keys` (`activateLicenseKey`). Новый модуль
+  `lib/billing/key-code.ts`: `generateKeyCode` (`CODESAGE-XXXX-XXXX`), `generateLicenseCode`
+  (`CODESAGE-LIC-XXXX-XXXX-XXXX`), алфавит без `0/O/1/I`, `normalizeActivationCode`,
+  `isLicenseCode`; тесты — `lib/billing/__tests__/key-code.test.ts` (7 кейсов).
+- **Купил → появилось право:** `scripts/licenses-issue.ts` (`pnpm --filter @codesage/web run
+  licenses:issue <kind> <seats> [plan] [months]`) кладёт ключ в `license_keys`;
+  `activateLicenseClaim` атомарно забирает ключ условным `UPDATE`, создаёт организацию и
+  `org_licenses` с `owner_user_id`, поднимает `users.plan` по `budgetPlanFromLicense`. Право вести
+  классы теперь = владение активной лицензией (`hasClassLicense` → `org_licenses.ownerUserId`) или
+  «Тестировщик»/безлимит; личный ключ ученика прав **не даёт** (раньше давал любой активированный
+  ключ — это исправлено).
+- **Внутри класса — личные ключи учеников:** `/classes/[id]/keys` (`GET`/`POST`) +
+  `listClassKeys`/`createClassKey`, `lib/server/licenses.ts` (места = `totalSeats −` выданные
+  ключи, `409 no_seats`), `validateKeyLabel` (`lib/classes/logic.ts`, имя обязательно, тесты в
+  `logic.test.ts`), `lib/client/class-keys.ts`, компонент `ClassKeys` и вкладка «Ключи» в
+  `ClassTabs`. Активация ключа дописывает `class_members` (`student`) — ученик попадает в класс
+  без кода приглашения; в ответе `className`.
+- **UI:** профиль получил блок «Лицензия преподавателя» (`GET /api/billing/license`, только
+  профиль — `/api/auth/me` остался дешёвым), текст блока активации описывает три вида кодов,
+  `PlanPanel` объясняет путь «оплата → ключ лицензии → классы → ключи учеников».
+- **Схема:** `org_licenses.owner_user_id`, `activation_keys.class_id/label`, таблица `license_keys`
+  + relations. Нужен `pnpm --filter @codesage/web run db:push`.
+- **Руками:** `db:push`; `licenses:issue teacher 1 pro 12`; ввод ключа в `/profile` (право создавать
+  классы появилось); `/classes` → класс → «Ключи» → ключ «Иванов Илья»; вход вторым аккаунтом,
+  ввод ключа → тариф и класс.

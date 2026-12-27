@@ -94,6 +94,9 @@
 | `apps/web/src/landing/content.ts` | тарифы и цены берутся из `PLAN_CATALOG`, контент обоих лендингов | дополнительный лендинг `/landing` |
 | `apps/web/src/lib/billing/pricing.ts` | наценка/курс юаня и окна peak/off-peak | юнит-экономика |
 | `apps/web/src/lib/billing/plan.ts` | `student_pro` / `student_edu` → Standard; `pro` → Pro; `generator` / `student_generator` / `pro_plus` → Team | лицензии |
+| `apps/web/src/lib/billing/key-code.ts` | личный ключ ученика `CODESAGE-` + 2 группы по 4, ключ лицензии `CODESAGE-LIC-` + 3 группы по 4; алфавит 32 символа без `0/O/1/I` | коды активации |
+| `apps/web/scripts/licenses-issue.ts` | срок лицензии по умолчанию 12 мес. (1–60), тариф мест по умолчанию `pro` | ключ лицензии |
+| `apps/web/src/lib/classes/logic.ts` | `KEY_LABEL_MAX = 80`, минимум 2 символа у имени в ключе | подпись личного ключа |
 | `apps/web/src/lib/server/task-quota.ts` | Free 3 задачи/день (исторический fallback; Pro/Team безлимитны) | `DEFAULT_FREE_DAILY_TASKS` |
 | `apps/web/src/lib/core/agent/memory.ts` | `max_tokens: 80`, `temperature: 0.1` у сжатия истории | серверный вызов |
 

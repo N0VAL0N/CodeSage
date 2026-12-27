@@ -3,11 +3,20 @@ import { randomInt } from 'node:crypto';
 import { and, count, desc, eq, inArray } from 'drizzle-orm';
 
 import { getDb } from '@/db';
-import { activationKeys, classMembers, classes, orgLicenses } from '@/db/schema';
-import { generateInviteCode, normalizeInviteCode, validateClassName, validateClassDescription, type ClassRole } from '@/lib/classes/logic';
+import { activationKeys, classMembers, classes, orgLicenses, users } from '@/db/schema';
+import {
+  generateInviteCode,
+  normalizeInviteCode,
+  validateClassName,
+  validateClassDescription,
+  validateKeyLabel,
+  type ClassRole,
+} from '@/lib/classes/logic';
 import { canCreateClasses, isActiveClassLicense } from '@/lib/billing/institution';
+import { generateKeyCode } from '@/lib/billing/key-code';
 import type { BudgetPlan } from '@/lib/core/agent/budget';
 import { isUniqueViolation } from '@/lib/server/api-errors';
+import { activeOwnedLicense, type OwnedLicenseSummary } from '@/lib/server/licenses';
 
 /**
  * Классы: чтение и запись в Postgres.
@@ -27,24 +36,31 @@ export interface ClassSummary {
   joinedAt: string;
 }
 
-export type ClassErrorCode = 'invalid' | 'not_found' | 'already_member' | 'code_conflict' | 'license_required';
+export type ClassErrorCode =
+  | 'invalid'
+  | 'not_found'
+  | 'already_member'
+  | 'code_conflict'
+  | 'license_required'
+  | 'no_seats';
 
 /**
  * Право вести классы: активная лицензия организации **или** тариф
  * «Тестировщик».
  *
- * Пользователь связан с лицензией через активационный ключ: ключ выдаётся на
- * лицензию (`activation_keys.licenseId`), при активации помнит, кто его ввёл.
- * Тариф «Тестировщик» (`users.plan`) открывает тот же сценарий без лицензии —
- * это единственный личный тариф с таким правом, остальным нужна организация.
+ * Право даёт владение лицензией (`org_licenses.ownerUserId`) — оно появляется
+ * после погашения ключа лицензии в профиле («купил → ввёл ключ → могут быть
+ * классы»). Личные ключи учеников (`activation_keys`) права вести классы не
+ * дают: они привязывают ученика к месту и к классу, а не к преподаванию.
+ * Тариф «Тестировщик» (`users.plan`) открывает классы без лицензии, но ключи
+ * учеников всё равно выдаются из мест лицензии.
  */
 export async function hasClassLicense(userId: string): Promise<boolean> {
   const db = getDb();
   const rows = await db
     .select({ kind: orgLicenses.kind, validUntil: orgLicenses.validUntil })
-    .from(activationKeys)
-    .innerJoin(orgLicenses, eq(activationKeys.licenseId, orgLicenses.id))
-    .where(eq(activationKeys.usedByUserId, userId));
+    .from(orgLicenses)
+    .where(eq(orgLicenses.ownerUserId, userId));
 
   return rows.some((license) => isActiveClassLicense(license));
 }
@@ -262,5 +278,153 @@ export async function joinClass(userId: string, code: string): Promise<ClassSumm
     role: 'student',
     members: members.get(found.id) ?? 1,
     joinedAt: new Date().toISOString(),
+  };
+}
+
+// ==========================================
+// Личные ключи учеников внутри класса
+// ==========================================
+
+export interface ClassKeySummary {
+  id: string;
+  /** Имя, которое видит преподаватель (подпись ключа). */
+  name: string | null;
+  code: string;
+  used: boolean;
+  /** Кто активировал ключ; `null` — ключ ещё свободен. */
+  usedBy: { name: string | null; email: string } | null;
+  usedAt: string | null;
+  createdAt: string;
+}
+
+export interface ClassKeysView {
+  keys: ClassKeySummary[];
+  /** Активная лицензия владельца: из неё берутся места. `null` — мест нет. */
+  license: OwnedLicenseSummary | null;
+}
+
+/**
+ * Список личных ключей класса. Видит только преподаватель этого класса:
+ * студенту чужой класс неотличим от несуществующего (404, а не 403).
+ */
+export async function listClassKeys(userId: string, classId: string): Promise<ClassKeysView> {
+  const role = await getClassRole(userId, classId);
+  if (role !== 'teacher') throw new ClassError('not_found', 'Класс не найден.');
+
+  const db = getDb();
+  const rows = await db
+    .select({
+      id: activationKeys.id,
+      label: activationKeys.label,
+      code: activationKeys.keyCode,
+      isUsed: activationKeys.isUsed,
+      usedAt: activationKeys.usedAt,
+      createdAt: activationKeys.createdAt,
+      userName: users.name,
+      userEmail: users.email,
+    })
+    .from(activationKeys)
+    .leftJoin(users, eq(activationKeys.usedByUserId, users.id))
+    .where(eq(activationKeys.classId, classId))
+    .orderBy(desc(activationKeys.createdAt));
+
+  return {
+    keys: rows.map((row) => ({
+      id: row.id,
+      name: row.label,
+      code: row.code,
+      used: row.isUsed,
+      usedBy:
+        row.isUsed && row.userEmail
+          ? { name: row.userName, email: row.userEmail }
+          : null,
+      usedAt: row.usedAt ? row.usedAt.toISOString() : null,
+      createdAt: row.createdAt.toISOString(),
+    })),
+    license: await activeOwnedLicense(userId),
+  };
+}
+
+/**
+ * Личный ключ ученика: «Имя» + «Ключ».
+ *
+ * Преподаватель печатает ключ в своём классе, отдаёт пару ученику, ученик вводит
+ * ключ в профиле — и получает тариф лицензии вместе с записью в этот класс.
+ * Место занимается в момент выдачи ключа (`licenses.ts` считает свободные места
+ * по выданным ключам), поэтому бесконечно печатать ключи нельзя: сверх лицензии
+ * будет `no_seats`.
+ *
+ * Код генерируется на сервере: клиент не выбирает ни код, ни лицензию, ни класс —
+ * только имя. Три попытки на коллизию — как у кода приглашения.
+ */
+export async function createClassKey(
+  user: { id: string; plan: BudgetPlan },
+  classId: string,
+  rawName: string,
+): Promise<{ key: ClassKeySummary; license: OwnedLicenseSummary }> {
+  const role = await getClassRole(user.id, classId);
+  if (role !== 'teacher') throw new ClassError('not_found', 'Класс не найден.');
+
+  const name = validateKeyLabel(rawName);
+  if (!name.ok) throw new ClassError('invalid', name.error);
+
+  if (!canCreateClasses(user.plan, await hasClassLicense(user.id))) {
+    throw new ClassError(
+      'license_required',
+      'Личные ключи выдаются из лицензии организации: активируйте ключ лицензии в профиле.',
+    );
+  }
+
+  const license = await activeOwnedLicense(user.id);
+  if (!license) {
+    throw new ClassError(
+      'license_required',
+      'Нет активной лицензии с местами: без неё ключ ученика выдать не из чего.',
+    );
+  }
+  if (license.seatsLeft <= 0) {
+    throw new ClassError(
+      'no_seats',
+      `Свободных мест не осталось: в лицензии ${license.seats} мест, все ключи уже выданы.`,
+    );
+  }
+
+  const db = getDb();
+  let created: { id: string; keyCode: string; createdAt: Date } | null = null;
+
+  for (let attempt = 0; attempt < 3 && !created; attempt += 1) {
+    const keyCode = generateKeyCode((max) => randomInt(max));
+
+    try {
+      const [row] = await db
+        .insert(activationKeys)
+        .values({ licenseId: license.id, classId, label: name.value, keyCode })
+        .returning({ id: activationKeys.id, keyCode: activationKeys.keyCode, createdAt: activationKeys.createdAt });
+
+      if (row) created = row;
+    } catch (error: unknown) {
+      if (!isUniqueViolation(error)) throw error;
+    }
+  }
+
+  if (!created) {
+    throw new ClassError('code_conflict', 'Не удалось подобрать код ключа: попробуйте ещё раз.');
+  }
+
+  return {
+    key: {
+      id: created.id,
+      name: name.value,
+      code: created.keyCode,
+      used: false,
+      usedBy: null,
+      usedAt: null,
+      createdAt: created.createdAt.toISOString(),
+    },
+    license: {
+      ...license,
+      issuedKeys: license.issuedKeys + 1,
+      seatsLeft: Math.max(0, license.seatsLeft - 1),
+    },
   };
 }

@@ -15,6 +15,7 @@ export function ClassTabs({ classId, isTeacher }: { classId: string; isTeacher: 
     ...(isTeacher
       ? [
           { href: `${base}/dashboard`, label: "Дашборд" },
+          { href: `${base}/keys`, label: "Ключи" },
           { href: `${base}/reports`, label: "Отчёты" },
           { href: `${base}/assignments/new`, label: "Новое задание" },
         ]

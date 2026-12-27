@@ -21,6 +21,7 @@ const CLASS_ERROR_STATUS: Record<ClassError['code'], number> = {
   already_member: 409,
   code_conflict: 500,
   license_required: 403,
+  no_seats: 409,
 };
 
 const ASSIGNMENT_ERROR_STATUS: Record<AssignmentError['code'], number> = {

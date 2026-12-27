@@ -24,10 +24,13 @@
 - Схема БД (`apps/web/src/db/schema.ts`) меняется вместе с `db:push`.
 - Лендинг живёт в `apps/web/src/landing/`, `app/` — только маршруты; `landing/`
   не импортирует `lib/ide`, `components/project`, `lib/server`.
-- Класс создаёт владелец активной лицензии организации (`hasClassLicense`) или
-  тарифа «Тестировщик»/безлимит — решает `canCreateClasses(plan, hasActiveLicense)`;
-  остальным `403 license_required`. `users.plan` в остальном — личный тариф; новый
-  вид организации — в `INSTITUTION_CATALOG`.
+- Класс создаёт владелец активной лицензии (`org_licenses.ownerUserId`, `hasClassLicense`)
+  или тарифа «Тестировщик»/безлимит — решает `canCreateClasses(plan, hasActiveLicense)`;
+  остальным `403 license_required`. Лицензия появляется после погашения ключа лицензии
+  `CODESAGE-LIC-…` в профиле, а личные ключи учеников «Имя → Ключ» преподаватель печатает
+  внутри класса (`/classes/[id]/keys`, места = `totalSeats −` выданные ключи). Личный ключ
+  права вести классы не даёт. `users.plan` в остальном — личный тариф; новый вид
+  организации — в `INSTITUTION_CATALOG`.
 - Правила проекта (`AGENTS.md`, `HARDCODE.md`, этот файл) — третье system-сообщение
   после инструкции контура; `cachePrefix` они не трогают.
 

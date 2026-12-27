@@ -1,7 +1,9 @@
 import { and, eq, sql } from "drizzle-orm";
 
 import { getDb } from "@/db";
-import { activationKeys, orgLicenses, users } from "@/db/schema";
+import { activationKeys, classMembers, classes, licenseKeys, orgLicenses, organizations, users } from "@/db/schema";
+import { institutionKind, institutionTariff } from "@/lib/billing/catalog";
+import { normalizeActivationCode } from "@/lib/billing/key-code";
 import { budgetPlanFromLicense } from "@/lib/billing/plan";
 import type { BudgetPlan } from "@/lib/core/agent/budget";
 
@@ -24,14 +26,19 @@ export interface ActivationResult {
   seatsLeft: number;
   /** Тариф квоты, который выставился аккаунту (`users.plan`). */
   quotaPlan: BudgetPlan;
+  /** Класс, в который записался ученик: личный ключ выдаётся преподавателем внутри класса. */
+  classId?: string;
+  className?: string;
 }
 
 /**
- * Активирует ключ вуза/школы для конкретного пользователя.
+ * Активирует личный ключ ученика (место в лицензии).
  *
  * Проверяет: ключ существует, не использован, лицензия не истекла, есть места.
  * Ключ забирается условным `UPDATE ... WHERE is_used = false` — это атомарно,
- * поэтому два одновременных запроса не активируют один код дважды.
+ * поэтому два одновременных запроса не активируют один код дважды. Если ключ
+ * выдан внутри класса (`classId`), ученик сразу попадает в этот класс — вводить
+ * код приглашения вторым шагом не нужно.
  *
  * Почему не `db.transaction()`: драйвер `neon-http` интерактивные транзакции не
  * поддерживает (бросает на рантайме). Условный UPDATE даёт ту же защиту от
@@ -101,11 +108,150 @@ export async function activateLicenseKey(userId: string, keyCode: string): Promi
   const quotaPlan = budgetPlanFromLicense(updated.plan);
   await db.update(users).set({ plan: quotaPlan }).where(eq(users.id, userId));
 
+  // Личный ключ из класса: ученик попадает в группу без отдельного кода приглашения.
+  let classId: string | undefined;
+  let className: string | undefined;
+  if (keyRecord.classId) {
+    await db
+      .insert(classMembers)
+      .values({ classId: keyRecord.classId, userId, role: "student" })
+      .onConflictDoNothing();
+
+    const [row] = await db
+      .select({ name: classes.name })
+      .from(classes)
+      .where(eq(classes.id, keyRecord.classId))
+      .limit(1);
+
+    if (row) {
+      classId = keyRecord.classId;
+      className = row.name;
+    }
+  }
+
   return {
     plan: updated.plan,
     validUntil: updated.validUntil,
     seatsLeft: Math.max(0, updated.totalSeats - updated.usedSeats),
     quotaPlan,
+    ...(classId ? { classId } : {}),
+    ...(className ? { className } : {}),
+  };
+}
+
+/** Результат погашения ключа лицензии: право вести классы и места для учеников. */
+export interface LicenseClaimResult {
+  /** Тариф мест из лицензии (`student_pro`, `pro`, `team`, …). */
+  plan: string;
+  quotaPlan: BudgetPlan;
+  license: {
+    id: string;
+    kind: string;
+    kindName: string;
+    plan: string;
+    seats: number;
+    seatsLeft: number;
+    validUntil: Date;
+  };
+}
+
+/**
+ * Погашает ключ лицензии: «купил → ввёл ключ → появилось право создавать классы».
+ *
+ * Ключ выдаётся после оплаты (`scripts/licenses-issue.ts`), а здесь превращается
+ * в организацию и лицензию с владельцем — тем, кто ввёл код. Владение активной
+ * лицензией и есть право вести классы (`hasClassLicense`), а места внутри неё
+ * преподаватель раздаёт личными ключами учеников уже в своём классе.
+ *
+ * Порядок как у ключа места: сначала атомарно «забираем» ключ условным UPDATE,
+ * затем создаём организацию, лицензию и поднимаем тариф. `neon-http` не умеет
+ * транзакции, поэтому при падении на середине ключ уже погашен — человек видит
+ * ошибку и пишет в поддержку; дважды лицензию по одному ключу не получить.
+ */
+export async function activateLicenseClaim(
+  userId: string,
+  keyCode: string,
+  options: { ownerName?: string | null } = {},
+): Promise<LicenseClaimResult> {
+  const db = getDb();
+  const normalized = normalizeActivationCode(keyCode);
+
+  if (!normalized) {
+    throw new LicenseError("not_found", "Введите код активации.");
+  }
+
+  const record = await db.query.licenseKeys.findFirst({
+    where: eq(licenseKeys.keyCode, normalized),
+  });
+
+  if (!record) {
+    throw new LicenseError("not_found", "Ключ лицензии не найден. Проверьте раскладку и дефисы.");
+  }
+  if (record.isUsed) {
+    throw new LicenseError("already_used", "Этот ключ лицензии уже активирован.");
+  }
+
+  const kind = institutionKind(record.kind);
+  if (!kind) {
+    throw new LicenseError("not_found", "Ключ лицензии повреждён: неизвестный вид организации.");
+  }
+
+  const claimed = await db
+    .update(licenseKeys)
+    .set({ isUsed: true, usedByUserId: userId, usedAt: new Date() })
+    .where(and(eq(licenseKeys.id, record.id), eq(licenseKeys.isUsed, false)))
+    .returning({ id: licenseKeys.id });
+
+  if (claimed.length === 0) {
+    throw new LicenseError("already_used", "Этот ключ лицензии уже активирован другим запросом.");
+  }
+
+  const tariff = institutionTariff(kind);
+  const ownerName = options.ownerName?.trim();
+  const [org] = await db
+    .insert(organizations)
+    .values({ name: ownerName ? `${ownerName} · ${tariff.name}` : tariff.name })
+    .returning({ id: organizations.id });
+
+  if (!org) {
+    throw new LicenseError("not_found", "Не удалось создать организацию для лицензии.");
+  }
+
+  const validUntil = new Date();
+  validUntil.setMonth(validUntil.getMonth() + Math.max(1, record.months));
+
+  const [license] = await db
+    .insert(orgLicenses)
+    .values({
+      orgId: org.id,
+      kind,
+      plan: record.plan,
+      ownerUserId: userId,
+      totalSeats: record.seats,
+      usedSeats: 0,
+      validUntil,
+    })
+    .returning({ id: orgLicenses.id, totalSeats: orgLicenses.totalSeats });
+
+  if (!license) {
+    throw new LicenseError("not_found", "Лицензия не создана: попробуйте ещё раз.");
+  }
+
+  const quotaPlan = budgetPlanFromLicense(record.plan);
+  await db.update(users).set({ plan: quotaPlan }).where(eq(users.id, userId));
+
+  return {
+    plan: record.plan,
+    quotaPlan,
+    license: {
+      id: license.id,
+      kind,
+      kindName: tariff.name,
+      plan: record.plan,
+      seats: license.totalSeats,
+      seatsLeft: license.totalSeats,
+      validUntil,
+    },
   };
 }
 

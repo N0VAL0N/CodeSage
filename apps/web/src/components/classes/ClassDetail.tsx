@@ -20,6 +20,11 @@ const ACTIONS = [
     hint: "Обзор, студенты, отчёты и настройки в одном месте.",
   },
   {
+    path: "keys",
+    title: "Ключи учеников",
+    hint: "Личные ключи «Имя → Ключ»: ученик вводит код в профиле и попадает в класс.",
+  },
+  {
     path: "reports",
     title: "Отчёты по студентам",
     hint: "Таблица: кто сдал, кто застрял и на каком задании.",
@@ -176,7 +181,7 @@ export function ClassDetail({ classId }: { classId: string }) {
       </section>
 
       {isTeacher ? (
-        <section className="grid gap-3 sm:grid-cols-3">
+        <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {ACTIONS.map((action) => (
             <Link
               key={action.path}

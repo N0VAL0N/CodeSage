@@ -3,11 +3,13 @@ import { describe, expect, it } from 'vitest';
 import {
   CLASS_NAME_MAX,
   INVITE_ALPHABET,
+  KEY_LABEL_MAX,
   generateInviteCode,
   normalizeInviteCode,
   validateClassDescription,
   validateClassName,
   validateInviteCode,
+  validateKeyLabel,
 } from '../logic';
 
 describe('validateClassName', () => {
@@ -59,5 +61,17 @@ describe('invite-код', () => {
 
     expect(below).toBe(INVITE_ALPHABET[0].repeat(4));
     expect(above).toBe(INVITE_ALPHABET[INVITE_ALPHABET.length - 1].repeat(4));
+  });
+});
+
+describe('validateKeyLabel', () => {
+  it('требует имя: пустая строка и один символ отклоняются', () => {
+    expect(validateKeyLabel('   ')).toMatchObject({ ok: false });
+    expect(validateKeyLabel('Я')).toMatchObject({ ok: false });
+  });
+
+  it('схлопывает пробелы и ограничивает длину', () => {
+    expect(validateKeyLabel('  Иванов   Илья ')).toEqual({ ok: true, value: 'Иванов Илья' });
+    expect(validateKeyLabel('a'.repeat(KEY_LABEL_MAX + 1))).toMatchObject({ ok: false });
   });
 });

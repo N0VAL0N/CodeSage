@@ -123,17 +123,48 @@ export const orgLicenses = pgTable("org_licenses", {
    */
   kind: text("kind").default("university").notNull(),
   plan: text("plan").notNull(), // "student_pro", "student_edu"
+  /**
+   * Владелец лицензии — преподаватель, который её купил и активировал ключ
+   * лицензии в профиле. Право вести классы даёт именно владение активной
+   * лицензией (`hasClassLicense` в `src/lib/server/classes.ts`); ученик,
+   * активировавший личное место, права создавать классы не получает.
+   * `null` — лицензия создана админским скриптом без владельца.
+   */
+  ownerUserId: uuid("owner_user_id").references(() => users.id, { onDelete: "set null" }),
   totalSeats: integer("total_seats").notNull(), // Сколько всего мест куплено (например, 100)
   usedSeats: integer("used_seats").default(0).notNull(), // Сколько уже активировано
   validUntil: timestamp("valid_until").notNull(), // Срок действия лицензии
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
-// 8. Активационные ключи (Для раздачи студентам)
+// 7.1 Ключи лицензий («купил → получил ключ → появилось право»)
+// Выдаёт менеджер после оплаты (`scripts/licenses-issue.ts`), вводит покупатель
+// в профиле. Погашение ключа создаёт организацию и лицензию с владельцем.
+export const licenseKeys = pgTable("license_keys", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  keyCode: text("key_code").unique().notNull(), // CODESAGE-LIC-XXXX-XXXX-XXXX
+  /** Вид организации: `teacher` | `university` | `company` (`INSTITUTION_CATALOG`). */
+  kind: text("kind").default("teacher").notNull(),
+  /** Тариф мест: `student_pro`, `pro`, `team`, `tester`, `unlimited` (`budgetPlanFromLicense`). */
+  plan: text("plan").default("student_pro").notNull(),
+  seats: integer("seats").notNull(),
+  /** Срок действия лицензии в месяцах с момента активации ключа. */
+  months: integer("months").default(12).notNull(),
+  isUsed: boolean("is_used").default(false).notNull(),
+  usedByUserId: uuid("used_by_user_id").references(() => users.id),
+  usedAt: timestamp("used_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// 8. Активационные ключи (личные ключи учеников внутри класса)
 export const activationKeys = pgTable("activation_keys", {
   id: uuid("id").primaryKey().defaultRandom(),
   licenseId: uuid("license_id").references(() => orgLicenses.id, { onDelete: "cascade" }).notNull(),
-  keyCode: text("key_code").unique().notNull(), // Сам код (например, CODESAGE-UNI-8F2A-99X)
+  /** Класс, в который попадёт ученик после активации (`null` — админский ключ без класса). */
+  classId: uuid("class_id").references(() => classes.id, { onDelete: "cascade" }),
+  /** Имя ученика, которое видит преподаватель в списке ключей класса. */
+  label: text("label"),
+  keyCode: text("key_code").unique().notNull(), // Сам код (например, CODESAGE-AB12-CD34)
   isUsed: boolean("is_used").default(false).notNull(),
   usedByUserId: uuid("used_by_user_id").references(() => users.id), // Кто активировал
   usedAt: timestamp("used_at"),
@@ -149,6 +180,8 @@ export const usersRelations = relations(users, ({ many, one }) => ({
   memberships: many(classMembers),
   submissions: many(submissions),
   activationKeys: many(activationKeys),
+  licenseKeys: many(licenseKeys),
+  ownedLicenses: many(orgLicenses),
   sessions: many(sessions),
   progress: one(learningProgress, {
     fields: [users.id],
@@ -168,6 +201,7 @@ export const classesRelations = relations(classes, ({ one, many }) => ({
   owner: one(users, { fields: [classes.ownerId], references: [users.id] }),
   members: many(classMembers),
   assignments: many(assignments),
+  keys: many(activationKeys),
 }));
 
 export const classMembersRelations = relations(classMembers, ({ one }) => ({
@@ -194,7 +228,12 @@ export const organizationsRelations = relations(organizations, ({ many }) => ({
 
 export const orgLicensesRelations = relations(orgLicenses, ({ one, many }) => ({
   org: one(organizations, { fields: [orgLicenses.orgId], references: [organizations.id] }),
+  owner: one(users, { fields: [orgLicenses.ownerUserId], references: [users.id] }),
   keys: many(activationKeys),
+}));
+
+export const licenseKeysRelations = relations(licenseKeys, ({ one }) => ({
+  usedBy: one(users, { fields: [licenseKeys.usedByUserId], references: [users.id] }),
 }));
 
 export const activationKeysRelations = relations(activationKeys, ({ one }) => ({
@@ -202,5 +241,6 @@ export const activationKeysRelations = relations(activationKeys, ({ one }) => ({
     fields: [activationKeys.licenseId],
     references: [orgLicenses.id],
   }),
+  class: one(classes, { fields: [activationKeys.classId], references: [classes.id] }),
   usedBy: one(users, { fields: [activationKeys.usedByUserId], references: [users.id] }),
 }));
