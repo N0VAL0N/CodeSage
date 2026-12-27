@@ -363,7 +363,12 @@ npm run dev
   `pnpm --filter @codesage/web run licenses:check` — 0 запрещённых лицензий.
 - **CI:** добавлен `.github/workflows/ci.yml` — тот же набор (`pnpm install --frozen-lockfile` →
   `check-types` → `lint` → `test` → `build` → `licenses:check`) на push в `main`, PR и
-  `workflow_dispatch`. Живым запуском на GitHub workflow ещё не проверялся.
+  `workflow_dispatch`. Первый же запуск вскрыл ошибку конфигурации: `pnpm/action-setup@v4`
+  падал с «Multiple versions of pnpm specified» (`version: 10` в workflow против
+  `packageManager: pnpm@10.0.0` в `package.json`) — ключ `version` убран (коммит `fix(ci)…`),
+  версия берётся из `packageManager`. Ассеты для шагов сборки сеть не требует: `sync-wasm.js`
+  копирует `public/wasm`, `public/esbuild`, `public/monaco` и `.runtime/esbuild-wasm` из
+  `node_modules`.
 - **Новые тесты:** `lib/billing/__tests__/institution.test.ts` (смета по видам организаций, скидки
   за объём, активность лицензии), `lib/core/agent/__tests__/project-rules.test.ts` (отбор файлов
   корня воркспейса, лимиты, вставка третьим system-сообщением без правки `cachePrefix`), обновлён
