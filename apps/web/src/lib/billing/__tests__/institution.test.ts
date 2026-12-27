@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { INSTITUTION_CATALOG, institutionQuote, institutionTariff } from '../catalog';
-import { canCreateClasses, isActiveClassLicense, isClassCreatorKind } from '../institution';
+import { canCreateClasses, isActiveClassLicense, isClassCreatorKind, freeLicenseTemplate } from '../institution';
 
 describe('institutionQuote', () => {
   it('считает итог как места × цену места и держит цену круглой', () => {
@@ -78,5 +78,29 @@ describe('canCreateClasses', () => {
     expect(canCreateClasses('standard', false)).toBe(false);
     expect(canCreateClasses('pro', false)).toBe(false);
     expect(canCreateClasses('team', false)).toBe(false);
+  });
+});
+
+describe('freeLicenseTemplate', () => {
+  it('«Тестировщику» и безлимиту лицензия заводится сама: мест и срока хватает', () => {
+    for (const plan of ['tester', 'unlimited'] as const) {
+      const template = freeLicenseTemplate(plan);
+
+      expect(template, plan).not.toBeNull();
+      expect(template?.kind).toBe('teacher');
+      expect(template?.seats).toBeGreaterThan(0);
+      expect(template?.months).toBeGreaterThan(12);
+    }
+  });
+
+  it('ученикам из свободной лицензии приходит Pro, а не «Тестировщик»', () => {
+    // Иначе флаг из env утекал бы любому, кто ввёл печатный ключ ученика.
+    expect(freeLicenseTemplate('tester')?.plan).toBe('pro');
+  });
+
+  it('платным тарифам без лицензии ничего не выдаётся', () => {
+    for (const plan of ['free', 'standard', 'pro', 'team'] as const) {
+      expect(freeLicenseTemplate(plan), plan).toBeNull();
+    }
   });
 });

@@ -49,3 +49,35 @@ const CLASS_CREATOR_PLANS: readonly BudgetPlan[] = ["tester", "unlimited"];
 export function canCreateClasses(plan: BudgetPlan, hasActiveLicense: boolean): boolean {
   return hasActiveLicense || CLASS_CREATOR_PLANS.includes(plan);
 }
+
+/**
+ * Свободная лицензия для «Тестировщика» и безлимита.
+ *
+ * Эти два тарифа — внутренние (токен из env / allowlist), поэтому покупка им не
+ * нужна: при первом заходе в ключи класса сервер заводит владельцу собственную
+ * лицензию вида «Преподаватель». Мест и срока «на всё» — это полигон, а не
+ * продажа. Ученикам из такой лицензии приходит `pro` (тариф мест), а не
+ * «Тестировщик»: иначе флаг утекал бы любому, кто ввёл печатный ключ.
+ */
+export const FREE_LICENSE_SEATS = 1000;
+export const FREE_LICENSE_MONTHS = 120;
+export const FREE_LICENSE_PLAN = "pro";
+
+export interface FreeLicenseTemplate {
+  kind: InstitutionKind;
+  plan: string;
+  seats: number;
+  months: number;
+}
+
+/** Шаблон лицензии для тарифа без покупки; `null` — тарифу нужна настоящая лицензия. */
+export function freeLicenseTemplate(plan: BudgetPlan): FreeLicenseTemplate | null {
+  if (!canCreateClasses(plan, false)) return null;
+
+  return {
+    kind: "teacher",
+    plan: FREE_LICENSE_PLAN,
+    seats: FREE_LICENSE_SEATS,
+    months: FREE_LICENSE_MONTHS,
+  };
+}

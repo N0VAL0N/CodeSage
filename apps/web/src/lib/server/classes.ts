@@ -16,7 +16,7 @@ import { canCreateClasses, isActiveClassLicense } from '@/lib/billing/institutio
 import { generateKeyCode } from '@/lib/billing/key-code';
 import type { BudgetPlan } from '@/lib/core/agent/budget';
 import { isUniqueViolation } from '@/lib/server/api-errors';
-import { activeOwnedLicense, type OwnedLicenseSummary } from '@/lib/server/licenses';
+import { ensureOwnedLicense, type OwnedLicenseSummary } from '@/lib/server/licenses';
 
 /**
  * Классы: чтение и запись в Postgres.
@@ -341,7 +341,7 @@ export async function listClassKeys(userId: string, classId: string): Promise<Cl
       usedAt: row.usedAt ? row.usedAt.toISOString() : null,
       createdAt: row.createdAt.toISOString(),
     })),
-    license: await activeOwnedLicense(userId),
+    license: await ensureOwnedLicense(userId),
   };
 }
 
@@ -355,7 +355,9 @@ export async function listClassKeys(userId: string, classId: string): Promise<Cl
  * будет `no_seats`.
  *
  * Код генерируется на сервере: клиент не выбирает ни код, ни лицензию, ни класс —
- * только имя. Три попытки на коллизию — как у кода приглашения.
+ * только имя. Три попытки на коллизию — как у кода приглашения. Лицензию даёт
+ * `ensureOwnedLicense`: у «Тестировщика» и безлимита она заводится сама, поэтому
+ * флаг из env ничего не блокирует.
  */
 export async function createClassKey(
   user: { id: string; plan: BudgetPlan },
@@ -375,7 +377,7 @@ export async function createClassKey(
     );
   }
 
-  const license = await activeOwnedLicense(user.id);
+  const license = await ensureOwnedLicense(user.id);
   if (!license) {
     throw new ClassError(
       'license_required',

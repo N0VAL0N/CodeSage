@@ -1,9 +1,10 @@
 import { count, desc, eq, inArray } from "drizzle-orm";
 
 import { getDb } from "@/db";
-import { activationKeys, orgLicenses } from "@/db/schema";
+import { activationKeys, orgLicenses, organizations, users } from "@/db/schema";
 import { institutionKind, institutionTariff, type InstitutionKind } from "@/lib/billing/catalog";
-import { isActiveClassLicense } from "@/lib/billing/institution";
+import { freeLicenseTemplate, isActiveClassLicense } from "@/lib/billing/institution";
+import { budgetPlanFromDb, planLabel } from "@/lib/billing/plan";
 
 /**
  * Лицензии, которыми владеет пользователь.
@@ -87,4 +88,51 @@ export async function listOwnedLicenses(userId: string): Promise<OwnedLicenseSum
 export async function activeOwnedLicense(userId: string): Promise<OwnedLicenseSummary | null> {
   const licenses = await listOwnedLicenses(userId);
   return licenses.find((license) => license.active) ?? null;
+}
+
+/**
+ * Активная лицензия для работы с ключами класса.
+ *
+ * «Тестировщик» и безлимит получают полную свободу без покупки: если у них
+ * лицензии ещё нет, сервер заводит её сам по шаблону `freeLicenseTemplate`
+ * (вид «Преподаватель», 1000 мест, 10 лет). Так флаг из env не превращается в
+ * «сначала купи ключ, потом тестируй». Остальным тарифам возвращаем `null` —
+ * им нужна настоящая лицензия из профиля.
+ *
+ * Параллельные запросы могут создать две лицензии: это внутренний тариф, гонка
+ * безвредна (места общие, ключи всё равно привязаны к классу), а лишний запрос
+ * в БД хуже, чем лишняя строка.
+ */
+export async function ensureOwnedLicense(userId: string): Promise<OwnedLicenseSummary | null> {
+  const active = await activeOwnedLicense(userId);
+  if (active) return active;
+
+  const db = getDb();
+  const [user] = await db.select({ plan: users.plan }).from(users).where(eq(users.id, userId)).limit(1);
+  if (!user) return null;
+
+  const plan = budgetPlanFromDb(user.plan);
+  const template = freeLicenseTemplate(plan);
+  if (!template) return null;
+
+  const [org] = await db
+    .insert(organizations)
+    .values({ name: `${institutionTariff(template.kind).name} · ${planLabel(plan)}` })
+    .returning({ id: organizations.id });
+  if (!org) return null;
+
+  const validUntil = new Date();
+  validUntil.setMonth(validUntil.getMonth() + template.months);
+
+  await db.insert(orgLicenses).values({
+    orgId: org.id,
+    kind: template.kind,
+    plan: template.plan,
+    ownerUserId: userId,
+    totalSeats: template.seats,
+    usedSeats: 0,
+    validUntil,
+  });
+
+  return activeOwnedLicense(userId);
 }
