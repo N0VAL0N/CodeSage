@@ -4,11 +4,13 @@
 > **Не вставляйте сюда секреты:** `DEEPSEEK_API_KEY`, `DATABASE_URL`, токены Redis, пароли, cookies и git PAT. Если секрет всё же попал в текст — замените его на `<redacted>`.
 > Для скриншотов и логов добавьте ссылки на файлы или вставьте текст в блоки ниже.
 >
-> Актуальный автоматический гейт (26.12.2026): `check-types`, `lint`, `test` — **97 файлов / 722 теста**,
-> `build` — зелёный (см. §16, §17, §18). Ручная проверка ниже — исторический снимок на `2103f81`
+> Актуальный автоматический гейт (27.12.2026): `check-types`, `lint`, `test` — **99 файлов / 735 тестов**,
+> `build` — зелёный (см. §16, §17, §18), тот же набор плюс `licenses:check` идёт в GitHub Actions
+> (`.github/workflows/ci.yml`). Ручная проверка ниже — исторический снимок на `2103f81`
 > (13.12.2026); после неё продукт заметно изменился (см. `story.md`), поэтому перед релизом нужен
 > новый ручной прогон: тема лендинга, тарифы в профиле, генератор задач и практика, статусы сдач,
-> бот поддержки, активация токена тестировщика.
+> бот поддержки, активация токена тестировщика, лицензии организаций и создание класса с ключом,
+> правила проекта в контексте агента (`AGENTS.md`/`HARDCODE.md`/`.codesage/rules.md`).
 
 ## 0. Сводка
 
@@ -353,3 +355,23 @@ npm run dev
 - **Осталось руками:** `corepack enable pnpm` → `pnpm install` (создаст `pnpm-lock.yaml`) →
   `git rm package-lock.json` → коммит; в Vercel — Root Directory `apps/web`, Node 22.x, переменные
   окружения для Production и Preview; затем ручная проверка после выкладки (см. §18).
+
+## 20. Автоматический прогон 27.12.2026 — правила проекта, лицензии организаций, CI
+
+- **Гейт из корня (`turbo`):** `pnpm check-types` — зелёный (`@codesage/web` и `@codesage/content`);
+  `pnpm lint` — зелёный; `pnpm test` — **99 файлов / 735 тестов**; `pnpm build` — зелёный;
+  `pnpm --filter @codesage/web run licenses:check` — 0 запрещённых лицензий.
+- **CI:** добавлен `.github/workflows/ci.yml` — тот же набор (`pnpm install --frozen-lockfile` →
+  `check-types` → `lint` → `test` → `build` → `licenses:check`) на push в `main`, PR и
+  `workflow_dispatch`. Живым запуском на GitHub workflow ещё не проверялся.
+- **Новые тесты:** `lib/billing/__tests__/institution.test.ts` (смета по видам организаций, скидки
+  за объём, активность лицензии), `lib/core/agent/__tests__/project-rules.test.ts` (отбор файлов
+  корня воркспейса, лимиты, вставка третьим system-сообщением без правки `cachePrefix`), обновлён
+  `support/knowledge.test.ts` (тема организаций).
+- **Что изменилось:** лендинг переехал в `apps/web/src/landing/`; knip-чистка руками; в режиме
+  задания квота не списывается (`assignmentId` в `/api/mentor/chat`); лицензии организаций
+  (`org_licenses.kind`, `403 license_required` при создании класса); правила проекта в
+  динамическом контексте агента; каркас десктопа `apps/desktop/` (Tauri 2, не собирался).
+- **Осталось руками:** `pnpm --filter @codesage/web run db:push` (колонка `org_licenses.kind`),
+  выпуск ключа преподавателя (`keys:generate "Имя" 1 pro teacher`) и проверка создания класса с
+  ним: `/profile` → активация → `/classes` → «Создать класс».

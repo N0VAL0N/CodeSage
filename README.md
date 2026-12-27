@@ -39,6 +39,10 @@
   а не `if` в роуте: свой набор инструментов и своя инструкция. Список инструментов фильтрует
   сервер, клиентский контур — не более чем запрос. В `learn_with_teacher` и режиме задания
   доступен только наставник: агент отключён и в UI, и на его API.
+- **Правила проекта.** Если в открытой папке лежат `AGENTS.md`, `HARDCODE.md` или
+  `.codesage/rules.md`, агент получает их в контекст до первой правки — третьим system-сообщением
+  после инструкции контура, поэтому кэш-префикс не меняется. Читает файлы клиент из песочницы,
+  пути и размер проверяет сервер (`apps/web/src/lib/core/agent/project-rules.ts`).
 - **Воркспейс: полный или минималистичный.** `/settings` хранит выбор в `localStorage`
   (`workspace-mode`). Минималистичный `MinimalWorkspace` — одно поле задачи с вложениями и
   переключателем «Агент / Наставник»; кнопка «Редактор» открывает слева редактор с файлами и
@@ -61,7 +65,9 @@
   преподаватель создаёт класс и раздаёт код (страница класса: роль, участники, копирование кода,
   дашборд/отчёты/конструктор, статусы сдач цветными плашками), студент входит по коду. Ключ вуза
   активируется из аккаунта и поднимает тариф квоты. Classroom закрыт по блоку 25: история
-  попыток в отчёте, сигналы анти-чита (время, вставки, копирования), экспорт CSV/JSON.
+  попыток в отчёте, сигналы анти-чита (время, вставки, копирования), экспорт CSV/JSON. Сам класс
+  создаёт только владелец активной **лицензии организации** («Преподаватель», «ВУЗ», «Компания»):
+  смета и цены — в `/profile#plans`, иначе `403 license_required`.
 - **Тарифы внутри аккаунта.** `/profile#plans` показывает текущий тариф, все планы с ценами и
   квотами из `catalog.ts`, недельную и месячную ёмкость и докупку +2M за 299 ₽ — без перехода
   на маркетинговый лендинг. «Тарифы и квоты» в сайдбаре ведут туда же. Там же блок активации:
@@ -160,15 +166,17 @@ pnpm dev                                   # http://localhost:3000 (turbo → @c
 |---|---|
 | `pnpm dev` / `pnpm build` / `pnpm lint` / `pnpm test` / `pnpm check-types` | корень: `turbo run …` по воркспейсам (`apps/web`, `packages/content`) |
 | `pnpm --filter @codesage/web run start` | прод-запуск Next.js после сборки (wasm синхронизируется в `dev`/`build` и `postinstall`) |
-| `pnpm --filter @codesage/web test` / `… run test:watch` | Vitest: сейчас **97 файлов / 722 теста** |
+| `pnpm --filter @codesage/web test` / `… run test:watch` | Vitest: сейчас **99 файлов / 735 тестов** |
 | `pnpm --filter @codesage/web run licenses:check` | аудит лицензий по установленным `node_modules` (коммерческая совместимость) |
 | `pnpm --filter @codesage/web run test:cache` | проверка кэш-префиксов промптов |
 | `pnpm --filter @codesage/web run db:push` / `… db:studio` | миграции и студия Drizzle (читают `apps/web/.env.local`) |
-| `pnpm --filter @codesage/web run keys:generate "<ВУЗ>" <мест> [plan]` | генерация лицензионных ключей (`student_pro` → Standard, `pro` → Pro, `team` → Team, `tester` → «Тестировщик»; старые `generator`-алиасы дают Team) |
+| `pnpm --filter @codesage/web run keys:generate "<ВУЗ>" <мест> [plan] [kind]` | генерация лицензионных ключей: `plan` — `student_pro` → Standard, `pro` → Pro, `team` → Team, `tester` → «Тестировщик» (старые `generator`-алиасы дают Team); `kind` — вид организации `teacher` \| `university` \| `company` (по умолчанию `university`), право создавать классы |
 
 Гейт перед любым коммитом из корня: `pnpm check-types` → `pnpm lint` → `pnpm test` → `pnpm build`
 (то же по отдельности в `apps/web`: `npm run check-types` → `npm run lint` → `npm test` → `npm run build`,
-и `npm run check-types` в `packages/content`).
+и `npm run check-types` в `packages/content`). Тот же набор плюс `licenses:check` гоняет GitHub
+Actions (`.github/workflows/ci.yml`) на push в `main`, на PR и вручную — Vercel собирает прод, но
+тесты не запускает.
 
 ## Как устроено
 
@@ -206,6 +214,12 @@ pnpm dev                                   # http://localhost:3000 (turbo → @c
   недоступно, каталоги создаются через `VirtualFileSystem.writeFile`.
 - **БД — ленивый клиент** (`getDb()`), драйвер `neon-http` без интерактивных транзакций:
   многошаговые записи через `db.batch` или условный `UPDATE`.
+- **Правила проекта — в динамической части контекста**: `AGENTS.md`, `HARDCODE.md`,
+  `.codesage/rules.md` вставляются третьим system-сообщением (`injectProjectRules`), кэш-префикс
+  не меняется.
+- **Классы — по лицензии организации**: `createClass` проверяет `hasClassLicense`
+  (`org_licenses.kind` = `teacher` | `university` | `company`) и отвечает `403 license_required`;
+  `users.plan` остаётся личным тарифом.
 
 ## Структура
 
@@ -215,8 +229,8 @@ apps/web/package.json                 зависимости и app-скрипт
 apps/web/next.config.ts, tsconfig.json, eslint.config.mjs, vitest.config.mts, drizzle.config.ts
 apps/web/scripts                      sync-wasm.js, patch-almostnode.js, generate-keys.ts, check-licenses.mjs
 apps/web/public                       статика; wasm/monaco/esbuild генерируются и не коммитятся
-apps/web/src/app/(marketing)          лендинг, /how-it-works, /security, /pricing, /business
-apps/web/src/app/landing              дополнительный лендинг (landing-v2) со своей тёмной/светлой палитрой
+apps/web/src/landing                  лендинг: pages/classic|v2, components/classic|v2|chrome, content.ts,
+                             style-switch.ts, README; в app/(marketing) и app/landing — однострочные реэкспорты
 apps/web/src/app/(app)                /home (аккаунт и классы), /project, /tasks[/generated/[id]/solve],
                              /support (бот поддержки), /classes/[id][/dashboard][/assignments][/reports],
                              /profile (аккаунт, тарифы, ключ), /settings; /app → редирект на /home
@@ -230,7 +244,10 @@ apps/web/src/lib/ide                  движок: memfs, esbuild-wasm, инс�
 apps/web/src/lib/server               KV, rate limit, квота, сессии, пароли, классы и задания (только сервер)
 apps/web/src/lib/support              база знаний бота поддержки и разбор истории (чистые функции)
 apps/web/src/lib/client               состояние редактора, применение патчей, сессии агента, прогресс и тема
-apps/web/src/db, apps/web/src/lib/billing  схема Drizzle (аккаунты, сессии, классы, задания, лицензии) и ключи
+apps/web/src/db, apps/web/src/lib/billing  схема Drizzle (аккаунты, сессии, классы, задания, лицензии) и ключи,
+                             каталог тарифов и лицензий организаций (INSTITUTION_CATALOG)
+apps/desktop                          каркас десктопной оболочки (Tauri 2, src-tauri/ + README); не собирался
+.github/workflows/ci.yml, .codesage/rules.md  гейт в GitHub Actions и правила проекта для агента
 packages/content/src/curriculum       учебный маршрут (юниты × шаги) для плана наставника
 packages/content/src/tasks            справочники задач (категории, важность, XP) и типы
 packages/content/src/tutor/hints.ts   уровни подсказок 1–5

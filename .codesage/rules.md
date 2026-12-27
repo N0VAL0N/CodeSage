@@ -24,11 +24,16 @@
 - Схема БД (`apps/web/src/db/schema.ts`) меняется вместе с `db:push`.
 - Лендинг живёт в `apps/web/src/landing/`, `app/` — только маршруты; `landing/`
   не импортирует `lib/ide`, `components/project`, `lib/server`.
+- Класс создаёт только владелец активной лицензии организации (`hasClassLicense`),
+  `users.plan` — личный тариф; новый вид организации — в `INSTITUTION_CATALOG`.
+- Правила проекта (`AGENTS.md`, `HARDCODE.md`, этот файл) — третье system-сообщение
+  после инструкции контура; `cachePrefix` они не трогают.
 
 ## Как проверять
 
 Локально и в CI один и тот же гейт (из корня): `pnpm check-types` → `pnpm lint` →
-`pnpm test` → `pnpm build`, плюс `pnpm --filter @codesage/content run check-types`.
+`pnpm test` → `pnpm build` (`turbo run …` покрывает и `apps/web`, и `packages/content`),
+в CI к нему добавлен `licenses:check` — файл `.github/workflows/ci.yml`.
 
 В браузерной песочнице CodeSage доступен только `esbuild-wasm`: он собирает
 предпросмотр, но не запускает `tsc` и `vitest`. Полный прогон гейта — это CI

@@ -3,6 +3,42 @@
 > Хронология релизов и блоков: что сделано и когда. README держит только актуальное
 > описание продукта и правила запуска, здесь — журнал от первого дня до сегодня.
 
+### 27.12.2026 — правила проекта в контексте, лицензии организаций, CI и каркас десктопа
+
+Гейт: `check-types` + `lint` + `test` (**99 файлов / 735 тестов**) + `build` из корня (`turbo`) +
+`licenses:check`; тот же набор заведён в GitHub Actions.
+
+- **Лендинг вынесен в `apps/web/src/landing/`.** `pages/classic|v2`, `components/classic|v2|chrome`,
+  `content.ts`, `style-switch.ts` и `README.md`; в `app/` остались однострочные реэкспорты страниц
+  и два `layout` — маршруты, вёрстка и палитра `--lp-*` не менялись. Граница: `landing/` не
+  импортирует `@/lib/ide/*`, `@/components/project/*`, `@/lib/server/*`.
+- **Knip-чистка руками (без установки knip).** Удалены мёртвые баррели, `AssignmentsPanel`,
+  `TeacherAssistant`, `use-media-query` и зависимость `@vscode/tree-sitter-wasm`; с 64 констант снят
+  лишний `export`, удалены 14 неиспользуемых функций и мёртвые типы в `types/agent.ts`; дубли
+  `BRIDGE_ACTIONS` и `SNAPSHOT_MAX_NODES` убраны (реальный лимит узлов — `MAX_NODES` в
+  `preview-script.ts`).
+- **Квота в режиме задания.** `/api/mentor/chat` принимает `assignmentId`, проверяет членство до
+  вызова модели и не читает/не списывает недельную квоту (`budget: null`); в UI плашка квоты и
+  строка usage скрыты. Скроллбар — утилита `.scroll-slim` в `globals.css` (токены темы) в чате и
+  прокрутках минималистичного воркспейса.
+- **Лицензии организаций.** `INSTITUTION_CATALOG` + `institutionQuote(kind, seats)`: «Преподаватель»
+  990 ₽/место (от 1), «ВУЗ» 490 ₽/место (от 30), «Компания» 790 ₽/место (от 5), скидка за объём
+  10/20/30/40% с 20/50/100/200 мест. `org_licenses.kind` + `hasClassLicense` в `createClass`
+  (`403 license_required`), карточки организаций в `PlanPanel`, тема `institutions` в базе
+  поддержки, пятый аргумент `keys:generate`. Для существующей БД нужен `db:push` колонки `kind`.
+- **Правила проекта — в динамическом контексте.** Клиент читает из песочницы `AGENTS.md`,
+  `HARDCODE.md` и `.codesage/rules.md` (`src/lib/client/project-rules.ts`), сервер проверяет пути
+  (`sanitizeProjectRules`) и вставляет блок **третьим** system-сообщением после инструкции контура
+  (`injectProjectRules`): `cachePrefix` не тронут. В `buildSystemInstruction` добавлена одна
+  статическая строка — отдельным коммитом. В корне появился `.codesage/rules.md` — чек-лист агента
+  в этом репозитории.
+- **CI и десктоп.** `.github/workflows/ci.yml`: `pnpm install --frozen-lockfile` → `check-types` →
+  `lint` → `test` → `build` → `licenses:check` на push в `main`, PR и вручную. Каркас десктопной
+  оболочки — `apps/desktop/` (Tauri 2: `src-tauri/` + `README.md` с честным списком недоделок): он
+  **не собирался** и в `pnpm build` не входит; задача оболочки — дать агенту полный доступ к диску
+  и настоящий гейт вместо одного `esbuild-wasm` в браузере.
+
+### 26.12.2026 — готовность к Vercel после переезда в монорепо
 ### 26.12.2026 — готовность к Vercel после переезда в монорепо
 
 Гейт: `tsc` + `lint` + `test` (97 файлов / 722 теста) + `build` (чистая сборка без

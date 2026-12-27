@@ -56,16 +56,20 @@ apps/web/                                        приложение Next.js (@
   next.config.ts, tsconfig.json, eslint.config.mjs, vitest.config.mts, drizzle.config.ts
   scripts/                                       sync-wasm.js, patch-almostnode.js, generate-keys.ts, check-licenses.mjs
   public/                                        статика; wasm/, esbuild/, monaco/ генерируются и не коммитятся
-  src/app/                                       App Router: (marketing), (app), (auth), landing, api
+  src/app/                                       App Router: (app), (auth), api + реэкспорты страниц лендинга
   src/components/                                UI: workspace, project, chat, app, classes, ui
   src/hooks/                                     use-agent-chat, use-mentor-chat, use-ide-engine, use-plan, ...
   src/lib/core/                                  агент, контуры, контекст, план, диффы, маскер, парсер, LLM
   src/lib/ide/                                   memfs, компилятор, инструменты, граф, git, предпросмотр, DOM-мост
   src/lib/server/                                KV, квота, rate limit, сессии, пароли, классы, задания, скрытые тесты
   src/lib/client/                                состояние UI: редактор, патчи, чат, прогресс, тема, проекты
-  src/lib/billing, src/lib/classes,              тарифы и лицензии, логика заданий и отчётов,
-  src/lib/support, src/lib/sandbox, landing-v2   база знаний поддержки, браузерный раннер тестов
+  src/lib/billing, src/lib/classes,              тарифы и лицензии (в т.ч. организаций), логика заданий и отчётов,
+  src/lib/support, src/lib/sandbox               база знаний поддержки, браузерный раннер тестов
+  src/landing/                                   лендинг: pages/classic|v2, components/classic|v2|chrome,
+                                                 content.ts, style-switch.ts (в app/ — однострочные реэкспорты)
   src/db/                                        схема Drizzle + ленивый клиент (neon-http)
+apps/desktop/                                    каркас десктопной оболочки (Tauri 2, не собирался)
+.github/workflows/ci.yml, .codesage/rules.md     гейт в CI и правила проекта для агента
 packages/content/                                пакет @codesage/content
   src/curriculum/{types,units,index}.ts          маршрут «Отладка JavaScript в чужом проекте»: юниты × шаги
   src/tasks/{types,index}.ts                     справочники задач (категории, важность, TASK_XP) и типы
@@ -108,8 +112,16 @@ packages/content/                                пакет @codesage/content
 сервер: isContourId(contour) → getProfile(contour) → filterTools(TOOLS, profile)
         buildSystemInstruction(profile, { autonomous })  — второй system-месседж
         enforceSystemMessages(...)                        — клиентские system-сообщения заменяются
+        injectProjectRules(...)                           — AGENTS.md/HARDCODE.md/.codesage/rules.md
+                                                            третьим system-сообщением, cachePrefix не тронут
         isAgentAvailable(...) → иначе 403 tutor_only
 ```
+
+- **Правила проекта** (`src/lib/core/agent/project-rules.ts`): клиент читает из песочницы
+  `AGENTS.md`, `HARDCODE.md` и `.codesage/rules.md` (`src/lib/client/project-rules.ts`) и отдаёт их
+  в теле запроса, сервер отбирает только корень воркспейса и режет по лимитам
+  (`MAX_RULE_FILE_CHARS = 6 000`, `MAX_RULES_TOTAL_CHARS = 12 000`). Блок живёт в динамической
+  части контекста, рядом с фактами памяти аккаунта.
 
 - Профили — данные в `src/lib/core/profiles/registry.ts`; короткая метка `label` в промпт не входит
   и кэш-префикс не меняет.
@@ -417,6 +429,13 @@ assignments { title, description, starterFiles[], hiddenTests[], stack, allowCre
 | Безлимит | `unlimited` | 1B (потолок) | внутренний список `CODESAGE_UNLIMITED_USERS` |
 
 - Цены: Standard 690 ₽/мес, Pro 1990 ₽/мес, Team 6990 ₽/мес; докупка +2M за 299 ₽.
+- **Лицензии организаций** (`INSTITUTION_CATALOG` + `institutionQuote(kind, seats)` в `catalog.ts`):
+  «Преподаватель» 990 ₽/место (от 1), «ВУЗ» 490 ₽/место (от 30), «Компания» 790 ₽/место (от 5);
+  скидка за объём 10/20/30/40% с 20/50/100/200 мест. `org_licenses.kind`
+  (`teacher` | `university` | `company`) + активная лицензия даёт право создавать классы
+  (`hasClassLicense` в `src/lib/server/classes.ts` → `403 license_required`), а `users.plan`
+  остаётся личным тарифом. Карточки и смета — в `PlanPanel` (`/profile#plans`), ключи —
+  `keys:generate "<имя>" <мест> [plan] [kind]`.
 - **Активация** (`POST /api/billing/activate`, нужна сессия/`CODESAGE_DEV_USER_ID`): сначала
   проверяется токен тестировщика из `CODESAGE_TESTER_TOKENS` (`isTesterToken`: список через запятую,
   без регистра и пробелов; совпадение → `users.plan='tester'`, не одноразовый, без срока), затем
@@ -438,7 +457,7 @@ users ─┬─1:1─ learning_progress (xp, completed_keys JSON, streak_days, l
        ├─1:N─ class_members (role: teacher|student) ──N:1─ classes (invite_code, owner_id)
        ├─1:N─ submissions ──N:1─ assignments (starter_files, hidden_tests, stack, allow_*)
        └─1:N─ activation_keys (is_used, used_by_user_id, used_at)
-organizations ─1:N─ org_licenses (plan, total_seats, used_seats, valid_until) ─1:N─ activation_keys
+organizations ─1:N─ org_licenses (kind, plan, total_seats, used_seats, valid_until) ─1:N─ activation_keys
 ```
 
 - `submissions` уникален по `(assignment_id, student_id)`; `report` — JSON с планом, запросами,
@@ -465,7 +484,7 @@ organizations ─1:N─ org_licenses (plan, total_seats, used_seats, valid_until
 
 | Путь | Что |
 |---|---|
-| `/`, `/how-it-works`, `/security`, `/pricing`, `/business` | основной лендинг; `/landing` (+ `/landing/*`) — вариант landing-v2 со своим `StyleSwitch` |
+| `/`, `/how-it-works`, `/security`, `/pricing`, `/business` | основной лендинг (`src/landing/pages/classic`); `/landing` (+ `/landing/*`) — вариант v2 со своим `StyleSwitch` |
 | `/home` | главный экран: проекты на устройстве, классы, аккаунт, XP/стрик, тариф |
 | `/projects`, `/project/new` | список проектов и импорт/создание с нуля |
 | `/project` | воркспейс: полный (3 панели) или минималистичный (`MinimalWorkspace`) |
@@ -507,19 +526,23 @@ organizations ─1:N─ org_licenses (plan, total_seats, used_seats, valid_until
 6. Сдача идемпотентна (unique `assignment_id + student_id`), скрытые тесты идут до записи, отчёт — только teacher.
 7. Контент — данные: расширения форматов, задачи, маршрут и подсказки живут в реестрах/пакете, а не в `if` по коду.
 8. Новый хардкод — именованная константа + строка в `HARDCODE.md`; что должно меняться без выкладки — env.
+9. Правила проекта (`AGENTS.md`, `HARDCODE.md`, `.codesage/rules.md`) — третье system-сообщение, а не часть `cachePrefix`; пути валидирует сервер.
+10. Создавать классы может только владелец активной лицензии организации (`org_licenses.kind`); `users.plan` — личный тариф.
 
 Полные правила с «граблями» — в [`AGENTS.md`](./AGENTS.md).
 
 ## 15. Тесты и гейт
 
-- Vitest: **97 файлов / 722 теста** (`pnpm test` из корня или `cd apps/web && npm test`).
+- Vitest: **99 файлов / 735 тестов** (`pnpm test` из корня или `cd apps/web && npm test`).
   Покрыты чистые слои: агент (runner, tool-runner, patches, action-guard, loop-guard, history,
-  tool-args, tool-call-stream), план и прогресс, форматы и парсер, маскер, диффы, IDE (compiler,
-  graph, symbols, browser plan/run/snapshot, persistence, git-engine, zip/folder), billing/plan,
-  классы (assignment-logic, dashboard, hidden-tests, test-results, anti-cheat), server (kv,
-  rate-limit, token-budget, chat-store, password), support/knowledge.
+  tool-args, tool-call-stream, project-rules), план и прогресс, форматы и парсер, маскер, диффы,
+  IDE (compiler, graph, symbols, browser plan/run/snapshot, persistence, git-engine, zip/folder),
+  billing/plan и инстанции-лицензии (`institution`), классы (assignment-logic, dashboard,
+  hidden-tests, test-results, anti-cheat), server (kv, rate-limit, token-budget, chat-store,
+  password), support/knowledge, landing/style-switch.
 - Гейт перед коммитом: `pnpm check-types` → `pnpm lint` → `pnpm test` → `pnpm build`;
-  отдельно `pnpm --filter @codesage/web run licenses:check` (лицензии по `node_modules`).
+  отдельно `pnpm --filter @codesage/web run licenses:check` (лицензии по `node_modules`). В CI
+  (`.github/workflows/ci.yml`) этот же набор идёт на push в `main`, PR и вручную.
 - Тест кэш-префиксов: `pnpm --filter @codesage/web run test:cache`; оценка стоимости агента:
   `pnpm --filter @codesage/web run cost:agent`.
 
