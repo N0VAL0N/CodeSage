@@ -5,8 +5,10 @@ import {
   MAX_PUSH_FILES,
   isPushablePath,
   isValidGithubToken,
+  isWorkflowFilePath,
   measurePush,
   normalizeBranch,
+  normalizeRepoName,
   parseRepoRef,
   pushLimitError,
   sanitizePushFiles,
@@ -51,6 +53,34 @@ describe("normalizeBranch", () => {
     expect(normalizeBranch("branch.lock")).toBeNull();
     expect(normalizeBranch("имя")).toBeNull();
     expect(normalizeBranch("с пробелом")).toBeNull();
+  });
+});
+
+describe("normalizeRepoName", () => {
+  it("принимает имя репозитория и снимает .git на конце", () => {
+    expect(normalizeRepoName("my-tg-bot")).toBe("my-tg-bot");
+    expect(normalizeRepoName("  code_sage.v2  ")).toBe("code_sage.v2");
+    expect(normalizeRepoName("repo.git")).toBe("repo");
+  });
+
+  it("не пропускает пустое имя, пробелы, кириллицу и слишком длинное", () => {
+    expect(normalizeRepoName("")).toBeNull();
+    expect(normalizeRepoName("   ")).toBeNull();
+    expect(normalizeRepoName("мой-бот")).toBeNull();
+    expect(normalizeRepoName("with space")).toBeNull();
+    expect(normalizeRepoName("a".repeat(101))).toBeNull();
+    expect(normalizeRepoName("-leading")).toBeNull();
+  });
+});
+
+describe("isWorkflowFilePath", () => {
+  it("видит только .github/workflows/*.yml — без них push не требует scope workflow", () => {
+    expect(isWorkflowFilePath(".github/workflows/ci.yml")).toBe(true);
+    expect(isWorkflowFilePath(".github/workflows/android.yaml")).toBe(true);
+    expect(isWorkflowFilePath("src/workflows/ci.yml")).toBe(false);
+    expect(isWorkflowFilePath(".github/dependabot.yml")).toBe(false);
+    expect(isWorkflowFilePath(".github/workflows/nested/ci.yml")).toBe(false);
+    expect(isWorkflowFilePath("")).toBe(false);
   });
 });
 

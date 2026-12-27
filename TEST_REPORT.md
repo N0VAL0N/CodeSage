@@ -4,8 +4,8 @@
 > **Не вставляйте сюда секреты:** `DEEPSEEK_API_KEY`, `DATABASE_URL`, токены Redis, пароли, cookies и git PAT. Если секрет всё же попал в текст — замените его на `<redacted>`.
 > Для скриншотов и логов добавьте ссылки на файлы или вставьте текст в блоки ниже.
 >
-> Актуальный автоматический гейт (27.12.2026): `check-types`, `lint`, `test` — **103 файла / 784 теста**,
-> `build` — зелёный (см. §21, §22, §23), тот же набор плюс `licenses:check` идёт в GitHub Actions
+> Актуальный автоматический гейт (27.12.2026): `check-types`, `lint`, `test` — **104 файла / 811 тестов**,
+> `build` — зелёный (см. §21, §22, §23, §24), тот же набор плюс `licenses:check` идёт в GitHub Actions
 > (`.github/workflows/ci.yml`). Ручная проверка ниже — исторический снимок на `2103f81`
 > (13.12.2026); после неё продукт заметно изменился (см. `story.md`), поэтому перед релизом нужен
 > новый ручной прогон: тема лендинга, тарифы в профиле, генератор задач и практика, статусы сдач,
@@ -488,3 +488,31 @@ npm run dev
 - **Руками (осталось на пользователе):** вставить PAT в панели «GitHub» и сделать push в тестовый
   репозиторий; проверить сборку APK во вкладке Actions; повторно ввести ключ
   `CODESAGE-LIC-Y6KY-FE4U-CYYZ` на проде после деплоя `85334c6`.
+
+## 24. Автоматический прогон 27.12.2026 — GitHub OAuth, репозиторий, Pages, артефакт в чате
+
+- **Гейт:** `check-types` — зелёный; `lint` — зелёный; `test` — **104 файла / 811 тестов**;
+  `build` — зелёный; grep по `apps/web/.next/static/**/*.js` на `api.github.com`,
+  `codesage:github:` и `GITHUB_OAUTH_CLIENT_SECRET` — 0 совпадений (единственное `ghp_…` — это
+  подсказка в поле ввода токена).
+- **OAuth** (`lib/server/github-oauth.ts`, `app/api/github/oauth/{start,callback}/route.ts`):
+  `state` в HttpOnly-cookie, обмен кода на токен (`repo workflow`), токен уходит в то же KV
+  (`connectGithub(..., { source: "oauth", scopes })`). В статусе подключения появились `oauth`
+  (настроен ли OAuth App) и `auth` (`pat`/`oauth`). Неудачный вход оставляет cookie с текстом
+  ошибки — панель показывает его один раз.
+- **Роуты публикации:** `GET/POST /api/github/repos`, `POST /api/github/pages`,
+  `GET /api/github/runs`, `GET /api/github/artifact` (стрим zip, `Content-Disposition`).
+  Все под `GITHUB_RATE_LIMIT` (20/мин) и сессией; POST — ещё и `isSameOrigin`.
+- **Push:** пустой репозиторий (`409 Git Repository is empty`) трактуется как «ветки ещё нет»;
+  `.github/workflows/*.yml` без scope `workflow` (`x-oauth-scopes`) отклоняются до запросов с кодом
+  `workflow_scope`, тот же код даёт отказ GitHub с «workflow» в `message`.
+- **Инструменты агента:** `github_create_repo`, `github_push`, `github_enable_pages`,
+  `github_check_build` — только `dev_solo`, исполняются клиентом через `lib/client/github.ts`;
+  публикация спрашивает подтверждение всегда (`PUBLISH_TOOLS`), `github_check_build` — read-only.
+- **Тесты:** `lib/server/__tests__/github-oauth.test.ts` (10), `github.test.ts` +11,
+  `repo.test.ts` +3, `profiles.test.ts` +2, `agent-settings.test.ts` +1; мок `fetch` в
+  `github.test.ts` теперь отдаёт настоящий `Response` (заголовок `x-oauth-scopes` и тело архива).
+- **Руками (осталось на пользователе):** зарегистрировать GitHub OAuth App с redirect URI
+  `<домен>/api/github/oauth/callback` и задать `GITHUB_OAUTH_CLIENT_ID/SECRET`; на проде проверить:
+  вход кнопкой → «Создать» репозиторий → Push → «Включить Pages» (шаблон мини-приложения) →
+  «Проверить сборку» → ссылка на `app-debug-apk` скачивается zip-ом и открывается в чате.

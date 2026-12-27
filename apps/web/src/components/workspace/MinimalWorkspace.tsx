@@ -14,6 +14,7 @@ import { Code2, GitBranch, Home as HomeIcon, ListChecks, Sparkles, Zap } from "l
 
 import { ChatMessages, type ChatItem } from "@/components/chat/ChatMessages";
 import { DiffCard } from "@/components/project/DiffCard";
+import { GithubPanel } from "@/components/project/GithubPanel";
 import { ToolApprovalList } from "@/components/project/ToolApprovalList";
 import { MinimalComposer } from "@/components/workspace/MinimalComposer";
 import { MinimalEditorDock } from "@/components/workspace/MinimalEditorDock";
@@ -281,6 +282,10 @@ export function MinimalWorkspace({
     run,
     buildPreview,
     refreshGit,
+    readFile,
+    writeFile,
+    deleteFile,
+    autoCheckpoint,
     openFolder,
     saveFolder,
     exportZip,
@@ -825,7 +830,19 @@ export function MinimalWorkspace({
               ) : null}
 
               {activeRightTab === "changes" ? (
-                <RecentChanges changes={changes} onRefresh={refreshGit} />
+                <div className="flex flex-col gap-3">
+                  <RecentChanges changes={changes} onRefresh={refreshGit} />
+                  {/* Публикация доступна и в минималистичном режиме: агент умеет пушить сам,
+                      но кнопка Push/Pages/сборки нужна и руками. */}
+                  <GithubPanel
+                    files={files}
+                    readFile={readFile}
+                    writeFile={writeFile}
+                    deleteFile={deleteFile}
+                    autoCheckpoint={autoCheckpoint}
+                    refreshGit={refreshGit}
+                  />
+                </div>
               ) : null}
             </div>
           </aside>

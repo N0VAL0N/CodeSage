@@ -3,6 +3,41 @@
 > Хронология релизов и блоков: что сделано и когда. README держит только актуальное
 > описание продукта и правила запуска, здесь — журнал от первого дня до сегодня.
 
+### 27.12.2026 — публикация из чата: GitHub OAuth, репозиторий, Pages, APK ссылкой
+
+Гейт: `check-types` + `lint` + `test` (**104 файла / 811 тестов**) + `build` из корня.
+
+- **Вход через GitHub (OAuth App).** `lib/server/github-oauth.ts` + `/api/github/oauth/[start|callback]`:
+  `state` в HttpOnly-cookie, обмен `code` → токен, токен кладётся в то же KV, что и PAT
+  (`connectGithub(userId, token, { source, scopes })`). Кнопка «Войти через GitHub» в
+  `GithubPanel` появляется, только если заданы `GITHUB_OAUTH_CLIENT_ID/SECRET`; без них панель,
+  как раньше, просит PAT. Ошибка возврата кладётся в короткую cookie и показывается один раз.
+- **Репозиторий, Pages, сборки.** Новые роуты: `GET/POST /api/github/repos` (список и создание
+  пустого репозитория, приватный по умолчанию), `POST /api/github/pages` (`build_type: "workflow"`
+  без ветки — режим Actions для мини-приложения, с `branch` — раздача ветки),
+  `GET /api/github/runs` (последние запуски Actions, артефакты свежего, адрес Pages),
+  `GET /api/github/artifact` (стрим zip-архива артефакта: токен остаётся на сервере).
+- **Право `workflow`.** Push с `.github/workflows/*.yml` без scope `workflow` GitHub отклоняет;
+  теперь это видно до загрузки blob-ов (`x-oauth-scopes` в `connectGithub`) и отдельным кодом
+  `workflow_scope`, а не «репозиторий не найден». Ссылка создания PAT в панели просит
+  `repo,workflow`. Пустой репозиторий (`409 Git Repository is empty`) push понимает как
+  «ветки ещё нет» — первый коммит без родителя.
+- **Агент публикует сам.** Инструменты `github_create_repo`, `github_push`, `github_enable_pages`,
+  `github_check_build` (только `dev_solo`); исполняет их `executor.ts` через обычные клиентские
+  функции `lib/client/github.ts`, то есть токен и сеть по-прежнему на сервере. Публикующие вызовы
+  всегда спрашивают подтверждение (`PUBLISH_TOOLS`), `autoApproveTools` их не включает —
+  только автономный режим. Строка про публикацию в `buildSystemInstruction` появляется лишь при
+  `allowed.has('github_push')` (правка промпта `dev_solo` — отдельным коммитом).
+- **Панель.** В `GithubPanel` появились выбор репозитория из списка, создание нового, «Включить
+  Pages», «Проверить сборку» (запуски, артефакт ссылкой на скачивание, адрес Pages).
+- **Тесты:** `github-oauth.test.ts` (10 кейсов), в `github.test.ts` +11 (пустой репозиторий,
+  `workflow_scope` дважды, создание репозитория, Pages в трёх состояниях, запуски/артефакты,
+  список репозиториев), в `repo.test.ts` +3 (`normalizeRepoName`, `isWorkflowFilePath`),
+  по одному в `profiles.test.ts` и `agent-settings.test.ts`. Всего 104 файла / 811 тестов.
+- **Руками (осталось на пользователе):** зарегистрировать OAuth App (`<домен>/api/github/oauth/callback`)
+  и задать `GITHUB_OAUTH_CLIENT_ID/SECRET`; проверить на проде: вход кнопкой, создание репозитория,
+  push, Pages мини-приложения, скачивание `app-debug-apk` по ссылке из чата.
+
 ### 27.12.2026 — GitHub push/pull, шаблоны ботов и APK, свобода «Тестировщика»
 
 Гейт: `check-types` + `lint` + `test` (**103 файла / 784 теста**) + `build` из корня.

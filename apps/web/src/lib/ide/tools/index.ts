@@ -5,6 +5,7 @@ import { browserTools } from './browser';
 import { graphTools } from './graph';
 import { searchTools } from './search';
 import { symbolTools } from './symbols';
+import { githubTools } from './github';
 
 export const ideTools = [
   ...fsTools,
@@ -14,5 +15,6 @@ export const ideTools = [
   ...searchTools,
   ...symbolTools,
   ...graphTools,
+  ...githubTools,
 ];
 

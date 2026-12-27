@@ -4,6 +4,15 @@ import {
   isPlaceholderContent,
   validateToolCallBeforeExecution,
 } from '@/lib/core/agent/tool-args';
+import {
+  createGithubRepo,
+  enableGithubPages,
+  fetchGithubRuns,
+  pushProjectToGithub,
+  type GithubRun,
+} from '@/lib/client/github';
+import { filesLabel } from '@/lib/client/plural';
+import { isPushablePath } from '@/lib/github/repo';
 import { isDeviceMode } from '../browser/protocol';
 import { executeGraphTool } from './graph';
 import { executeSearchTool } from './search';
@@ -27,6 +36,33 @@ function guardPath(path: string, scope: ToolScope | undefined, mode: 'read' | 'w
 
   const verdict = checkAssignmentFileAccess(path, scope, mode);
   return verdict.ok ? null : `Ошибка: ${verdict.error}`;
+}
+
+/** Сборки, артефакты и Pages одним текстом: модель пересказывает его со ссылками. */
+function formatGithubRuns(repo: string, runs: readonly GithubRun[], pagesUrl: string | null): string {
+  const lines: string[] = [`Сборки ${repo}:`];
+
+  if (runs.length === 0) {
+    lines.push("запусков ещё нет: workflow появится после push с файлами .github/workflows/*.yml");
+  }
+
+  for (const run of runs.slice(0, 3)) {
+    const state = run.conclusion ?? run.status;
+    lines.push(`- ${run.name}: ${state}${run.branch ? ` (ветка ${run.branch})` : ""} — ${run.htmlUrl}`);
+
+    for (const artifact of run.artifacts) {
+      const size = artifact.sizeBytes ? `, ${Math.round(artifact.sizeBytes / 1024)} КБ` : "";
+      lines.push(
+        artifact.expired
+          ? `  артефакт ${artifact.name}${size}: истёк — пересобери проект`
+          : `  артефакт ${artifact.name}${size}: ${artifact.downloadUrl}`,
+      );
+    }
+  }
+
+  lines.push(pagesUrl ? `GitHub Pages: ${pagesUrl}` : "GitHub Pages не включён (github_enable_pages).");
+
+  return lines.join("\n");
 }
 
 export async function executeIdeTool(
@@ -196,6 +232,70 @@ export async function executeIdeTool(
       case "get_call_graph":
       case "get_impact_analysis":
         return executeGraphTool(toolName, args, engine);
+
+      case "github_create_repo": {
+        const name = asText(args.name).trim();
+        if (!name) return "Ошибка: не указано имя репозитория (name).";
+
+        const res = await createGithubRepo({
+          name,
+          private: args.private !== false,
+          description: asText(args.description),
+        });
+        if (!res.ok || !res.fullName) return `Ошибка: ${res.error ?? "репозиторий не создан."}`;
+
+        return `Успех: репозиторий ${res.fullName} создан (${res.private ? "приватный" : "публичный"}). Адрес: ${res.url}. Ветка по умолчанию: ${res.defaultBranch ?? "main"}. Дальше — github_push с repo: ${res.fullName}.`;
+      }
+
+      case "github_push": {
+        const repo = asText(args.repo).trim();
+        if (!repo) return "Ошибка: не указан репозиторий (repo: owner/repo).";
+
+        // Снимок тот же, что у панели: только форматы воркспейса, без секретов и сборок.
+        const paths = engine.getAllFiles().filter(isPushablePath);
+        if (paths.length === 0) return "Ошибка: в проекте нет файлов для отправки.";
+
+        const payload = await Promise.all(
+          paths.map(async (path) => ({ path, content: (await engine.readFile(path)) ?? "" })),
+        );
+
+        const res = await pushProjectToGithub({
+          repo,
+          branch: asText(args.branch).trim() || "main",
+          message: asText(args.message),
+          files: payload,
+        });
+        if (!res.ok) return `Ошибка: ${res.error ?? "push не удался."}`;
+
+        return (
+          `Успех: отправлено ${filesLabel(res.files ?? payload.length)} в ${repo}@${res.branch ?? "main"}` +
+          `${res.created ? " (ветка создана)" : ""}. Коммит: ${res.commitUrl ?? ""}.`
+        );
+      }
+
+      case "github_enable_pages": {
+        const repo = asText(args.repo).trim();
+        if (!repo) return "Ошибка: не указан репозиторий (repo: owner/repo).";
+
+        const res = await enableGithubPages({ repo, branch: asText(args.branch).trim() || undefined });
+        if (!res.ok || !res.url) return `Ошибка: ${res.error ?? "GitHub Pages не включён."}`;
+
+        return (
+          `Успех: GitHub Pages ${res.created ? "включён" : "уже был включён"}` +
+          `${res.buildType === "workflow" ? " (режим GitHub Actions)" : ` (ветка ${res.branch ?? ""})`}. ` +
+          `Адрес: ${res.url}. После push запустится сборка — её статус покажет github_check_build.`
+        );
+      }
+
+      case "github_check_build": {
+        const repo = asText(args.repo).trim();
+        if (!repo) return "Ошибка: не указан репозиторий (repo: owner/repo).";
+
+        const res = await fetchGithubRuns({ repo, branch: asText(args.branch).trim() || undefined });
+        if (!res.ok || !res.runs) return `Ошибка: ${res.error ?? "сборки недоступны."}`;
+
+        return formatGithubRuns(repo, res.runs, res.pagesUrl ?? null);
+      }
 
       default:
         return `Инструмент ${toolName} не найден.`;

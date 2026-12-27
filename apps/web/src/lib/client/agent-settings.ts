@@ -144,11 +144,24 @@ const SAFE_TOOLS: ReadonlySet<string> = new Set([
   "git_status",
   "git_log",
   "browser_snapshot",
+  "github_check_build",
+]);
+
+/**
+ * Публикация в GitHub спрашивает подтверждение всегда: это внешнее действие, а
+ * не правка песочницы. `autoApproveTools` его не включает — только автономный
+ * режим, где подтверждения отключены целиком.
+ */
+const PUBLISH_TOOLS: ReadonlySet<string> = new Set([
+  "github_create_repo",
+  "github_push",
+  "github_enable_pages",
 ]);
 
 /** Какие вызовы требуют подтверждения пользователя при текущих настройках. */
 export function requiresToolApproval(toolName: string, settings: AgentSettings): boolean {
   if (SAFE_TOOLS.has(toolName)) return false;
+  if (PUBLISH_TOOLS.has(toolName)) return true;
   if (toolName === "run_terminal_command") return !settings.autoApproveCommands;
   if (
     toolName === "create_file" ||

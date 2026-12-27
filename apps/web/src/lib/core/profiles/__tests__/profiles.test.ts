@@ -76,6 +76,16 @@ describe('filterTools', () => {
     expect(toolNames(filterTools(ideTools, getProfile('dev_solo')))).toEqual([...ALL_TOOL_NAMES]);
   });
 
+  it('публикация в GitHub — только у разработки: наставник не пушит и не создаёт репозитории', () => {
+    const teacher = toolNames(filterTools(ideTools, getProfile('learn_with_teacher')));
+    const dev = toolNames(filterTools(ideTools, getProfile('dev_solo')));
+
+    for (const tool of ['github_create_repo', 'github_push', 'github_enable_pages', 'github_check_build']) {
+      expect(dev).toContain(tool);
+      expect(teacher).not.toContain(tool);
+    }
+  });
+
   it('isToolAllowed согласован с фильтром', () => {
     const teacher = getProfile('learn_with_teacher');
 
@@ -145,6 +155,21 @@ describe('системный промпт контура', () => {
     );
     expect(dev).toContain('План → действие в том же ответе');
     expect(teacher).toContain('Не отвечай текстом о том, что собираешься сделать; сразу вызывай инструмент.');
+  });
+
+  it('учит публикации в GitHub только контур разработки и не даёт выдумывать ссылки', () => {
+    const dev = buildSystemInstruction(getProfile('dev_solo'));
+    const teacher = buildSystemInstruction(getProfile('learn_with_teacher'));
+
+    expect(dev).toContain('Публикация в GitHub: новый репозиторий — github_create_repo');
+    expect(dev).toContain('github_push (полный снимок песочницы одним коммитом)');
+    expect(dev).toContain('github_enable_pages');
+    expect(dev).toContain('github_check_build');
+    expect(dev).toContain('не выдумывай адреса');
+    expect(dev).toContain('панели «GitHub» на вкладке «Изменения»');
+
+    expect(teacher).not.toContain('Публикация в GitHub');
+    expect(teacher).not.toContain('github_push');
   });
 
   it('разрешает агенту удалять мёртвый код через delete_file с возвратом откатом', () => {

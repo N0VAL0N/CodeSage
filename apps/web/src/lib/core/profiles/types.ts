@@ -28,7 +28,11 @@ export type AgentToolName =
   | 'find_symbol'
   | 'get_dependency_graph'
   | 'get_call_graph'
-  | 'get_impact_analysis';
+  | 'get_impact_analysis'
+  | 'github_create_repo'
+  | 'github_push'
+  | 'github_enable_pages'
+  | 'github_check_build';
 
 /** Порядок совпадает с порядком определений в `src/lib/ide/tools/*` — это проверяет тест. */
 export const ALL_TOOL_NAMES: readonly AgentToolName[] = [
@@ -48,6 +52,10 @@ export const ALL_TOOL_NAMES: readonly AgentToolName[] = [
   'get_dependency_graph',
   'get_call_graph',
   'get_impact_analysis',
+  'github_create_repo',
+  'github_push',
+  'github_enable_pages',
+  'github_check_build',
 ];
 
 /**

@@ -307,16 +307,30 @@ system[1]: buildSystemInstruction(profile, { autonomous })             ← за�
 - **Git и чекпоинты**: `GitEngine.ensureCheckpoint` коммитит грязное состояние (или HEAD),
   `GitEngine.restore` возвращает файлы коммита и удаляет добавленные после (HEAD не двигается);
   ветки — `branches/createBranch/checkoutBranch`, переключение только на чистом дереве.
-- **GitHub (push/pull)** — серверный мост `src/lib/server/github.ts` + панель `GithubPanel` на
-  вкладке «Изменения». PAT вводится в браузере один раз, проверяется `GET /user` и остаётся в KV
+- **GitHub (публикация)** — серверный мост `src/lib/server/github.ts` + панель `GithubPanel` на
+  вкладке «Изменения». Токен вводится один раз (OAuth-кнопка «Войти через GitHub», если заданы
+  `GITHUB_OAUTH_CLIENT_ID/SECRET`, — `src/lib/server/github-oauth.ts`, `/api/github/oauth/[start|callback]`,
+  `state` в HttpOnly-cookie; иначе PAT), проверяется `GET /user` и остаётся в KV
   (`codesage:github:<userId>`); наружу отдаётся только логин (`GET /api/github/connection`,
   POST/DELETE — подключить/отключить). Push (`POST /api/github/push`) — Git Data API:
   blob на файл → tree без `base_tree` (точный снимок, удаления тоже уезжают) → commit → ref
-  (`force: false`, при ушедшей вперёд ветке `409 conflict`). Pull (`POST /api/github/pull`) —
+  (`force: false`, при ушедшей вперёд ветке `409 conflict`); пустой репозиторий (`409 Git Repository
+  is empty`) — это «ветки ещё нет», первый коммит без родителя. Pull (`POST /api/github/pull`) —
   `git/trees?recursive=1` + blobs в base64; в песочницу попадает только текст форматов воркспейса
   (`isPushablePath`: без `.env`, `node_modules`, сборок и бинаря), перед заменой файлов —
   авточекпоинт. Правила путей, разбор `owner/repo` или ссылки и лимиты (`MAX_PUSH_FILES` 400,
   `MAX_PUSH_BYTES` 1,5 МБ) — `src/lib/github/repo.ts` (чистый, общий для сервера и UI).
+- **GitHub (репозиторий, Pages, сборки)**: `POST /api/github/repos` создаёт пустой репозиторий
+  (приватный по умолчанию), `GET` — список `owner/repo` для подсказки; `POST /api/github/pages`
+  включает Pages (`build_type: "workflow"` без ветки — режим Actions, с `branch` — раздача ветки);
+  `GET /api/github/runs` — последние запуски Actions, артефакты свежего и адрес Pages;
+  `GET /api/github/artifact` стримит zip артефакта (APK `app-debug-apk`) — ссылка работает только
+  у вошедшего аккаунта, токен в браузер не уходит. Файлы `.github/workflows/*.yml` требуют scope
+  `workflow`: права из `x-oauth-scopes` проверяются до загрузки blob-ов, отказ GitHub с «workflow»
+  в `message` даёт код `workflow_scope`. Агент публикует инструментами `github_create_repo`,
+  `github_push`, `github_enable_pages`, `github_check_build` (`src/lib/ide/tools/github.ts`,
+  исполняет `executor.ts` через `src/lib/client/github.ts`); публикующие вызовы всегда спрашивают
+  подтверждение (`PUBLISH_TOOLS` в `src/lib/client/agent-settings.ts`).
 - **Редактор**: Monaco из локальной раздачи `/monaco/vs` (без CDN), вкладки (≤ 12), настройки
   (шрифт 10–24, таб 2–8, wrap, minimap, тема, автосохранение), F12 через индекс символов,
   форматирование lazy Prettier, поиск/замена по проекту, файловые операции в проводнике.
@@ -563,8 +577,13 @@ license_keys (key_code, kind, plan, seats, months, is_used, used_by_user_id) —
 | `POST /api/billing/activate` | активация: токен тестировщика, ключ лицензии или личный ключ ученика |
 | `GET /api/billing/license` | лицензии владельца: вид, места, срок (профиль) |
 | `GET/POST/DELETE /api/github/connection` | подключение GitHub: статус (логин, без токена), сохранить PAT в KV, отключить |
+| `GET /api/github/oauth/start`, `GET /api/github/oauth/callback` | вход кнопкой через GitHub OAuth App (state в cookie, обмен кода на токен → KV) |
 | `POST /api/github/push` | снимок файлов песочницы → коммит в ветке (Git Data API, быстрая перемотка) |
 | `POST /api/github/pull` | файлы ветки → песочница (только текст форматов воркспейса) |
+| `GET/POST /api/github/repos` | список репозиториев пользователя; создать пустой (приватный по умолчанию) |
+| `POST /api/github/pages` | включить GitHub Pages (режим Actions или ветка), вернуть адрес |
+| `GET /api/github/runs` | последние запуски Actions, артефакты свежего и адрес Pages |
+| `GET /api/github/artifact` | стрим zip-артефакта сборки (APK) вошедшему пользователю |
 | `POST /api/support/chat` | поддержка: FAQ → LLM под общей квотой |
 
 ## 14. Инварианты логики (коротко)

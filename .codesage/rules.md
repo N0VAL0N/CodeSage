@@ -21,10 +21,14 @@
   и `safeChargeBudget` после; в режиме задания квота не списывается.
 - Квота и лимиты — через `KvStore.incr` (`INCRBY`), не `get` + `set`.
 - Ключи провайдеров и KV-токены — только в `lib/server/*` и route handlers.
-- Токен GitHub (PAT) живёт в KV под ключом пользователя и наружу не возвращается:
-  клиент знает только логин, а push/pull идут через `/api/github/push|pull`
-  (`lib/server/github.ts`, Git Data API). Пути и лимиты — `lib/github/repo.ts`;
-  `.env`, `node_modules` и сборки не уезжают и не забираются.
+- Токен GitHub (PAT или OAuth-токен кнопки «Войти через GitHub») живёт в KV под ключом
+  пользователя и наружу не возвращается: клиент знает только логин, а push/pull, создание
+  репозитория, Pages, сборки и артефакт идут через `/api/github/*` (`lib/server/github.ts`,
+  Git Data API). Пути и лимиты — `lib/github/repo.ts`; `.env`, `node_modules` и сборки не
+  уезжают и не забираются. Инструменты агента `github_*` исполняет клиент через те же роуты,
+  поэтому токен и сеть остаются на сервере; публикация всегда спрашивает подтверждение.
+  Файлы `.github/workflows/*.yml` требуют у токена scope `workflow` — без него push
+  отклоняется до запросов с кодом `workflow_scope`.
 - Схема БД (`apps/web/src/db/schema.ts`) меняется вместе с `db:push`.
 - Лендинг живёт в `apps/web/src/landing/`, `app/` — только маршруты; `landing/`
   не импортирует `lib/ide`, `components/project`, `lib/server`.

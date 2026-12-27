@@ -16,6 +16,10 @@ export const MAX_PUSH_FILES = 400;
 export const MAX_PUSH_BYTES = 1_500_000;
 /** Максимальная длина пути: длинные пути ломают дерево GitHub. */
 export const MAX_PUSH_PATH_CHARS = 240;
+/** Имя нового репозитория: GitHub ограничивает 100 символами. */
+export const MAX_REPO_NAME_CHARS = 100;
+/** Описание репозитория: GitHub режет поле на 350 символах. */
+export const MAX_REPO_DESCRIPTION_CHARS = 350;
 /** Границы PAT: `ghp_…` и `github_pat_…` длиннее 20 символов. */
 export const GITHUB_TOKEN_MIN = 20;
 export const GITHUB_TOKEN_MAX = 255;
@@ -26,6 +30,8 @@ const BRANCH_NAME = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,79}$/;
 /** Секреты в чужой репозиторий не уходят никогда: `.env`, `.env.local`, … */
 const SECRET_FILE = /(^|\/)\.env(\.[^/]*)?$/;
 const TOKEN_SHAPE = /^[A-Za-z0-9_]+$/;
+/** Файлы workflow: GitHub не принимает их без scope `workflow` у токена. */
+const WORKFLOW_FILE = /^\.github\/workflows\/[^/]+\.ya?ml$/i;
 
 export interface RepoRef {
   owner: string;
@@ -64,6 +70,24 @@ export function parseRepoRef(input: string): RepoRef | null {
 /** Ссылка на репозиторий для интерфейса: `https://github.com/owner/repo`. */
 export function repoHtmlUrl(ref: RepoRef): string {
   return `https://github.com/${ref.owner}/${ref.repo}`;
+}
+
+/**
+ * Имя нового репозитория: те же правила, что у части `owner/repo`, — латиница,
+ * цифры, точка, дефис и подчёркивание. `.git` на конце отбрасываем: его часто
+ * копируют вместе со ссылкой. Всё остальное — `null`, а не «попробуем как есть».
+ */
+export function normalizeRepoName(raw: string): string | null {
+  const name = raw.trim().replace(/\.git$/i, "");
+  if (!name || name.length > MAX_REPO_NAME_CHARS) return null;
+
+  return REPO_PART.test(name) ? name : null;
+}
+
+/** Файл лежит в `.github/workflows`: для push нужен scope `workflow`. */
+export function isWorkflowFilePath(raw: string): boolean {
+  const path = cleanPath(raw);
+  return path !== null && WORKFLOW_FILE.test(path);
 }
 
 /**

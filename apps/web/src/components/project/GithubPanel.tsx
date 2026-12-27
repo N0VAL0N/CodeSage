@@ -2,14 +2,22 @@
 
 import { useCallback, useEffect, useState } from "react";
 
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import {
   connectGithubToken,
+  consumeGithubOAuthError,
+  createGithubRepo,
   disconnectGithubToken,
+  enableGithubPages,
   fetchGithubConnection,
+  fetchGithubRepos,
+  fetchGithubRuns,
+  GITHUB_OAUTH_START_URL,
   pullProjectFromGithub,
   pushProjectToGithub,
   type GithubConnection,
+  type GithubRun,
+  type RepoListItem,
 } from "@/lib/client/github";
 import { filesLabel } from "@/lib/client/plural";
 import { isPushablePath } from "@/lib/github/repo";
@@ -17,8 +25,12 @@ import { isPushablePath } from "@/lib/github/repo";
 const FIELD =
   "w-full rounded-lg border border-border/60 bg-background px-2.5 py-1.5 text-xs outline-none focus-visible:border-ring";
 
-/** Куда ведёт ссылка «создать токен»: PAT с правом `repo`. */
-const TOKEN_PAGE = "https://github.com/settings/tokens/new?scopes=repo&description=CodeSage";
+/**
+ * Куда ведёт ссылка «создать токен»: PAT с правами `repo` и `workflow`.
+ * Без `workflow` GitHub не принимает `.github/workflows/*.yml` — а именно с них
+ * и собираются APK и страница мини-приложения.
+ */
+const TOKEN_PAGE = "https://github.com/settings/tokens/new?scopes=repo,workflow&description=CodeSage";
 
 interface GithubPanelProps {
   /** Файлы песочницы (пути): из них собирается снимок для push. */
@@ -31,12 +43,14 @@ interface GithubPanelProps {
 }
 
 /**
- * GitHub рядом с историей песочницы: подключение PAT, push и pull.
+ * GitHub рядом с историей песочницы: подключение (OAuth кнопкой или PAT),
+ * создание репозитория, push/pull, GitHub Pages и проверка сборок.
  *
  * Токен уходит на сервер один раз и живёт в KV: браузер его не хранит и не
  * пересылает в GitHub. Push — снимок файлов одним коммитом в выбранной ветке,
  * pull — замена файлов песочницы файлами ветки (перед этим авточекпоинт, так
- * что откат остаётся в истории).
+ * что откат остаётся в истории). Pages и сборки — те же серверные роуты, что
+ * зовёт агент инструментами `github_*`.
  */
 export function GithubPanel({
   files,
@@ -51,15 +65,36 @@ export function GithubPanel({
   const [repo, setRepo] = useState("");
   const [branch, setBranch] = useState("main");
   const [message, setMessage] = useState("");
-  const [busy, setBusy] = useState<"connect" | "disconnect" | "push" | "pull" | null>(null);
+  const [busy, setBusy] = useState<
+    "connect" | "disconnect" | "push" | "pull" | "create" | "pages" | "runs" | null
+  >(null);
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [repos, setRepos] = useState<RepoListItem[]>([]);
+  const [newRepo, setNewRepo] = useState("");
+  const [newRepoPrivate, setNewRepoPrivate] = useState(true);
+  const [pagesUrl, setPagesUrl] = useState<string | null>(null);
+  const [runs, setRuns] = useState<GithubRun[] | null>(null);
 
   useEffect(() => {
     let cancelled = false;
+
     void fetchGithubConnection().then((result) => {
-      if (!cancelled) setConnection(result);
+      if (cancelled) return;
+
+      // Ошибку неудачного входа через GitHub callback кладёт в cookie: показываем
+      // её один раз и сразу удаляем, иначе неудача прошла бы молча.
+      const oauthError = consumeGithubOAuthError();
+      if (oauthError) setError(oauthError);
+
+      setConnection(result);
+      if (result.state !== "connected") return;
+
+      void fetchGithubRepos().then((list) => {
+        if (!cancelled && list.ok && list.repos) setRepos(list.repos);
+      });
     });
+
     return () => {
       cancelled = true;
     };
@@ -79,13 +114,13 @@ export function GithubPanel({
         return;
       }
 
-      setConnection({ state: "connected", login: result.login, error: null });
+      setConnection({ state: "connected", login: result.login, oauth: connection?.oauth ?? false, auth: "pat", error: null });
       setToken("");
       setNote(`GitHub подключён: @${result.login}. Токен хранится на сервере.`);
     } finally {
       setBusy(null);
     }
-  }, [token]);
+  }, [connection?.oauth, token]);
 
   const handleDisconnect = useCallback(async () => {
     setBusy("disconnect");
@@ -99,12 +134,21 @@ export function GithubPanel({
         return;
       }
 
-      setConnection({ state: "disconnected", login: null, error: null });
+      setConnection({
+        state: "disconnected",
+        login: null,
+        oauth: connection?.oauth ?? false,
+        auth: null,
+        error: null,
+      });
+      setRepos([]);
+      setRuns(null);
+      setPagesUrl(null);
       setNote("GitHub отключён: токен удалён с сервера.");
     } finally {
       setBusy(null);
     }
-  }, []);
+  }, [connection?.oauth]);
 
   const handlePush = useCallback(async () => {
     setBusy("push");
@@ -178,7 +222,128 @@ export function GithubPanel({
     }
   }, [autoCheckpoint, branch, deleteFile, files, refreshGit, repo, writeFile]);
 
+  const handleCreateRepo = useCallback(async () => {
+    if (newRepo.trim().length === 0) return;
+
+    setBusy("create");
+    setError(null);
+    setNote(null);
+
+    try {
+      const created = await createGithubRepo({ name: newRepo, private: newRepoPrivate });
+      if (!created.ok || !created.fullName) {
+        setError(created.error ?? "Репозиторий не создан.");
+        return;
+      }
+
+      setRepo(created.fullName);
+      setBranch(created.defaultBranch ?? "main");
+      setNewRepo("");
+      setRepos((previous) => [
+        {
+          fullName: created.fullName ?? "",
+          url: created.url ?? "",
+          defaultBranch: created.defaultBranch ?? "main",
+          private: created.private ?? newRepoPrivate,
+          pushedAt: null,
+        },
+        ...previous,
+      ]);
+      setNote(
+        `Репозиторий ${created.fullName} создан (${created.private ? "приватный" : "публичный"}). ` +
+          "Теперь можно сделать Push.",
+      );
+    } finally {
+      setBusy(null);
+    }
+  }, [newRepo, newRepoPrivate]);
+
+  const handleEnablePages = useCallback(async () => {
+    if (repo.trim().length === 0) return;
+
+    setBusy("pages");
+    setError(null);
+    setNote(null);
+
+    try {
+      const result = await enableGithubPages({ repo });
+      if (!result.ok || !result.url) {
+        setError(result.error ?? "GitHub Pages не включён.");
+        return;
+      }
+
+      setPagesUrl(result.url);
+      setNote(
+        `GitHub Pages ${result.created ? "включён" : "уже был включён"}${result.buildType === "workflow" ? " (режим GitHub Actions)" : ""}: ${result.url}`,
+      );
+    } finally {
+      setBusy(null);
+    }
+  }, [repo]);
+
+  const handleCheckRuns = useCallback(async () => {
+    if (repo.trim().length === 0) return;
+
+    setBusy("runs");
+    setError(null);
+    setNote(null);
+
+    try {
+      const result = await fetchGithubRuns({ repo, branch: branch.trim() || undefined });
+      if (!result.ok || !result.runs) {
+        setError(result.error ?? "Не удалось проверить сборки.");
+        return;
+      }
+
+      setRuns(result.runs);
+      setPagesUrl(result.pagesUrl ?? null);
+      if (result.runs.length === 0) {
+        setNote("Запусков ещё нет: workflow появится после push с файлами .github/workflows/*.yml.");
+      }
+    } finally {
+      setBusy(null);
+    }
+  }, [branch, repo]);
+
   const connected = connection?.state === "connected";
+
+  /** Форма PAT: основной способ, если OAuth не настроен, и запасной — если настроен. */
+  const patForm = (
+    <>
+      <input
+        type="password"
+        value={token}
+        onChange={(event) => setToken(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") void handleConnect();
+        }}
+        placeholder="ghp_… или github_pat_…"
+        aria-label="Токен GitHub"
+        autoComplete="off"
+        className={FIELD}
+      />
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() => void handleConnect()}
+        disabled={busy !== null || token.trim().length === 0}
+      >
+        {busy === "connect" ? "Проверяю…" : "Подключить"}
+      </Button>
+      <p className="text-[11px] leading-4 text-muted-foreground">
+        Нужен personal access token с правами <span className="font-mono">repo</span> и{" "}
+        <span className="font-mono">workflow</span>.{" "}
+        <a
+          href={TOKEN_PAGE}
+          target="_blank"
+          rel="noreferrer"
+          className="underline underline-offset-4 hover:text-foreground"
+        >
+          Создать токен на GitHub →
+        </a>
+      </p>
+    </>
+  );
 
   return (
     <section className="rounded-2xl border border-border/60 p-4">
@@ -186,12 +351,13 @@ export function GithubPanel({
         <div className="min-w-0">
           <h2 className="text-sm font-medium">GitHub</h2>
           <p className="mt-1 text-[11px] leading-4 text-muted-foreground">
-            push и pull через сервер: токен хранится на сервере и в браузер не попадает
+            репозиторий, push/pull, Pages и сборки через сервер: токен в браузер не попадает
           </p>
         </div>
         {connected ? (
           <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
             @{connection.login ?? "github"}
+            {connection.auth === "oauth" ? " · OAuth" : ""}
           </span>
         ) : null}
       </div>
@@ -213,6 +379,27 @@ export function GithubPanel({
             aria-label="Репозиторий GitHub"
             className={FIELD}
           />
+          {repos.length > 0 ? (
+            <select
+              value={repos.some((item) => item.fullName === repo) ? repo : ""}
+              onChange={(event) => {
+                const picked = repos.find((item) => item.fullName === event.target.value);
+                if (!picked) return;
+                setRepo(picked.fullName);
+                setBranch(picked.defaultBranch);
+              }}
+              aria-label="Мой репозиторий"
+              className={FIELD}
+            >
+              <option value="">Выбрать из моих репозиториев…</option>
+              {repos.map((item) => (
+                <option key={item.fullName} value={item.fullName}>
+                  {item.fullName}
+                  {item.private ? " · приватный" : ""}
+                </option>
+              ))}
+            </select>
+          ) : null}
           <div className="flex gap-2">
             <input
               value={branch}
@@ -246,6 +433,22 @@ export function GithubPanel({
             >
               {busy === "pull" ? "Забираю…" : "Pull"}
             </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void handleEnablePages()}
+              disabled={busy !== null || repo.trim().length === 0}
+            >
+              {busy === "pages" ? "Включаю…" : "Включить Pages"}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void handleCheckRuns()}
+              disabled={busy !== null || repo.trim().length === 0}
+            >
+              {busy === "runs" ? "Проверяю…" : "Проверить сборку"}
+            </Button>
             <button
               type="button"
               onClick={() => void handleDisconnect()}
@@ -255,40 +458,106 @@ export function GithubPanel({
               {busy === "disconnect" ? "отключаю…" : "отключить"}
             </button>
           </div>
+          <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-2">
+            <input
+              value={newRepo}
+              onChange={(event) => setNewRepo(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") void handleCreateRepo();
+              }}
+              placeholder="новый репозиторий: имя"
+              aria-label="Имя нового репозитория"
+              className={`${FIELD} min-w-0 flex-1`}
+            />
+            <label className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={newRepoPrivate}
+                onChange={(event) => setNewRepoPrivate(event.target.checked)}
+              />
+              приватный
+            </label>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void handleCreateRepo()}
+              disabled={busy !== null || newRepo.trim().length === 0}
+            >
+              {busy === "create" ? "Создаю…" : "Создать"}
+            </Button>
+          </div>
+          {pagesUrl ? (
+            <a
+              href={pagesUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="truncate font-mono text-[11px] text-muted-foreground underline underline-offset-4 hover:text-foreground"
+            >
+              GitHub Pages: {pagesUrl}
+            </a>
+          ) : null}
+          {runs ? (
+            <div className="flex flex-col gap-1 rounded-lg border border-border/60 p-2 text-[11px] leading-4">
+              <span className="text-muted-foreground">Последние сборки:</span>
+              {runs.length === 0 ? (
+                <span className="text-muted-foreground">запусков ещё нет</span>
+              ) : (
+                runs.slice(0, 3).map((run) => (
+                  <div key={run.id} className="flex flex-col gap-0.5">
+                    <a
+                      href={run.htmlUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="underline underline-offset-4 hover:text-foreground"
+                    >
+                      {run.name} · {run.conclusion ?? run.status}
+                    </a>
+                    {run.artifacts.map((artifact) =>
+                      artifact.expired ? (
+                        <span key={artifact.id} className="text-muted-foreground">
+                          {artifact.name} · артефакт истёк
+                        </span>
+                      ) : (
+                        <a
+                          key={artifact.id}
+                          href={artifact.downloadUrl}
+                          className="underline underline-offset-4 hover:text-foreground"
+                        >
+                          Скачать {artifact.name}
+                        </a>
+                      ),
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          ) : null}
         </div>
       ) : (
         <div className="mt-3 flex flex-col gap-2">
-          <input
-            type="password"
-            value={token}
-            onChange={(event) => setToken(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") void handleConnect();
-            }}
-            placeholder="ghp_… или github_pat_…"
-            aria-label="Токен GitHub"
-            autoComplete="off"
-            className={FIELD}
-          />
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => void handleConnect()}
-            disabled={busy !== null || token.trim().length === 0}
-          >
-            {busy === "connect" ? "Проверяю…" : "Подключить"}
-          </Button>
-          <p className="text-[11px] leading-4 text-muted-foreground">
-            Нужен personal access token с правом <span className="font-mono">repo</span>.{" "}
-            <a
-              href={TOKEN_PAGE}
-              target="_blank"
-              rel="noreferrer"
-              className="underline underline-offset-4 hover:text-foreground"
-            >
-              Создать токен на GitHub →
-            </a>
-          </p>
+          {connection.oauth ? (
+            <div className="flex flex-col gap-1">
+              <a
+                href={GITHUB_OAUTH_START_URL}
+                className={buttonVariants({ variant: "outline", size: "sm", className: "w-full" })}
+              >
+                Войти через GitHub
+              </a>
+              <p className="text-[11px] leading-4 text-muted-foreground">
+                Откроется страница GitHub: права <span className="font-mono">repo</span> и{" "}
+                <span className="font-mono">workflow</span> — репозитории, файлы workflow, Pages и сборки.
+              </p>
+            </div>
+          ) : null}
+
+          {connection.oauth ? (
+            <details className="text-[11px] text-muted-foreground">
+              <summary className="cursor-pointer select-none">или вставить токен вручную</summary>
+              <div className="mt-2 flex flex-col gap-2">{patForm}</div>
+            </details>
+          ) : (
+            <div className="flex flex-col gap-2">{patForm}</div>
+          )}
         </div>
       )}
 

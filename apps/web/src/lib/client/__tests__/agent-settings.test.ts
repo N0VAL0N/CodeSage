@@ -87,4 +87,27 @@ describe("настройки агента", () => {
     expect(requiresToolApproval("start_preview", locked)).toBe(true);
     expect(requiresToolApproval("start_preview", unlocked)).toBe(false);
   });
+
+  it("публикация в GitHub спрашивает подтверждение всегда, проверка сборок — нет", () => {
+    const locked = {
+      autoApproveEdits: false,
+      autoApproveCommands: false,
+      autoApproveTools: false,
+      autonomous: false,
+    };
+    const unlocked = {
+      autoApproveEdits: true,
+      autoApproveCommands: true,
+      autoApproveTools: true,
+      autonomous: false,
+    };
+
+    for (const tool of ["github_create_repo", "github_push", "github_enable_pages"]) {
+      expect(requiresToolApproval(tool, locked)).toBe(true);
+      // Даже с включённым autoApproveTools внешнее действие остаётся под вопросом.
+      expect(requiresToolApproval(tool, unlocked)).toBe(true);
+    }
+
+    expect(requiresToolApproval("github_check_build", locked)).toBe(false);
+  });
 });

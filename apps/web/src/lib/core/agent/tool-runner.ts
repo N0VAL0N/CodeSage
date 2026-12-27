@@ -77,6 +77,8 @@ const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'get_dependency_graph',
   'get_call_graph',
   'get_impact_analysis',
+  // Сборки GitHub только читает: параллельный вызов безопасен.
+  'github_check_build',
 ]);
 
 /**

@@ -3,10 +3,13 @@ import { NextResponse } from "next/server";
 import {
   GITHUB_TOKEN_MAX,
   MAX_PUSH_FILES,
+  MAX_REPO_DESCRIPTION_CHARS,
   DEFAULT_PUSH_MESSAGE,
   isPushablePath,
   isValidGithubToken,
+  isWorkflowFilePath,
   normalizeBranch,
+  normalizeRepoName,
   parseRepoRef,
   pushLimitError,
   repoHtmlUrl,
@@ -14,6 +17,7 @@ import {
   type PushFile,
   type RepoRef,
 } from "@/lib/github/repo";
+import { isGithubOAuthConfigured } from "@/lib/server/github-oauth";
 import { getKv } from "@/lib/server/kv";
 
 /**
@@ -37,6 +41,7 @@ export type GithubErrorCode =
   | "bad_files"
   | "unauthorized"
   | "forbidden"
+  | "workflow_scope"
   | "not_found"
   | "conflict"
   | "too_big"
@@ -65,6 +70,7 @@ const STATUS_BY_CODE: Record<GithubErrorCode, number> = {
   bad_files: 400,
   unauthorized: 424,
   forbidden: 403,
+  workflow_scope: 403,
   not_found: 404,
   conflict: 409,
   too_big: 413,
@@ -92,15 +98,29 @@ const BLOB_CHUNK = 8;
 /** Сколько символов коммит-сообщения принимаем: GitHub режет длинные сообщения. */
 const MAX_MESSAGE_CHARS = 500;
 
+/** Чем выдан токен: вставлен вручную (PAT) или получен через OAuth App. */
+export type GithubAuthSource = "pat" | "oauth";
+
 interface StoredConnection {
   token: string;
   login: string;
   connectedAt: string;
+  /** Источник токена: старые записи без поля считаем PAT. */
+  source?: GithubAuthSource;
+  /**
+   * Права токена из `x-oauth-scopes` (классические PAT и OAuth). `null` — GitHub
+   * не прислал заголовок (fine-grained PAT): тогда права проверяет сам GitHub.
+   */
+  scopes?: string[] | null;
 }
 
 export interface GithubStatus {
   connected: boolean;
   login: string | null;
+  /** На сервере настроен OAuth App: панель может предложить вход кнопкой. */
+  oauth: boolean;
+  /** Чем подключён GitHub сейчас; `null` — не подключён. */
+  auth: GithubAuthSource | null;
 }
 
 function tokenKey(userId: string): string {
@@ -119,6 +139,10 @@ async function readConnection(userId: string): Promise<StoredConnection | null> 
       token: parsed.token,
       login: typeof parsed.login === "string" ? parsed.login : "",
       connectedAt: typeof parsed.connectedAt === "string" ? parsed.connectedAt : "",
+      source: parsed.source === "oauth" ? "oauth" : "pat",
+      scopes: Array.isArray(parsed.scopes)
+        ? parsed.scopes.filter((scope): scope is string => typeof scope === "string")
+        : null,
     };
   } catch {
     // Битая запись в KV — то же, что отсутствие подключения.
@@ -129,13 +153,20 @@ async function readConnection(userId: string): Promise<StoredConnection | null> 
 /** Подключён ли GitHub у пользователя: наружу уходит только логин, не токен. */
 export async function getGithubStatus(userId: string): Promise<GithubStatus> {
   const connection = await readConnection(userId);
-  return { connected: Boolean(connection), login: connection?.login || null };
+  return {
+    connected: Boolean(connection),
+    login: connection?.login || null,
+    oauth: isGithubOAuthConfigured(),
+    auth: connection ? (connection.source ?? "pat") : null,
+  };
 }
 
 interface ApiResult {
   status: number;
   data: Record<string, unknown> | null;
   message: string;
+  /** `x-oauth-scopes` ответа: `null`, если заголовка нет (fine-grained PAT). */
+  scopes: string[] | null;
 }
 
 function requestHeaders(token: string): Record<string, string> {
@@ -174,11 +205,77 @@ async function call(
     // 204 и не-JSON ответы — не ошибка сами по себе.
   }
 
-  return { status: response.status, data, message };
+  return { status: response.status, data, message, scopes: readScopes(response) };
 }
 
+/** Права токена из заголовка ответа: `null`, если GitHub его не прислал. */
+function readScopes(response: Response): string[] | null {
+  const header = response.headers.get("x-oauth-scopes");
+  if (header === null) return null;
+
+  return header
+    .split(/[,\s]+/)
+    .map((scope) => scope.trim())
+    .filter(Boolean);
+}
+
+interface ApiListResult {
+  status: number;
+  items: Record<string, unknown>[];
+  message: string;
+}
+
+/**
+ * Вызов, который отвечает массивом (`/user/repos`, `/actions/runs/.../artifacts`).
+ * `call` такие ответы отбрасывает: там `data` — только объект.
+ */
+async function callList(
+  token: string,
+  path: string,
+  init: { method?: string } = {},
+): Promise<ApiListResult> {
+  const response = await fetch(`${API}${path}`, {
+    method: init.method ?? "GET",
+    headers: requestHeaders(token),
+    cache: "no-store",
+  });
+
+  let items: Record<string, unknown>[] = [];
+  let message = "";
+
+  try {
+    const parsed: unknown = await response.json();
+    if (Array.isArray(parsed)) {
+      items = parsed.filter(
+        (item): item is Record<string, unknown> => Boolean(item) && typeof item === "object",
+      );
+    } else if (parsed && typeof parsed === "object") {
+      const record = parsed as Record<string, unknown>;
+      if (typeof record.message === "string") message = record.message;
+    }
+  } catch {
+    // не-JSON ответ увидим по статусу
+  }
+
+  return { status: response.status, items, message };
+}
+
+/** Текст про нехватку права `workflow`: GitHub прячет его в `message` при 403/404. */
+function isWorkflowScopeMessage(message: string): boolean {
+  return /workflow/i.test(message) && /scope/i.test(message);
+}
+
+const WORKFLOW_SCOPE_HINT =
+  "Токену GitHub не хватает права workflow: файлы .github/workflows/*.yml без него не отправить. " +
+  "Пересоздайте PAT с правами repo и workflow (или переподключите GitHub кнопкой «Войти через GitHub») и повторите push.";
+
 /** HTTP-статус GitHub → понятная ошибка с кодом для роута. */
-function fail(action: string, result: ApiResult): GithubError {
+function fail(action: string, result: { status: number; message: string }): GithubError {
+  // Проверяем раньше 403/404: GitHub отдаёт то один, то другой статус, а причина
+  // одна — у токена нет права workflow, и «репозиторий не найден» тут врёт.
+  if (isWorkflowScopeMessage(result.message)) {
+    return new GithubError("workflow_scope", WORKFLOW_SCOPE_HINT);
+  }
   if (result.status === 401) {
     return new GithubError(
       "unauthorized",
@@ -238,8 +335,15 @@ async function requireConnection(userId: string): Promise<StoredConnection> {
 /**
  * Подключает GitHub: проверяет токен запросом `GET /user` и запоминает его в KV
  * вместе с логином. Токен в ответ не возвращается — клиент знает только логин.
+ *
+ * Один и тот же путь для PAT и для OAuth-токена: разница только в `source` и в
+ * том, что OAuth сразу отдаёт список выданных прав.
  */
-export async function connectGithub(userId: string, rawToken: string): Promise<{ login: string }> {
+export async function connectGithub(
+  userId: string,
+  rawToken: string,
+  options: { source?: GithubAuthSource; scopes?: string[] | null } = {},
+): Promise<{ login: string }> {
   const token = rawToken.trim();
   if (!isValidGithubToken(token)) {
     throw new GithubError(
@@ -260,7 +364,14 @@ export async function connectGithub(userId: string, rawToken: string): Promise<{
     throw new GithubError("github", "GitHub не вернул имя пользователя: токен не подошёл.");
   }
 
-  const connection: StoredConnection = { token, login, connectedAt: new Date().toISOString() };
+  const connection: StoredConnection = {
+    token,
+    login,
+    connectedAt: new Date().toISOString(),
+    source: options.source ?? "pat",
+    // Права из ответа GitHub важнее переданных: заголовок приходит именно на этот токен.
+    scopes: whoami.scopes ?? options.scopes ?? null,
+  };
   await getKv().set(tokenKey(userId), JSON.stringify(connection));
 
   return { login };
@@ -333,6 +444,14 @@ export async function pushToGithub(userId: string, input: PushInput): Promise<Pu
   const token = connection.token;
   const repoPath = `/repos/${ref.owner}/${ref.repo}`;
 
+  // Права токена известны заранее (классические PAT и OAuth отдают x-oauth-scopes):
+  // без workflow GitHub отклонит коммит с .github/workflows/*.yml уже после
+  // загрузки всех blob-ов — лучше сказать это сразу и понятным текстом.
+  const hasWorkflowFiles = files.some((file) => isWorkflowFilePath(file.path));
+  if (hasWorkflowFiles && connection.scopes && !connection.scopes.includes("workflow")) {
+    throw new GithubError("workflow_scope", WORKFLOW_SCOPE_HINT);
+  }
+
   const meta = await call(token, repoPath);
   if (meta.status !== 200) throw fail("проверка репозитория", meta);
 
@@ -345,10 +464,15 @@ export async function pushToGithub(userId: string, input: PushInput): Promise<Pu
   const refPath = `${repoPath}/git/ref/heads/${encodeURIComponent(branch)}`;
   const existing = await call(token, refPath);
 
-  if (existing.status !== 200 && existing.status !== 404) throw fail("чтение ветки", existing);
+  // Пустой репозиторий (только что созданный, без коммитов) отвечает 409
+  // «Git Repository is empty» вместо 404 — это та же «ветки ещё нет».
+  const emptyRepo = existing.status === 409 && /empty/i.test(existing.message);
+  if (existing.status !== 200 && existing.status !== 404 && !emptyRepo) {
+    throw fail("чтение ветки", existing);
+  }
 
   let parentSha: string | null = existing.status === 200 ? refSha(existing) || null : null;
-  if (existing.status === 404) {
+  if (existing.status === 404 || emptyRepo) {
     // Новая ветка: базой берём ветку по умолчанию, чтобы история не начиналась с нуля.
     const base = await call(token, `${repoPath}/git/ref/heads/${encodeURIComponent(defaultBranch)}`);
     parentSha = base.status === 200 ? refSha(base) || null : null;
@@ -519,4 +643,374 @@ export async function pullFromGithub(userId: string, input: PullInput): Promise<
     files,
     skipped,
   };
+}
+
+export interface CreateRepoInput {
+  name: string;
+  description?: string;
+  private?: boolean;
+}
+
+export interface CreateRepoResult {
+  fullName: string;
+  url: string;
+  defaultBranch: string;
+  private: boolean;
+}
+
+/**
+ * Создаёт пустой репозиторий от имени подключённого аккаунта.
+ *
+ * `auto_init: false` — намеренно: первый push кладёт точный снимок песочницы, и
+ * лишний README от GitHub в проекте не нужен. Пустой репозиторий push уже
+ * понимает (ответ 409 «Git Repository is empty» — та же «ветки ещё нет»).
+ * Приватный по умолчанию: код пользователя не должен стать публичным из-за
+ * забытой галочки.
+ */
+export async function createGithubRepo(
+  userId: string,
+  input: CreateRepoInput,
+): Promise<CreateRepoResult> {
+  const connection = await requireConnection(userId);
+  const name = normalizeRepoName(input.name ?? "");
+  if (!name) {
+    throw new GithubError(
+      "bad_repo",
+      "Имя репозитория: латиница, цифры, точка, дефис и подчёркивание, до 100 символов (например, my-tg-bot).",
+    );
+  }
+
+  const isPrivate = input.private !== false;
+  const description = (input.description ?? "").trim().slice(0, MAX_REPO_DESCRIPTION_CHARS);
+
+  const created = await call(connection.token, "/user/repos", {
+    method: "POST",
+    body: {
+      name,
+      description,
+      private: isPrivate,
+      auto_init: false,
+      has_issues: true,
+      has_wiki: false,
+    },
+  });
+
+  if (created.status === 422) {
+    throw new GithubError(
+      "conflict",
+      `Репозиторий «${name}» не создан: имя уже занято или недопустимо (${created.message || "422"}).`,
+    );
+  }
+  if (created.status !== 201) throw fail("создание репозитория", created);
+
+  const fullName =
+    typeof created.data?.full_name === "string" ? created.data.full_name : `${connection.login}/${name}`;
+  const url =
+    typeof created.data?.html_url === "string" ? created.data.html_url : `https://github.com/${fullName}`;
+  const defaultBranch =
+    typeof created.data?.default_branch === "string" ? created.data.default_branch : "main";
+
+  return { fullName, url, defaultBranch, private: isPrivate };
+}
+
+export interface PagesInput {
+  repo: string;
+  /** Пусто — режим GitHub Actions (deploy-pages), иначе раздача прямо из ветки. */
+  branch?: string;
+}
+
+export interface PagesResult {
+  url: string;
+  created: boolean;
+  buildType: "workflow" | "branch";
+  branch: string | null;
+}
+
+function readPages(
+  data: Record<string, unknown> | null,
+  branch: string | null,
+  created: boolean,
+): PagesResult {
+  const url = typeof data?.html_url === "string" ? data.html_url : "";
+  if (!url) throw new GithubError("github", "GitHub не вернул адрес GitHub Pages.");
+
+  const buildType = data?.build_type === "workflow" || !branch ? "workflow" : "branch";
+  const source = data?.source as { branch?: unknown } | undefined;
+  const sourceBranch = typeof source?.branch === "string" ? source.branch : branch;
+
+  return { url, created, buildType, branch: buildType === "branch" ? sourceBranch : null };
+}
+
+/**
+ * Включает GitHub Pages.
+ *
+ * Без `branch` — `build_type: "workflow"`: так работает шаблон «ТГ-бот:
+ * мини-приложение», где страницу выкладывает `actions/deploy-pages`. С `branch`
+ * GitHub раздаёт файлы ветки напрямую. Уже включённый Pages — не ошибка:
+ * возвращаем его адрес.
+ */
+export async function enableGithubPages(userId: string, input: PagesInput): Promise<PagesResult> {
+  const connection = await requireConnection(userId);
+  const { ref, branch } = requireRef({
+    repo: input.repo,
+    branch: input.branch ?? "",
+    allowDefault: true,
+  });
+
+  const token = connection.token;
+  const repoPath = `/repos/${ref.owner}/${ref.repo}`;
+
+  const current = await call(token, `${repoPath}/pages`);
+  if (current.status === 200) return readPages(current.data, branch, false);
+  if (current.status !== 404) throw fail("проверка GitHub Pages", current);
+
+  const body = branch ? { source: { branch, path: "/" } } : { build_type: "workflow" };
+  const created = await call(token, `${repoPath}/pages`, { method: "POST", body });
+
+  if (created.status === 409) {
+    // Страницу включили параллельно: читаем то, что уже есть.
+    const again = await call(token, `${repoPath}/pages`);
+    if (again.status === 200) return readPages(again.data, branch, false);
+  }
+  if (created.status === 422) {
+    throw new GithubError(
+      "conflict",
+      `GitHub не включил Pages: ${created.message || "422"}. На бесплатном тарифе Pages доступны только публичным репозиториям.`,
+    );
+  }
+  if (created.status !== 201) throw fail("включение GitHub Pages", created);
+
+  return readPages(created.data, branch, true);
+}
+
+export interface RunArtifact {
+  id: number;
+  name: string;
+  sizeBytes: number | null;
+  expired: boolean;
+  /** Наш роут-посредник: GitHub отдаёт файл только по токену. */
+  downloadUrl: string;
+}
+
+export interface GithubRun {
+  id: number;
+  name: string;
+  title: string;
+  status: string;
+  conclusion: string | null;
+  htmlUrl: string;
+  branch: string;
+  event: string;
+  createdAt: string;
+  artifacts: RunArtifact[];
+}
+
+export interface RunsResult {
+  repoUrl: string;
+  pagesUrl: string | null;
+  runs: GithubRun[];
+}
+
+/** Сколько последних запусков отдаём: человеку и агенту нужен только свежий. */
+const MAX_RUNS = 5;
+
+function readRun(raw: unknown): GithubRun | null {
+  if (!raw || typeof raw !== "object") return null;
+  const record = raw as Record<string, unknown>;
+  const id = typeof record.id === "number" ? record.id : 0;
+  if (!id) return null;
+
+  return {
+    id,
+    name: typeof record.name === "string" ? record.name : "workflow",
+    title: typeof record.display_title === "string" ? record.display_title : "",
+    status: typeof record.status === "string" ? record.status : "queued",
+    conclusion: typeof record.conclusion === "string" ? record.conclusion : null,
+    htmlUrl: typeof record.html_url === "string" ? record.html_url : "",
+    branch: typeof record.head_branch === "string" ? record.head_branch : "",
+    event: typeof record.event === "string" ? record.event : "",
+    createdAt: typeof record.created_at === "string" ? record.created_at : "",
+    artifacts: [],
+  };
+}
+
+function artifactDownloadUrl(ref: RepoRef, runId: number, artifactId: number): string {
+  const repo = encodeURIComponent(`${ref.owner}/${ref.repo}`);
+  return `/api/github/artifact?repo=${repo}&run=${runId}&artifact=${artifactId}`;
+}
+
+async function readArtifacts(
+  token: string,
+  repoPath: string,
+  runId: number,
+  ref: RepoRef,
+): Promise<RunArtifact[]> {
+  const list = await callList(token, `${repoPath}/actions/runs/${runId}/artifacts`);
+  if (list.status !== 200) return [];
+
+  const result: RunArtifact[] = [];
+  for (const item of list.items) {
+    const id = typeof item.id === "number" ? item.id : 0;
+    if (!id) continue;
+    result.push({
+      id,
+      name: typeof item.name === "string" ? item.name : "artifact",
+      sizeBytes: typeof item.size_in_bytes === "number" ? item.size_in_bytes : null,
+      expired: item.expired === true,
+      downloadUrl: artifactDownloadUrl(ref, runId, id),
+    });
+  }
+
+  return result;
+}
+
+/**
+ * Последние сборки GitHub Actions плюс адрес Pages и артефакты свежего запуска.
+ *
+ * Ничего не меняет: агент и панель узнают, собрался ли APK, и получают ссылку
+ * на скачивание (её отдаёт наш роут, а не GitHub — токен остаётся на сервере).
+ */
+export async function getGithubRuns(
+  userId: string,
+  input: { repo: string; branch?: string },
+): Promise<RunsResult> {
+  const connection = await requireConnection(userId);
+  const { ref, branch } = requireRef({
+    repo: input.repo,
+    branch: input.branch ?? "",
+    allowDefault: true,
+  });
+
+  const token = connection.token;
+  const repoPath = `/repos/${ref.owner}/${ref.repo}`;
+  const query = `per_page=${MAX_RUNS}${branch ? `&branch=${encodeURIComponent(branch)}` : ""}`;
+
+  const runs = await call(token, `${repoPath}/actions/runs?${query}`);
+  if (runs.status !== 200) throw fail("чтение сборок GitHub Actions", runs);
+
+  const rawRuns = Array.isArray(runs.data?.workflow_runs) ? (runs.data.workflow_runs as unknown[]) : [];
+  const list: GithubRun[] = [];
+  for (const raw of rawRuns.slice(0, MAX_RUNS)) {
+    const run = readRun(raw);
+    if (run) list.push(run);
+  }
+
+  if (list[0]) list[0].artifacts = await readArtifacts(token, repoPath, list[0].id, ref);
+
+  const pages = await call(token, `${repoPath}/pages`);
+  const pagesUrl =
+    pages.status === 200 && typeof pages.data?.html_url === "string" ? pages.data.html_url : null;
+
+  return { repoUrl: repoHtmlUrl(ref), pagesUrl, runs: list };
+}
+
+export interface GithubRepoSummary {
+  fullName: string;
+  url: string;
+  defaultBranch: string;
+  private: boolean;
+  pushedAt: string | null;
+}
+
+/** Репозитории, куда у пользователя есть доступ: подсказка для поля «owner/repo». */
+export async function listGithubRepos(userId: string): Promise<GithubRepoSummary[]> {
+  const connection = await requireConnection(userId);
+  const list = await callList(
+    connection.token,
+    "/user/repos?sort=pushed&per_page=50&affiliation=owner,collaborator",
+  );
+  if (list.status !== 200) throw fail("список репозиториев", list);
+
+  const result: GithubRepoSummary[] = [];
+  for (const item of list.items) {
+    const fullName = typeof item.full_name === "string" ? item.full_name : "";
+    if (!fullName) continue;
+    result.push({
+      fullName,
+      url: typeof item.html_url === "string" ? item.html_url : `https://github.com/${fullName}`,
+      defaultBranch: typeof item.default_branch === "string" ? item.default_branch : "main",
+      private: item.private === true,
+      pushedAt: typeof item.pushed_at === "string" ? item.pushed_at : null,
+    });
+  }
+
+  return result;
+}
+
+export interface ArtifactDownload {
+  filename: string;
+  contentType: string;
+  body: ReadableStream<Uint8Array> | null;
+  sizeBytes: number | null;
+}
+
+/** Имя файла из имени артефакта: в заголовок ответа идёт только безопасный текст. */
+function safeFilename(raw: string): string {
+  return raw.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80);
+}
+
+/**
+ * Скачивание артефакта сборки (APK приходит zip-ом `app-debug-apk`).
+ *
+ * GitHub отдаёт архив только с токеном, а токен в браузер не уходит: сервер
+ * запрашивает архив и стримит его клиенту. Редирект на подписанный URL GitHub
+ * проходит без Authorization — fetch снимает заголовок при смене хоста.
+ */
+export async function downloadGithubArtifact(
+  userId: string,
+  input: { repo: string; runId: number; artifactId?: number },
+): Promise<ArtifactDownload> {
+  const connection = await requireConnection(userId);
+  const ref = parseRepoRef(input.repo);
+  if (!ref) {
+    throw new GithubError("bad_repo", "Адрес репозитория — owner/repo или ссылка https://github.com/owner/repo.");
+  }
+  if (!Number.isInteger(input.runId) || input.runId <= 0) {
+    throw new GithubError("bad_repo", "Не указан номер запуска GitHub Actions.");
+  }
+
+  const token = connection.token;
+  const repoPath = `/repos/${ref.owner}/${ref.repo}`;
+  const list = await callList(token, `${repoPath}/actions/runs/${input.runId}/artifacts`);
+  if (list.status !== 200) throw fail("список артефактов сборки", list);
+
+  const withId = list.items.filter((item) => typeof item.id === "number");
+  const chosen = input.artifactId
+    ? withId.find((item) => item.id === input.artifactId)
+    : (withId.find((item) => item.expired !== true) ?? withId[0]);
+
+  if (!chosen) {
+    throw new GithubError("not_found", "У этой сборки нет артефактов: возможно, она ещё идёт или упала.");
+  }
+  if (chosen.expired === true) {
+    throw new GithubError(
+      "not_found",
+      "Артефакт истёк: GitHub хранит их ограниченное время — пересоберите проект.",
+    );
+  }
+
+  const response = await fetch(`${API}${repoPath}/actions/artifacts/${chosen.id}/zip`, {
+    headers: requestHeaders(token),
+    redirect: "follow",
+    cache: "no-store",
+  });
+
+  if (!response.ok) {
+    let message = "";
+    try {
+      const parsed: unknown = await response.json();
+      if (parsed && typeof parsed === "object" && typeof (parsed as { message?: unknown }).message === "string") {
+        message = (parsed as { message: string }).message;
+      }
+    } catch {
+      // не-JSON ответ увидим по статусу
+    }
+    throw fail("скачивание артефакта сборки", { status: response.status, message });
+  }
+
+  const name = typeof chosen.name === "string" ? chosen.name : "";
+  const filename = `${safeFilename(name) || "artifact"}.zip`;
+  const sizeBytes = typeof chosen.size_in_bytes === "number" ? chosen.size_in_bytes : null;
+
+  return { filename, contentType: "application/zip", body: response.body, sizeBytes };
 }
