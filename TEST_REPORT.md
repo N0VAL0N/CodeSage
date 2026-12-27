@@ -369,6 +369,14 @@ npm run dev
   версия берётся из `packageManager`. Ассеты для шагов сборки сеть не требует: `sync-wasm.js`
   копирует `public/wasm`, `public/esbuild`, `public/monaco` и `.runtime/esbuild-wasm` из
   `node_modules`.
+- **Второй запуск CI:** `pnpm check-types` упал с `TS2304: Cannot find name 'LayoutProps'` в четырёх
+  `app/**/layout.tsx`. Причина не в Next, а в порядке шагов: глобальные `LayoutProps`/`PageProps`
+  генерируются в `.next/types/routes.d.ts` во время `next dev`/`next build`/`next typegen`, а
+  `next-env.d.ts` вообще в `.gitignore` — на чистом клоне их нет. Локально ошибка не видна, потому
+  что `.next/types` от прошлой сборки уже лежит. Исправлено: тип пропсов лейаутов инлайновый
+  (`{ children }: { children: React.ReactNode }`), воспроизведено и проверено на `tsconfig` без
+  `.next/types` (`tsc` — 0 ошибок), затем полный гейт: `check-types` 0, `lint` 0, **99 файлов /
+  735 тестов**, `next build` зелёный.
 - **Новые тесты:** `lib/billing/__tests__/institution.test.ts` (смета по видам организаций, скидки
   за объём, активность лицензии), `lib/core/agent/__tests__/project-rules.test.ts` (отбор файлов
   корня воркспейса, лимиты, вставка третьим system-сообщением без правки `cachePrefix`), обновлён

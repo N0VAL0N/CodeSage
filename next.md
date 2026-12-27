@@ -142,6 +142,7 @@ CI + e2e (27) ─► стабильные релизы для (23–28)
 
 - `cacheComponents: true` → `cookies()` / `new Date()` / `Math.random()` в статическом prerender
   запрещены: динамика — `<Suspense>`, клиентский компонент или `'use cache'`.
+- Глобальные `LayoutProps`/`PageProps`/`RouteContext` существуют только после `next dev`/`next build`/`next typegen` (`.next/types/routes.d.ts`, а `next-env.d.ts` в `.gitignore`) — в CI `tsc` идёт до сборки, поэтому тип пропсов лейаута пиши инлайном (`{ children }: { children: React.ReactNode }`), иначе `TS2304`.
 - Route groups не попадают в URL: `(marketing)/page.tsx` → `/`; CTA — `<Link className={cn(buttonVariants(...))}>`,
   **не** `<Button asChild>` (`@base-ui/react` не поддерживает `asChild`); пустые `page.tsx`/`layout.tsx` ломают сборку.
 - `neon-http` без интерактивных транзакций → `db.batch` или условный `UPDATE`.

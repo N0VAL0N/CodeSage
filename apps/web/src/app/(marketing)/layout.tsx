@@ -1,7 +1,8 @@
 import { Footer } from "@/landing/components/chrome/Footer";
 import { Header } from "@/landing/components/chrome/Header";
 
-export default function MarketingLayout({ children }: LayoutProps<"/">) {
+// Инлайн-тип вместо глобального `LayoutProps` (он генерируется только сборкой).
+export default function MarketingLayout({ children }: { children: React.ReactNode }) {
   return (
     <>
       <Header />
