@@ -34,7 +34,7 @@
 
 | Роут | Env | Дефолт |
 |---|---|---|
-| `/api/agent/chat` | `AGENT_CHAT_RATE_LIMIT` | 20 |
+| `/api/agent/chat` | `AGENT_CHAT_RATE_LIMIT` | 20 (не считается для `tester` и `unlimited`: один прогон агента — десятки POST-раундов) |
 | `/api/agent/history` | `AGENT_HISTORY_RATE_LIMIT` | 60 |
 | `/api/agent/plan` | `AGENT_PLAN_RATE_LIMIT` | 10 |
 | `/api/agent/browser` | `BROWSER_AGENT_RATE_LIMIT` | 12 |

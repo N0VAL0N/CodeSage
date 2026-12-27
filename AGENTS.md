@@ -32,7 +32,7 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 |---|---|---|
 | `DEEPSEEK_API_KEY` | LLM-роуты (`/api/agent/chat`, `/api/mentor/chat`, план, `/api/lessons/generate`, `/api/support/chat`) | роут отвечает понятной ошибкой, память работает |
 | `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` (или `KV_REST_API_URL` + `KV_REST_API_TOKEN`) | история чата, факты памяти, общий rate limit и недельная квота (`INCRBY`) в проде | память, лимиты и квота живут на инстанс (в лог уходит предупреждение) |
-| `AGENT_CHAT_RATE_LIMIT`, `MENTOR_CHAT_RATE_LIMIT`, `AGENT_HISTORY_RATE_LIMIT` | лимит запросов в минуту (по умолчанию 20/30/60) | значения по умолчанию |
+| `AGENT_CHAT_RATE_LIMIT`, `MENTOR_CHAT_RATE_LIMIT`, `AGENT_HISTORY_RATE_LIMIT` | лимит запросов в минуту (по умолчанию 20/30/60); на `/api/agent/chat` не считается для тарифа «Тестировщик» и внутреннего безлимита — один прогон агента это десятки POST-раундов | значения по умолчанию |
 | `AGENT_MAX_TOKENS` | лимит вывода одного раунда агента (`apps/web/src/lib/core/llm/client.ts`, по умолчанию 8 000) | 8 000 |
 | `AGENT_PLAN_RATE_LIMIT` | запросы общего плана агента в минуту (`/api/agent/plan`, по умолчанию 10) | значение по умолчанию |
 | `BROWSER_AGENT_RATE_LIMIT` | сценарии предпросмотра в минуту (`/api/agent/browser`, по умолчанию 12) | значение по умолчанию |

@@ -178,12 +178,20 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Источник запроса не совпадает с хостом' }, { status: 403 });
   }
 
-  const limit = await safeCheckRateLimit(getClientKey(req), { limit: RATE_LIMIT, windowMs: RATE_WINDOW_MS });
-  if (!limit.ok) {
-    return NextResponse.json(
-      { error: `Слишком много запросов: не чаще ${RATE_LIMIT} в минуту` },
-      { status: 429, headers: { 'Retry-After': String(limit.retryAfterSec) } },
-    );
+  const user = await getSessionUser(req);
+
+  // Лимит запросов в минуту — против абьюза с чужих IP. «Тестировщику» и
+  // внутреннему безлимиту он только мешает: один прогон агента — это десятки
+  // POST-раундов (`requestAgent` на каждый раунд), поэтому их не считаем.
+  const skipRateLimit = user?.plan === 'tester' || user?.plan === 'unlimited';
+  if (!skipRateLimit) {
+    const limit = await safeCheckRateLimit(getClientKey(req), { limit: RATE_LIMIT, windowMs: RATE_WINDOW_MS });
+    if (!limit.ok) {
+      return NextResponse.json(
+        { error: `Слишком много запросов: не чаще ${RATE_LIMIT} в минуту` },
+        { status: 429, headers: { 'Retry-After': String(limit.retryAfterSec) } },
+      );
+    }
   }
 
   // Недельная квота: лимита шагов у агента нет, поэтому деньги стережёт бюджет. Проверяем до вызова модели — иначе отказ стоил бы
@@ -191,7 +199,6 @@ export async function POST(req: Request) {
   // работаем без квоты (`null`), но не без ключа.
   // В режиме задания квота не действует: подписка «вуз/школа» даёт вечную работу
   // над заданиями препода, а границы держат политика файлов и анти-оффтоп.
-  const user = await getSessionUser(req);
   const actor = user
     ? { key: `user:${user.id}`, plan: user.plan }
     : { key: `ip:${getClientKey(req)}`, plan: GUEST_PLAN };
