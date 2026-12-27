@@ -3,8 +3,8 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-import { StyleSwitch } from "@/components/layout/StyleSwitch";
-import { ThemeToggle } from "@/components/layout/ThemeToggle";
+import { StyleSwitch } from "@/landing/components/chrome/StyleSwitch";
+import { ThemeToggle } from "@/landing/components/chrome/ThemeToggle";
 
 const links = [
   ["/landing", "Главная"],

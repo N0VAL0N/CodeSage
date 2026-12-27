@@ -1,7 +1,7 @@
 import Link from "next/link";
-import { HeaderNav } from "@/components/layout/HeaderNav";
-import { StyleSwitch } from "@/components/layout/StyleSwitch";
-import { ThemeToggle } from "@/components/layout/ThemeToggle";
+import { HeaderNav } from "@/landing/components/chrome/HeaderNav";
+import { StyleSwitch } from "@/landing/components/chrome/StyleSwitch";
+import { ThemeToggle } from "@/landing/components/chrome/ThemeToggle";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 

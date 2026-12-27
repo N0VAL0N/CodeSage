@@ -1,4 +1,4 @@
-import { compare } from "@/lib/landing-v2/content";
+import { compare } from "@/landing/content";
 
 export default function ComparisonTable() {
   return (

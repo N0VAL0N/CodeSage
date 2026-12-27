@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { Palette } from "lucide-react";
 
 import { buttonVariants } from "@/components/ui/button";
-import { styleSwitchHref, type LandingStyle } from "@/lib/marketing/style-switch";
+import { styleSwitchHref, type LandingStyle } from "@/landing/style-switch";
 import { cn } from "@/lib/utils";
 
 /**

@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 
 /** Пункты верхнего меню: подсветка активного — часть навигации, а не украшение. */
-export const headerNavItems = [
+const headerNavItems = [
   { href: "/how-it-works", label: "Как это работает" },
   { href: "/security", label: "Безопасность" },
   { href: "/pricing", label: "Цены" },

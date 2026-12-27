@@ -1,5 +1,5 @@
-import { Footer } from "@/components/layout/Footer";
-import { Header } from "@/components/layout/Header";
+import { Footer } from "@/landing/components/chrome/Footer";
+import { Header } from "@/landing/components/chrome/Header";
 
 export default function MarketingLayout({ children }: LayoutProps<"/">) {
   return (

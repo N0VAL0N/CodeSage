@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { useState } from "react";
-import { flows } from "@/lib/landing-v2/content";
+import { flows } from "@/landing/content";
 
 type FlowKey = keyof typeof flows;
 

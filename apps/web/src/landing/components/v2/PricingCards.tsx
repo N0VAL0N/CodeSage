@@ -1,6 +1,6 @@
 import Link from "next/link";
 import Icon from "./Icon";
-import { tiers } from "@/lib/landing-v2/content";
+import { tiers } from "@/landing/content";
 
 export default function PricingCards() {
   return (

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
-import LandingFooter from "@/components/landing-v2/Footer";
-import LandingNav from "@/components/landing-v2/Nav";
+import LandingFooter from "@/landing/components/v2/Footer";
+import LandingNav from "@/landing/components/v2/Nav";
 
 export const metadata: Metadata = {
   title: {
