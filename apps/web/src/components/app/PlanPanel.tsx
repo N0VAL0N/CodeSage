@@ -1,7 +1,15 @@
 import Link from "next/link";
 
-import { PLAN_CATALOG, TOKEN_TOP_UP, formatPlanPrice, planEntry } from "@/lib/billing/catalog";
+import {
+  INSTITUTION_CATALOG,
+  PLAN_CATALOG,
+  TOKEN_TOP_UP,
+  formatPlanPrice,
+  institutionQuote,
+  planEntry,
+} from "@/lib/billing/catalog";
 import { planLabel } from "@/lib/billing/plan";
+import { pluralRu, type PluralForms } from "@/lib/client/plural";
 import {
   DEFAULT_BUDGET_LIMITS,
   compactTokens,
@@ -10,6 +18,11 @@ import {
 import { cn } from "@/lib/utils";
 
 const CARD = "rounded-2xl border border-border/60 p-5";
+
+const PLACE_FORMS: PluralForms = ["место", "места", "мест"];
+
+/** Объём, на котором показываем скидку за места: «100 мест → 340 ₽/место». */
+const VOLUME_EXAMPLE_SEATS = 100;
 
 interface PlanPanelProps {
   /** Тариф из аккаунта; `null` — гость (квоты считаются по IP с лимитом Free). */
@@ -111,6 +124,63 @@ export function PlanPanel({ currentPlan }: PlanPanelProps) {
             </article>
           );
         })}
+      </div>
+
+      <div className="mt-6">
+        <p className="text-sm font-medium">Организациям: преподаватель, ВУЗ, компания</p>
+        <p className="mt-1 max-w-2xl text-xs leading-5 text-muted-foreground">
+          Лицензия организации — это места, а не личный тариф: она открывает классы, задания и
+          отчёты, а места раздаются ключами активации. Цена за место в месяц убывает с объёмом
+          пакета, ниже — смета на минимальный пакет и пример на{" "}
+          {pluralRu(VOLUME_EXAMPLE_SEATS, PLACE_FORMS)}.
+        </p>
+
+        <div className="mt-3 grid gap-4 md:grid-cols-3">
+          {INSTITUTION_CATALOG.map((tariff) => {
+            const base = institutionQuote(tariff.id, tariff.minSeats);
+            const volume = institutionQuote(tariff.id, VOLUME_EXAMPLE_SEATS);
+            const hasVolume = volume.perSeatRub < base.perSeatRub;
+
+            return (
+              <article
+                key={tariff.id}
+                className="flex flex-col rounded-2xl border border-border/60 p-4"
+              >
+                <p className="text-sm font-medium">{tariff.name}</p>
+                <p className="mt-3 text-2xl font-semibold tracking-tight">
+                  {formatPlanPrice(base.perSeatRub)}
+                  <span className="text-sm font-normal text-muted-foreground">
+                    {" "}
+                    / место в месяц
+                  </span>
+                </p>
+                <p className="mt-1 text-xs leading-5 text-muted-foreground">
+                  {pluralRu(base.seats, PLACE_FORMS)} · {formatPlanPrice(base.totalRub)} в месяц
+                </p>
+                {hasVolume ? (
+                  <p className="mt-3 font-mono text-[11px] text-muted-foreground">
+                    {pluralRu(volume.seats, PLACE_FORMS)} →{" "}
+                    {formatPlanPrice(volume.perSeatRub)} / место
+                  </p>
+                ) : null}
+                <p className="mt-3 text-xs leading-5 text-muted-foreground">
+                  {tariff.positioning}
+                </p>
+                <ul className="mt-3 space-y-1.5 text-xs leading-5 text-muted-foreground">
+                  {tariff.features.map((feature) => (
+                    <li key={feature} className="flex gap-2">
+                      <span
+                        aria-hidden
+                        className="mt-2 size-1 shrink-0 rounded-full bg-foreground/40"
+                      />
+                      <span>{feature}</span>
+                    </li>
+                  ))}
+                </ul>
+              </article>
+            );
+          })}
+        </div>
       </div>
 
       <div className="mt-4 rounded-xl border border-border/60 p-4 text-xs leading-5 text-muted-foreground">

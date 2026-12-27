@@ -25,6 +25,14 @@ describe('база знаний поддержки', () => {
     expect(matchFaq('почему 429')?.id).toBe('errors');
   });
 
+  it('узнаёт вопрос про лицензии для организаций', () => {
+    const entry = matchFaq('Есть ли тариф для вуза и компании?');
+
+    expect(entry?.id).toBe('institutions');
+    expect(entry?.answer).toContain('за место в месяц');
+    expect(entry?.answer).toContain('ВУЗ');
+  });
+
   it('возвращает null на вопрос вне базы', () => {
     expect(matchFaq('расскажите анекдот про пингвинов')).toBeNull();
     expect(matchFaq('   ')).toBeNull();

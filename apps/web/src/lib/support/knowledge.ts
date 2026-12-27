@@ -1,4 +1,10 @@
-import { PLAN_CATALOG, TOKEN_TOP_UP, formatPlanPrice } from "@/lib/billing/catalog";
+import {
+  INSTITUTION_CATALOG,
+  PLAN_CATALOG,
+  TOKEN_TOP_UP,
+  formatPlanPrice,
+  institutionQuote,
+} from "@/lib/billing/catalog";
 import { DEFAULT_BUDGET_LIMITS, compactTokens } from "@/lib/core/agent/budget";
 
 /**
@@ -38,12 +44,26 @@ function quotasLine(): string {
 
 const PLANS = `${plansLine()}. Недельная квота токенов на агента и наставника: ${quotasLine()} токенов. Сброс — в понедельник 00:00 UTC, попадания в кэш квоту не тратят.`;
 
+/** Организации: цена за место на минимальном пакете, дальше цена места падает. */
+function institutionsLine(): string {
+  return INSTITUTION_CATALOG.map((tariff) => {
+    const quote = institutionQuote(tariff.id, tariff.minSeats);
+    return `${tariff.name} — ${formatPlanPrice(quote.perSeatRub)} за место в месяц (от ${quote.seats})`;
+  }).join(", ");
+}
+
 export const SUPPORT_FAQ: readonly SupportFaqEntry[] = [
   {
     id: "plans",
     question: "Сколько стоят тарифы и что в них входит?",
     keywords: ["тариф", "цен", "стоит", "стоимост", "подписк", "оплат", "pro", "team", "standard"],
     answer: `Тарифы CodeSage: ${PLANS} Полный состав тарифов открыт в аккаунте: «Профиль» → «Тарифы и квоты».`,
+  },
+  {
+    id: "institutions",
+    question: "Есть ли тарифы для вуза, компании или преподавателя?",
+    keywords: ["для вуза", "для компани", "преподавател", "организац", "кафедр", "места для", "лицензи организац"],
+    answer: `Для организаций есть отдельные лицензии (места, а не личный тариф): ${institutionsLine()}. Цена за место убывает с объёмом пакета. Лицензия открывает создание классов и заданий, пока активна, а места включаются ключами активации в профиле.`,
   },
   {
     id: "top-up",
@@ -166,6 +186,7 @@ export const SUPPORT_SYSTEM_PROMPT = `Ты — бот поддержки CodeSag
 - Докупка токенов: +${compactTokens(TOKEN_TOP_UP.tokens)} за ${TOKEN_TOP_UP.priceRub} ₽ до конца недели.
 - Личная генерация задач: тарифы Pro и Team; преподаватель в своём классе — без ограничения по тарифу.
 - Ключ вуза активируется в профиле и поднимает тариф (Standard, Pro или Team).
+- Лицензии организаций (преподаватель, ВУЗ, компания) — это места: ${institutionsLine()}; цена места убывает с объёмом пакета, активная лицензия даёт право вести классы.
 - Классы: преподаватель создаёт класс и раздаёт код, студент сдаёт решение из песочницы, скрытые тесты прогоняются на сервере.
 - Прогресс: XP за шаги маршрута и решённые задачи, уровень каждые 120 XP, стрик по дням активности в UTC.
 - Предпросмотр: JS/TS, HTML, CSS-only, Python (Pyodide из CDN); SCSS, Markdown и нативные тулчейны пока не собираются.

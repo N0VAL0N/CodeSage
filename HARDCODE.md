@@ -10,6 +10,8 @@
 |---|---|---|---|
 | `apps/web/src/lib/core/agent/budget.ts` | Free 300k / Standard 2M / Pro 8M / Team 30M / «Тестировщик» 30M токенов в неделю; потолок безлимита `UNLIMITED_WEEKLY_TOKENS = 1 000 000 000`; TTL счётчика 8 дней; мягкий порог 80% | env `FREE_WEEKLY_TOKENS`, `STANDARD_WEEKLY_TOKENS`, `PRO_WEEKLY_TOKENS`, `TEAM_WEEKLY_TOKENS`, `TESTER_WEEKLY_TOKENS`, `UNLIMITED_WEEKLY_TOKENS` | недельная квота «новых» токенов; тариф `tester` открывается токеном из `CODESAGE_TESTER_TOKENS` |
 | `apps/web/src/lib/billing/catalog.ts` | Standard 690 ₽, Pro 1990 ₽, Team 6990 ₽, Free 0 ₽; докупка +2M за 299 ₽ | константы каталога | тарифная сетка и пакет докупки |
+| `apps/web/src/lib/billing/catalog.ts` | организации: «Преподаватель» 990 ₽/место (от 1), «ВУЗ» 490 ₽/место (от 30), «Компания» 790 ₽/место (от 5); скидка за объём 10/20/30/40% с 20/50/100/200 мест | `INSTITUTION_CATALOG`, `SEAT_DISCOUNTS` + `institutionQuote(kind, seats)` | витринные цены лицензий организаций: цена места убывает с числом мест, лицензия даёт право вести классы |
+| `apps/web/src/components/app/PlanPanel.tsx` | `VOLUME_EXAMPLE_SEATS = 100` | константа модуля | пример сметы для скидки за объём в карточке организации |
 | `apps/web/src/lib/core/diff/applier.ts` | `SEARCH_RECOMMENDED_LINES = 10` | промпт (отдельный коммит) | рекомендация размера SEARCH; жёсткого лимита строк нет |
 | `apps/web/src/lib/server/chat-store.ts` | история 120 сообщений, TTL 7 дней, 5 фактов, 8 000 символов/сообщение, 500 символов/факт | константы модуля | память диалога в KV |
 | `apps/web/src/lib/core/agent/history.ts` | compact trigger 40 сообщений, keep recent 12, stub 40 символов; ContextPolicy `window = 48`, `maxChars = 8 000`, `reasoning_content ≤ 12 000` | константы модуля | Auto Compact, обрезка окна и reasoning в истории |
@@ -86,8 +88,8 @@
 
 | Где | Значение | Заметка |
 |---|---|---|
-| `apps/web/src/app/(marketing)/pricing/page.tsx` | тарифы и цены берутся из `PLAN_CATALOG` | лендинг и FAQ |
-| `apps/web/src/lib/landing-v2/content.ts` | тарифы и цены берутся из `PLAN_CATALOG` | дополнительный лендинг `/landing` |
+| `apps/web/src/landing/pages/classic/pricing.tsx` | тарифы и цены берутся из `PLAN_CATALOG` | лендинг и FAQ |
+| `apps/web/src/landing/content.ts` | тарифы и цены берутся из `PLAN_CATALOG`, контент обоих лендингов | дополнительный лендинг `/landing` |
 | `apps/web/src/lib/billing/pricing.ts` | наценка/курс юаня и окна peak/off-peak | юнит-экономика |
 | `apps/web/src/lib/billing/plan.ts` | `student_pro` / `student_edu` → Standard; `pro` → Pro; `generator` / `student_generator` / `pro_plus` → Team | лицензии |
 | `apps/web/src/lib/server/task-quota.ts` | Free 3 задачи/день (исторический fallback; Pro/Team безлимитны) | `DEFAULT_FREE_DAILY_TASKS` |

@@ -5,12 +5,17 @@ import { eq } from "drizzle-orm";
 
 import { getDb } from "../src/db";
 import { activationKeys, organizations, orgLicenses } from "../src/db/schema";
+import {
+  INSTITUTION_KINDS,
+  institutionKind,
+  type InstitutionKind,
+} from "../src/lib/billing/catalog";
 
 dotenv.config({ path: ".env.local" });
 
 /**
  * Генератор ключей для вузов (B2B).
- * Использование: npx tsx scripts/generate-keys.ts "МГУ" 100 [plan]
+ * Использование: npx tsx scripts/generate-keys.ts "МГУ" 100 [plan] [kind]
  *
  * Ключ живёт в `activation_keys` и привязан к лицензии организации. Студент
  * активирует его через `/api/billing/activate` — только после входа в аккаунт.
@@ -19,11 +24,28 @@ dotenv.config({ path: ".env.local" });
  * `CODESAGE_TESTER_TOKENS`) или `unlimited` (внутренний безлимит); старые
  * алиасы `generator` / `student_generator` / `pro_plus` продолжают работать и
  * дают Team. Маппинг — `src/lib/billing/plan.ts`.
+ *
+ * `kind` — вид организации (`teacher` | `university` | `company`, по умолчанию
+ * `university`): он даёт пользователю право вести классы, пока лицензия активна
+ * (`src/lib/billing/institution.ts`).
  */
 
 const ORG_NAME = process.argv[2] || "Тестовый ВУЗ";
 const SEATS_COUNT = Number.parseInt(process.argv[3] || "50", 10);
 const LICENSE_PLAN = process.argv[4] || "student_pro";
+
+/** Вид организации из аргумента; неизвестный — отказ до похода в БД. */
+function resolveLicenseKind(value: string | undefined): InstitutionKind {
+  const kind = institutionKind(value ?? "university");
+  if (kind) return kind;
+
+  console.error(
+    `❌ Неизвестный вид организации «${value}». Допустимо: ${INSTITUTION_KINDS.join(", ")}`,
+  );
+  throw new Error(`Неизвестный вид организации: ${value}`);
+}
+
+const LICENSE_KIND = resolveLicenseKind(process.argv[5]);
 
 if (!Number.isInteger(SEATS_COUNT) || SEATS_COUNT <= 0) {
   console.error("❌ Количество мест должно быть положительным целым числом");
@@ -61,7 +83,7 @@ async function main(): Promise<void> {
   const db = getDb();
 
   console.log(
-    `[Init] Генерация ${SEATS_COUNT} ключей для организации: "${ORG_NAME}" (тариф ${LICENSE_PLAN})...`,
+    `[Init] Генерация ${SEATS_COUNT} ключей для организации: "${ORG_NAME}" (тариф ${LICENSE_PLAN}, вид ${LICENSE_KIND})...`,
   );
 
   let org = await db.query.organizations.findFirst({
@@ -86,6 +108,7 @@ async function main(): Promise<void> {
     .insert(orgLicenses)
     .values({
       orgId: org.id,
+      kind: LICENSE_KIND,
       plan: LICENSE_PLAN,
       totalSeats: SEATS_COUNT,
       usedSeats: 0,

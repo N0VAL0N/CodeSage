@@ -117,6 +117,11 @@ export const organizations = pgTable("organizations", {
 export const orgLicenses = pgTable("org_licenses", {
   id: uuid("id").primaryKey().defaultRandom(),
   orgId: uuid("org_id").references(() => organizations.id, { onDelete: "cascade" }).notNull(),
+  /**
+   * Вид организации: `teacher` | `university` | `company` (`INSTITUTION_CATALOG` в
+   * `src/lib/billing/catalog.ts`). Даёт право вести классы, пока лицензия активна.
+   */
+  kind: text("kind").default("university").notNull(),
   plan: text("plan").notNull(), // "student_pro", "student_edu"
   totalSeats: integer("total_seats").notNull(), // Сколько всего мест куплено (например, 100)
   usedSeats: integer("used_seats").default(0).notNull(), // Сколько уже активировано

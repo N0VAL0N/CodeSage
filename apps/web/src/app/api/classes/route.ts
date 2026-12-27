@@ -20,6 +20,7 @@ const STATUS_BY_CODE: Record<ClassError['code'], number> = {
   not_found: 404,
   already_member: 409,
   code_conflict: 500,
+  license_required: 403,
 };
 
 function unauthorized() {

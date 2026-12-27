@@ -20,6 +20,7 @@ const CLASS_ERROR_STATUS: Record<ClassError['code'], number> = {
   not_found: 404,
   already_member: 409,
   code_conflict: 500,
+  license_required: 403,
 };
 
 const ASSIGNMENT_ERROR_STATUS: Record<AssignmentError['code'], number> = {

@@ -3,8 +3,9 @@ import { randomInt } from 'node:crypto';
 import { and, count, desc, eq, inArray } from 'drizzle-orm';
 
 import { getDb } from '@/db';
-import { classMembers, classes } from '@/db/schema';
+import { activationKeys, classMembers, classes, orgLicenses } from '@/db/schema';
 import { generateInviteCode, normalizeInviteCode, validateClassName, validateClassDescription, type ClassRole } from '@/lib/classes/logic';
+import { isActiveClassLicense } from '@/lib/billing/institution';
 import { isUniqueViolation } from '@/lib/server/api-errors';
 
 /**
@@ -25,7 +26,25 @@ export interface ClassSummary {
   joinedAt: string;
 }
 
-export type ClassErrorCode = 'invalid' | 'not_found' | 'already_member' | 'code_conflict';
+export type ClassErrorCode = 'invalid' | 'not_found' | 'already_member' | 'code_conflict' | 'license_required';
+
+/**
+ * Можно ли заводить классы: нужна активная лицензия организации.
+ *
+ * Пользователь связан с лицензией через активационный ключ: ключ выдаётся на
+ * лицензию (`activation_keys.licenseId`), при активации помнит, кто его ввёл.
+ * Личный тариф (`users.plan`) здесь ни при чём — он про недельную квоту.
+ */
+export async function hasClassLicense(userId: string): Promise<boolean> {
+  const db = getDb();
+  const rows = await db
+    .select({ kind: orgLicenses.kind, validUntil: orgLicenses.validUntil })
+    .from(activationKeys)
+    .innerJoin(orgLicenses, eq(activationKeys.licenseId, orgLicenses.id))
+    .where(eq(activationKeys.usedByUserId, userId));
+
+  return rows.some((license) => isActiveClassLicense(license));
+}
 
 /** Роль пользователя в конкретном классе: одна проверка для роутов и сервисов. */
 export async function getClassRole(userId: string, classId: string): Promise<ClassRole | null> {
@@ -137,6 +156,14 @@ export async function createClass(
 
   const description = validateClassDescription(input.description);
   if (!description.ok) throw new ClassError('invalid', description.error);
+
+  // Вести классы может только преподаватель с активной лицензией организации.
+  if (!(await hasClassLicense(userId))) {
+    throw new ClassError(
+      'license_required',
+      'Создавать классы могут преподаватели с активной лицензией («Преподаватель», «ВУЗ» или «Компания»). Активируйте ключ в профиле.',
+    );
+  }
 
   const db = getDb();
   let created: { id: string; inviteCode: string } | null = null;

@@ -122,3 +122,129 @@ export function planEntry(plan: BudgetPlan): PlanCatalogEntry {
 export function formatPlanPrice(priceRub: number): string {
   return `${priceRub} ₽`;
 }
+
+// ==========================================
+// Организации: ВУЗ, компания, преподаватель
+// ==========================================
+
+/**
+ * Тарифы для организаций.
+ *
+ * Это НЕ `users.plan` (личный тариф остаётся `free` | `standard` | `pro` | `team` |
+ * `tester`): организация покупает лицензию — `org_licenses.kind` плюс места.
+ * Цена указана за место в месяц и убывает с объёмом пакета, поэтому итог считает
+ * `institutionQuote(kind, seats)`, а не таблица «цена = константа».
+ *
+ * Цифры витринные (их легко заменить): структура «вид → базовая цена места →
+ * минимальный пакет → скидка за объём» важнее конкретных рублей.
+ */
+export type InstitutionKind = "teacher" | "university" | "company";
+
+export interface InstitutionTariff {
+  id: InstitutionKind;
+  name: string;
+  /** Цена за место в месяц на минимальном пакете, до скидки за объём. */
+  baseSeatPriceRub: number;
+  /** Минимальное количество мест в пакете. */
+  minSeats: number;
+  positioning: string;
+  features: string[];
+}
+
+export const INSTITUTION_KINDS: readonly InstitutionKind[] = ["teacher", "university", "company"];
+
+export const INSTITUTION_CATALOG: readonly InstitutionTariff[] = [
+  {
+    id: "teacher",
+    name: "Преподаватель",
+    baseSeatPriceRub: 990,
+    minSeats: 1,
+    positioning: "Один преподаватель и его группы",
+    features: [
+      "Создание классов и заданий",
+      "Скрытые тесты и отчёты по студентам",
+      "Генератор заданий без недельной квоты",
+    ],
+  },
+  {
+    id: "university",
+    name: "ВУЗ",
+    baseSeatPriceRub: 490,
+    minSeats: 30,
+    positioning: "Кафедра или поток: места для студентов",
+    features: [
+      "Места для студентов: ключи активации",
+      "Классы, задания, скрытые тесты и отчёты",
+      "Единый счёт и договор, срок действия — год",
+    ],
+  },
+  {
+    id: "company",
+    name: "Компания",
+    baseSeatPriceRub: 790,
+    minSeats: 5,
+    positioning: "Онбординг и обучение разработчиков",
+    features: [
+      "Места для инженеров: ключи активации",
+      "Классы и задания для внутренних курсов",
+      "Отчёты по сдачам и история попыток",
+    ],
+  },
+];
+
+/** Скидка за объём: с какого числа мест и какая доля от базовой цены. */
+const SEAT_DISCOUNTS: ReadonlyArray<{ from: number; share: number }> = [
+  { from: 200, share: 0.4 },
+  { from: 100, share: 0.3 },
+  { from: 50, share: 0.2 },
+  { from: 20, share: 0.1 },
+];
+
+export interface InstitutionQuote {
+  kind: InstitutionKind;
+  name: string;
+  /** Мест в пакете (не меньше минимального). */
+  seats: number;
+  /** Цена за место в месяц после скидки за объём. */
+  perSeatRub: number;
+  /** Итог за месяц: места × цена места. */
+  totalRub: number;
+  /** Скидка за объём в долях: 0 — без скидки. */
+  discount: number;
+}
+
+/** «teacher» / «university» / «company» — строго, мусор даёт `null`. */
+export function institutionKind(value: unknown): InstitutionKind | null {
+  return typeof value === "string" && (INSTITUTION_KINDS as readonly string[]).includes(value)
+    ? (value as InstitutionKind)
+    : null;
+}
+
+export function institutionTariff(kind: InstitutionKind): InstitutionTariff {
+  return INSTITUTION_CATALOG.find((entry) => entry.id === kind) ?? INSTITUTION_CATALOG[0];
+}
+
+/**
+ * Смета организации: сколько стоят места выбранного вида.
+ *
+ * Чистая функция без БД и `Date.now()` — её же показывает `PlanPanel` и по ней
+ * считается счёт. Мест меньше минимального пакета не бывает: округляем вверх до
+ * `minSeats`, иначе «ВУЗ на одного студента» стоил бы дешевле «Преподавателя».
+ */
+export function institutionQuote(kind: InstitutionKind, seats: number): InstitutionQuote {
+  const tariff = institutionTariff(kind);
+  const requested = Number.isFinite(seats) ? Math.floor(seats) : tariff.minSeats;
+  const count = Math.max(tariff.minSeats, requested);
+  const discount = SEAT_DISCOUNTS.find((tier) => count >= tier.from)?.share ?? 0;
+  // Цену места держим круглой: «441 ₽» в счёте выглядит как ошибка расчёта.
+  const perSeatRub = Math.round((tariff.baseSeatPriceRub * (1 - discount)) / 10) * 10;
+
+  return {
+    kind: tariff.id,
+    name: tariff.name,
+    seats: count,
+    perSeatRub,
+    totalRub: perSeatRub * count,
+    discount,
+  };
+}
