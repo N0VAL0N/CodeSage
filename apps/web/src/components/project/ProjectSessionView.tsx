@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 
 import { AgentPanel } from "@/components/project/AgentPanel";
 import { ChatTabs } from "@/components/project/ChatTabs";
+import { GithubPanel } from "@/components/project/GithubPanel";
 import { HistoryPanel } from "@/components/project/HistoryPanel";
 import { MentorChat } from "@/components/project/MentorChat";
 import { PlanCanvas } from "@/components/project/PlanCanvas";
@@ -943,13 +944,21 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
             </div>
 
             {rightTab === "history" ? (
-              <div className="min-h-0 flex-1 overflow-y-auto">
+              <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
                 <HistoryPanel
                   changes={ide.changes}
                   commits={ide.commits}
                   onCheckpoint={checkpoint}
                   onRollback={rollbackCheckpoint}
                   onRefresh={refreshGit}
+                />
+                <GithubPanel
+                  files={ide.files}
+                  readFile={ide.readFile}
+                  writeFile={ide.writeFile}
+                  deleteFile={ide.deleteFile}
+                  autoCheckpoint={autoCheckpoint}
+                  refreshGit={refreshGit}
                 />
               </div>
             ) : rightTab === "terminal" ? (
