@@ -74,7 +74,3 @@ export function getOrRestoreSession(
 
   return restoreSession(id, { skeletonText, policyMd: envelope?.policyMd });
 }
-
-export function deleteSession(id: string): void {
-  sessions.delete(id);
-}

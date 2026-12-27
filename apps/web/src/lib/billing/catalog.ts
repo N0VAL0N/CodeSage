@@ -25,7 +25,7 @@ export interface PlanCatalogEntry {
 }
 
 /** Сколько недель закладываем в месячный потолок для отображения. */
-export const MONTHLY_WEEKS = 4;
+const MONTHLY_WEEKS = 4;
 
 /** Докупка токенов сверх недельной квоты: цена и объём пакета. */
 export const TOKEN_TOP_UP = {

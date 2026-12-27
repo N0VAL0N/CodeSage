@@ -24,16 +24,6 @@ export type { AgentStreamToolCall } from '../agent/tool-call-stream';
  */
 const MENTOR_CONTOUR: ContourId = 'learn_with_teacher';
 
-export interface LLMResponse {
-  content: string;
-  usage: {
-    promptTokens: number;
-    completionTokens: number;
-    cacheHitTokens: number;
-    cacheMissTokens: number;
-  };
-}
-
 /** Поля usage, которые DeepSeek добавляет поверх OpenAI-схемы. */
 export interface DeepSeekUsage {
   prompt_tokens?: number;
@@ -98,34 +88,6 @@ function buildMessages(
 
   messages.push({ role: 'user', content: userMessage });
   return messages;
-}
-
-export async function askMentor(
-  payload: ContextPayload,
-  step: PlanStep | null,
-  userMessage: string,
-  options: MentorOptions = {},
-): Promise<LLMResponse> {
-  const deepseek = getClient();
-  const response = await deepseek.chat.completions.create({
-    model: 'deepseek-flash',
-    messages: buildMessages(payload, step, userMessage, options.tutorDynamic),
-    temperature: 0.3,
-    max_tokens: 800,
-  });
-
-  const choice = response.choices[0];
-  const usage = response.usage as DeepSeekUsage | undefined;
-
-  return {
-    content: choice.message.content || '',
-    usage: {
-      promptTokens: usage?.prompt_tokens || 0,
-      completionTokens: usage?.completion_tokens || 0,
-      cacheHitTokens: usage?.prompt_cache_hit_tokens || 0,
-      cacheMissTokens: usage?.prompt_cache_miss_tokens || 0,
-    },
-  };
 }
 
 export async function askMentorStream(

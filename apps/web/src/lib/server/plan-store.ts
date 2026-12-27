@@ -46,9 +46,3 @@ export function getAgentPlanRepository(): PlanRepository {
 
   return repository;
 }
-
-/** Только для тестов: сбросить синглтоны между кейсами. */
-export function resetPlanRepository(): void {
-  delete globalForPlan.__codesagePlanRepo;
-  delete globalForPlan.__codesageAgentPlanRepo;
-}

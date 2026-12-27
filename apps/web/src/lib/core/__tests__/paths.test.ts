@@ -1,13 +1,12 @@
 import { describe, it, expect } from 'vitest';
+import { PROJECT_IMPORT_EXTENSIONS, WORKSPACE_EXTENSIONS } from '../formats';
 import {
   isIgnoredPath,
   isProjectImportPath,
   isSupportedPath,
   isWorkspaceTextPath,
   normalizeProjectPath,
-  PROJECT_IMPORT_EXTENSIONS,
   SUPPORTED_EXTENSIONS,
-  WORKSPACE_EXTENSIONS,
 } from '../paths';
 
 describe('normalizeProjectPath', () => {

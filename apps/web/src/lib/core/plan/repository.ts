@@ -24,7 +24,7 @@ import type { PlanSource, PlanStep, StepCheck, StepStatus } from '../types';
  * - попытки на шаге ограничены, уровень подсказки — 1..5.
  */
 
-export const PLAN_KEY_PREFIX = 'plan:';
+const PLAN_KEY_PREFIX = 'plan:';
 /**
  * Общий план агента хранится отдельно от учебного плана: у них разные экраны,
  * разные TTL-сценарии и один и тот же репозиторий. Новый префикс не даёт
@@ -35,7 +35,7 @@ export const AGENT_PLAN_KEY_PREFIX = 'agent-plan:';
 export const PLAN_TTL_SEC = 7 * 24 * 60 * 60;
 export const MAX_HINT_LEVEL = HINT_LEVELS.length;
 /** Страховка от бесконечного цикла «спросил ещё раз». */
-export const MAX_ATTEMPTS = 20;
+const MAX_ATTEMPTS = 20;
 /** Шаг от модели не знает своего XP — даём среднюю цену. */
 export const DEFAULT_STEP_XP = 10;
 

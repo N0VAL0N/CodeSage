@@ -32,7 +32,7 @@ export interface ReplaceResult {
   replacements: number;
 }
 
-export const DEFAULT_SEARCH_LIMIT = 500;
+const DEFAULT_SEARCH_LIMIT = 500;
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

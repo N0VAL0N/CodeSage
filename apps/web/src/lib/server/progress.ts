@@ -19,7 +19,7 @@ import {
  */
 
 /** Сколько ключей шагов храним: маршрут около 100, запас на несколько треков. */
-export const MAX_COMPLETED_KEYS = 500;
+const MAX_COMPLETED_KEYS = 500;
 
 const MAX_XP = 10_000_000;
 const MAX_STREAK = 3_650;

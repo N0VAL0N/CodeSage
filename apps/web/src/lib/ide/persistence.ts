@@ -18,7 +18,7 @@ export const WORKSPACE_STORAGE_KEY = 'codesage:workspace:v1';
  * другого проекта не перетирает предыдущий. Метаданные сессии лежат отдельно
  * (`codesage:project-meta:<id>` в `projects.ts`).
  */
-export const PROJECT_FILES_PREFIX = 'codesage:project:';
+const PROJECT_FILES_PREFIX = 'codesage:project:';
 /** Бюджет снимка: остальное место в квоте нужно самой странице. */
 export const MAX_SNAPSHOT_CHARS = 1_500_000;
 /** Один файл больше этого в localStorage не кладём — это уже бинарь или бандл. */

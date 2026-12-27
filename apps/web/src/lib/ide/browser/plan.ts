@@ -8,7 +8,7 @@
 
 import { MAX_PLAN_STEPS } from './protocol';
 
-export const BROWSER_ACTIONS = ['click', 'type', 'wait', 'assert', 'read', 'open'] as const;
+const BROWSER_ACTIONS = ['click', 'type', 'wait', 'assert', 'read', 'open'] as const;
 export type BrowserAction = (typeof BROWSER_ACTIONS)[number];
 
 export interface BrowserStep {

@@ -1,6 +1,6 @@
 import { CORE_CONFIG } from '../config';
 
-export const INJECTION_REGEXES: RegExp[] = [
+const INJECTION_REGEXES: RegExp[] = [
   ...CORE_CONFIG.INJECTION_PATTERNS,
   /run\s+this/i,
   /execute\s+script/i,

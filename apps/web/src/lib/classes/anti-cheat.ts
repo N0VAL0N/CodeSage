@@ -27,8 +27,8 @@ export interface AntiCheatSummary {
 
 export const FAST_SUBMIT_MS = 60_000;
 export const LARGE_PASTE_CHARS = 200;
-export const MANY_PASTES = 3;
-export const MANY_COPIES = 5;
+const MANY_PASTES = 3;
+const MANY_COPIES = 5;
 
 function asCount(value: number, max: number): number {
   if (!Number.isFinite(value) || value <= 0) return 0;

@@ -6,8 +6,8 @@
  * при отображении, поэтому чужие проекты не тащат мусор вкладок.
  */
 
-export const EDITOR_TABS_STORAGE_KEY = 'codesage:editor-tabs:v1';
-export const MAX_OPEN_TABS = 12;
+const EDITOR_TABS_STORAGE_KEY = 'codesage:editor-tabs:v1';
+const MAX_OPEN_TABS = 12;
 
 export function normalizeTabPaths(paths: unknown): string[] {
   if (!Array.isArray(paths)) return [];
@@ -113,8 +113,4 @@ export function openEditorTab(path: string): string[] {
 
 export function closeEditorTab(path: string): string[] {
   return writeTabs(closeTabPath(getEditorTabsSnapshot(), path));
-}
-
-export function clearEditorTabs(): string[] {
-  return writeTabs([]);
 }

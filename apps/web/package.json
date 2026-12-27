@@ -28,7 +28,6 @@
     "@codesage/content": "workspace:*",
     "@monaco-editor/react": "^4.7.0",
     "@neondatabase/serverless": "^1.2.2",
-    "@vscode/tree-sitter-wasm": "^0.3.1",
     "almostnode": "^0.2.14",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",

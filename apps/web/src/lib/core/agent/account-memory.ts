@@ -14,9 +14,9 @@ import type { AgentMessage } from './history';
 export const ACCOUNT_MEMORY_PREFIX = '[ПАМЯТЬ АККАУНТА]';
 export const MAX_ACCOUNT_MEMORY_ENTRIES = 12;
 export const MAX_ACCOUNT_MEMORY_CHARS = 900;
-export const MAX_ACCOUNT_MEMORY_REQUEST_CHARS = 180;
-export const MAX_ACCOUNT_MEMORY_RESPONSE_CHARS = 260;
-export const MAX_ACCOUNT_MEMORY_FILES = 8;
+const MAX_ACCOUNT_MEMORY_REQUEST_CHARS = 180;
+const MAX_ACCOUNT_MEMORY_RESPONSE_CHARS = 260;
+const MAX_ACCOUNT_MEMORY_FILES = 8;
 
 function oneLine(value: string, maxChars: number): string {
   const clean = value.replace(/\s+/g, ' ').trim();

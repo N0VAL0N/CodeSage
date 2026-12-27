@@ -1,10 +1,9 @@
+import { PROJECT_IMPORT_EXTENSIONS, WORKSPACE_EXTENSIONS } from "@/lib/core/formats";
 import {
   isProjectImportPath,
   isSupportedPath,
   normalizeProjectPath,
-  PROJECT_IMPORT_EXTENSIONS,
   SUPPORTED_EXTENSIONS,
-  WORKSPACE_EXTENSIONS,
 } from "@/lib/core/paths";
 
 export interface PickedFile {
@@ -40,7 +39,7 @@ export {
 
 export const MAX_FILES = 250;
 export const MAX_FILE_BYTES = 160 * 1024;
-export const MAX_TOTAL_BYTES = 4 * 1024 * 1024;
+const MAX_TOTAL_BYTES = 4 * 1024 * 1024;
 
 export function normalizePath(path: string): string {
   return normalizeProjectPath(path);

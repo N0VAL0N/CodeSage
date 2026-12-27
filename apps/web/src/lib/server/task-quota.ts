@@ -16,7 +16,7 @@ import { getKv, type KvStore } from './kv';
  * запросы не могут оба прочитать «осталось 0» и одновременно пройти лимит.
  */
 
-export const DEFAULT_FREE_DAILY_TASKS = 3;
+const DEFAULT_FREE_DAILY_TASKS = 3;
 
 /** Запас по TTL: счётчик прошлых суток должен дожить до деплоя «сброса». */
 const KV_SLACK_SEC = 60 * 60 * 12;

@@ -36,12 +36,6 @@ function remember(result: ClassesResult): ClassesResult {
   return result;
 }
 
-export function invalidateClasses(): void {
-  cached = null;
-  cachedAt = 0;
-  inFlight = null;
-}
-
 export async function fetchClasses(options: { force?: boolean } = {}): Promise<ClassesResult> {
   if (!options.force && cached && Date.now() - cachedAt < TTL_MS) {
     return cached;

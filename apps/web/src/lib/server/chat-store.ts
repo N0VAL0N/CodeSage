@@ -21,19 +21,19 @@ import { getKv, type KvStore } from './kv';
 /** Сколько последних сообщений держим в облаке одной сессии. */
 export const MAX_STORED_MESSAGES = 120;
 /** Сколько живёт история без активности. */
-export const HISTORY_TTL_SEC = 60 * 60 * 24 * 7;
+const HISTORY_TTL_SEC = 60 * 60 * 24 * 7;
 /** Одно сообщение храним усечённым: полный контекст всё равно ужимается на клиенте. */
 export const MAX_STORED_MESSAGE_CHARS = 8_000;
 /** Длинная память: несколько последних сжатых фактов. */
-export const MAX_STORED_FACTS = 5;
-export const MAX_FACT_CHARS = 500;
+const MAX_STORED_FACTS = 5;
+const MAX_FACT_CHARS = 500;
 
 /** sessionId приходит из браузера и попадает в ключ Redis — только безопасный алфавит. */
 const SESSION_ID_PATTERN = /^[A-Za-z0-9_-]{6,64}$/;
 /** Идентификатор аккаунта короче sessionId (dev-id может быть любым), но тоже безопасный. */
 const ACCOUNT_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 /** Итерационная память аккаунта живёт дольше сессии: месяц без активности. */
-export const ACCOUNT_MEMORY_TTL_SEC = 30 * 24 * 60 * 60;
+const ACCOUNT_MEMORY_TTL_SEC = 30 * 24 * 60 * 60;
 
 export function isValidSessionId(id: unknown): id is string {
   return typeof id === 'string' && SESSION_ID_PATTERN.test(id);
@@ -77,14 +77,6 @@ export async function savePlanDigest(
 ): Promise<void> {
   if (!isValidSessionId(sessionId) || !PLAN_DIGEST_PATTERN.test(digest)) return;
   await store.set(planDigestKey(sessionId), digest, HISTORY_TTL_SEC);
-}
-
-export async function loadPlanDigest(
-  sessionId: string,
-  store: KvStore = getKv(),
-): Promise<string | null> {
-  if (!isValidSessionId(sessionId)) return null;
-  return store.get(planDigestKey(sessionId));
 }
 
 /**

@@ -34,7 +34,7 @@ import { getKv, type KvStore } from './kv';
  */
 
 /** План по умолчанию: пока нет входа, все — гости. */
-export const DEFAULT_PLAN: BudgetPlan = 'free';
+const DEFAULT_PLAN: BudgetPlan = 'free';
 
 /** Лимиты недели: env переопределяет значения по умолчанию. */
 export function planLimits(): BudgetLimits {

@@ -18,7 +18,7 @@
 | `apps/web/src/lib/core/llm/client.ts` | `DEFAULT_AGENT_MAX_TOKENS = 8 000` | env `AGENT_MAX_TOKENS` | лимит вывода одного раунда агента; `finish_reason: length` считается обрывом, а не валидным tool_call |
 | `apps/web/src/lib/support/knowledge.ts` | `SUPPORT_MAX_MESSAGES = 6`, `SUPPORT_MAX_MESSAGE_CHARS = 2 000` | константы модуля | история и длина реплики чата поддержки; FAQ и системный промпт берут цифры из `catalog.ts`/`budget.ts` |
 | `apps/web/src/app/api/support/chat/route.ts` | `SUPPORT_RATE_LIMIT` (20/мин), `SUPPORT_MAX_TOKENS` (800), `temperature: 0.2`, `thinking: disabled` | env `SUPPORT_RATE_LIMIT`, `SUPPORT_MAX_TOKENS` | бот поддержки: лимит и ответ модели; FAQ отвечает без токенов |
-| `apps/web/src/lib/ide/browser/protocol.ts` | `MAX_PLAN_STEPS = 8`, `SNAPSHOT_MAX_CHARS = 1 400`, `STEP_MAX_CHARS = 160`, `SNAPSHOT_MAX_NODES = 400`, mobile 390×844 | константы модуля | экономика DOM-агента |
+| `apps/web/src/lib/ide/browser/protocol.ts` | `MAX_PLAN_STEPS = 8`, `SNAPSHOT_MAX_CHARS = 1 400`, `STEP_MAX_CHARS = 160`, mobile 390×844 | константы модуля | экономика DOM-агента; узел-лимит снимка (`MAX_NODES = 400`) живёт в `preview-script.ts` рядом со скриптом iframe |
 | `apps/web/src/app/api/agent/browser/route.ts` | `PLAN_MAX_TOKENS = 700`, `REPORT_MAX_TOKENS = 400`, `MAX_LOG_LINES = 12` | константы роута | лимиты двух вызовов DOM-агента |
 | `apps/web/src/lib/core/agent/planner.ts` | шаги/ветки плана — структура, лимит раундов отсутствует | — | план как данные |
 | `apps/web/src/lib/core/agent/plan-generator.ts` | `MAX_GENERATED_STEPS = 3`, `MAX_SUBSTEPS = 5` | константы модуля | общий план 1–3 этапа, внутри этапа 2–5 микро-шагов |

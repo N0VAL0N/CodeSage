@@ -9,11 +9,11 @@ import { invalid, valid, type Validation } from '../core/validation/result';
  * а ежедневная проблема.
  */
 
-export const CLASS_NAME_MIN = 2;
+const CLASS_NAME_MIN = 2;
 export const CLASS_NAME_MAX = 60;
-export const CLASS_DESCRIPTION_MAX = 280;
+const CLASS_DESCRIPTION_MAX = 280;
 
-export const INVITE_CODE_LENGTH = 8;
+const INVITE_CODE_LENGTH = 8;
 export const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 export type ClassRole = 'teacher' | 'student';

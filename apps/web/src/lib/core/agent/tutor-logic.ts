@@ -17,7 +17,7 @@ import { FREE_ATTEMPTS, HINT_LEVELS, MAX_HINT_LEVEL } from '@codesage/content/tu
 export { FREE_ATTEMPTS, MAX_HINT_LEVEL };
 
 /** С этой попытки наставник может выдать готовый код обычным текстом. */
-export const READY_CODE_ATTEMPTS = 3;
+const READY_CODE_ATTEMPTS = 3;
 
 /** Длинный файл в промпт не влезет: код студента режем до разумного куска. */
 export const MAX_STUDENT_CODE_CHARS = 6_000;

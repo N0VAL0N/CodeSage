@@ -49,8 +49,8 @@ export interface SymbolIndexStats {
 export type SymbolParser = (path: string, content: string) => Promise<CodeSymbol[]>;
 
 /** Больше в память вкладки не кладём: грамматика парсит текст, а не весь монорепо. */
-export const SYMBOL_FILES_LIMIT = 400;
-export const SYMBOL_RESULT_LIMIT = 20;
+const SYMBOL_FILES_LIMIT = 400;
+const SYMBOL_RESULT_LIMIT = 20;
 const SYMBOL_MAX_CHARS = 2_000;
 
 /** Стрелочные функции: имя живёт в переменной, а не в самой функции. */

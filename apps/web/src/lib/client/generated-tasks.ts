@@ -24,8 +24,8 @@ import {
  * поэтому подменённый JSON не превращается в исполняемый файл вне песочницы.
  */
 
-export const GENERATED_TASKS_KEY = 'codesage:generated-tasks:v1';
-export const MAX_GENERATED_TASKS = 8;
+const GENERATED_TASKS_KEY = 'codesage:generated-tasks:v1';
+const MAX_GENERATED_TASKS = 8;
 
 export interface GeneratedTaskRecord extends GeneratedLesson {
   id: string;

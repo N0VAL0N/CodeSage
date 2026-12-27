@@ -31,10 +31,6 @@ let cached: MeResponse | null = null;
 let cachedAt = 0;
 let inFlight: Promise<MeResponse> | null = null;
 
-export function getCachedMe(): MeResponse | null {
-  return cached;
-}
-
 export function setCachedMe(value: MeResponse): void {
   cached = value;
   cachedAt = Date.now();

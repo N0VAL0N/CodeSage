@@ -1,26 +1,5 @@
-import type { PlanStep } from '../lib/core/types';
 import type { BudgetState } from '../lib/core/agent/budget';
 import type { LoopKind } from '../lib/core/agent/loop-guard';
-
-interface AgentHistoryToolCall {
-  id: string;
-  type: 'function';
-  function: { name: string; arguments: string };
-}
-
-// Запрос от клиента к /api/agent/chat
-export interface AgentChatRequest {
-  /** true — ответ приходит SSE-потоком (message/usage/tool_calls/done). */
-  stream?: boolean;
-  history: Array<{
-    role: 'system' | 'user' | 'assistant' | 'tool';
-    content: string | null;
-    tool_calls?: AgentHistoryToolCall[];
-    tool_call_id?: string;
-    /** DeepSeek thinking-mode: assistant-сообщения возвращают свой reasoning. */
-    reasoning_content?: string | null;
-  }>;
-}
 
 export interface AgentToolCallResult {
   id: string;
@@ -63,16 +42,4 @@ export interface AgentChatResponse {
    * тогда интерфейс не рисует шкалу, а не врёт про «безлимит».
    */
   budget?: BudgetState;
-}
-
-// Запрос на генерацию плана
-export interface GeneratePlanRequest {
-  userTask: string;
-  skeletonText: string;
-  policyMd?: string;
-}
-
-// Ответ с планом
-export interface GeneratePlanResponse {
-  steps: Omit<PlanStep, 'id' | 'status' | 'result' | 'tokensUsed'>[];
 }

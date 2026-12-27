@@ -21,13 +21,13 @@ export const LOOP_THINKING_SUFFIX_CHARS = 80;
 /** То же для видимого ответа: абзац длиннее — уже не случайное совпадение. */
 export const LOOP_OUTPUT_SUFFIX_CHARS = 100;
 /** Один и тот же абзац столько раз подряд — semantic loop. */
-export const LOOP_SEMANTIC_REPEATS = 3;
+const LOOP_SEMANTIC_REPEATS = 3;
 /** Минимальная длина абзаца для semantic loop (короткие «ок» не считаем). */
-export const LOOP_SEMANTIC_MIN_CHARS = 40;
+const LOOP_SEMANTIC_MIN_CHARS = 40;
 /** Окно «застоя» по ходам. */
 export const LOOP_STAGNATION_TURNS = 4;
 /** Похожесть thinking по Jaccard, начиная с которой ход считается застоем. */
-export const LOOP_STAGNATION_SIMILARITY = 0.85;
+const LOOP_STAGNATION_SIMILARITY = 0.85;
 /** Как часто проверять стрим (в символах). */
 export const LOOP_STREAM_CHECK_INTERVAL = 50;
 /** Сколько раз можно прочитать один файл за запуск (после сброса кэша чтений). */

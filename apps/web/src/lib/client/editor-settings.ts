@@ -21,10 +21,10 @@ export interface EditorSettings {
   theme: EditorThemeMode;
 }
 
-export const EDITOR_SETTINGS_STORAGE_KEY = 'editor-settings';
+const EDITOR_SETTINGS_STORAGE_KEY = 'editor-settings';
 
-export const EDITOR_FONT_SIZE_LIMITS = { min: 10, max: 24 } as const;
-export const EDITOR_TAB_SIZE_LIMITS = { min: 2, max: 8 } as const;
+const EDITOR_FONT_SIZE_LIMITS = { min: 10, max: 24 } as const;
+const EDITOR_TAB_SIZE_LIMITS = { min: 2, max: 8 } as const;
 
 export const DEFAULT_EDITOR_SETTINGS: EditorSettings = {
   fontSize: 13,

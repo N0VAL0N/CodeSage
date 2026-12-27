@@ -40,8 +40,8 @@ export interface DirectoryHandleLike {
   removeEntry?(name: string): Promise<void>;
 }
 
-export const MAX_FOLDER_FILES = 200;
-export const MAX_FOLDER_FILE_CHARS = 400_000;
+const MAX_FOLDER_FILES = 200;
+const MAX_FOLDER_FILE_CHARS = 400_000;
 
 const HANDLE_DB = 'codesage-handles';
 const HANDLE_STORE = 'workspace';
@@ -228,17 +228,5 @@ export async function loadFolderHandle(): Promise<DirectoryHandleLike | null> {
   );
 
   return handle;
-}
-
-export async function forgetFolderHandle(): Promise<void> {
-  await withHandleDb(
-    (db) =>
-      new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(HANDLE_STORE, 'readwrite');
-        tx.objectStore(HANDLE_STORE).delete(HANDLE_KEY);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
-      }),
-  );
 }
 

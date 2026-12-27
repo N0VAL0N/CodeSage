@@ -31,7 +31,7 @@ export interface AgentMessage {
 /** Порог, после которого хвост истории сжимается в один факт. */
 export const COMPACT_TRIGGER = 40;
 /** Сколько последних сообщений оставляем как есть. */
-export const COMPACT_KEEP_RECENT = 12;
+const COMPACT_KEEP_RECENT = 12;
 
 const SHORT_RESULT = 40;
 

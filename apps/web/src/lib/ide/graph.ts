@@ -37,8 +37,8 @@ export interface CodeGraph {
   edges: GraphEdge[];
 }
 
-export const GRAPH_MAX_FILES = 80;
-export const GRAPH_MAX_EDGES = 240;
+const GRAPH_MAX_FILES = 80;
+const GRAPH_MAX_EDGES = 240;
 
 function normalizePath(path: string): string {
   const parts: string[] = [];
@@ -310,10 +310,6 @@ export function buildCallGraph(files: readonly GraphFile[]): CodeGraph {
   }
 
   return { nodes, edges };
-}
-
-export function graphPaths(graph: CodeGraph): string[] {
-  return graph.nodes.filter((node) => node.kind === 'file').map((node) => node.path);
 }
 
 export function formatDependencyGraph(graph: CodeGraph, limit = 120): string {

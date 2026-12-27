@@ -15,7 +15,7 @@ import { clearProjectWorkspace } from "@/lib/ide/persistence";
  * вкладок.
  */
 
-export const PROJECTS_STORAGE_KEY = "codesage:projects:v1";
+const PROJECTS_STORAGE_KEY = "codesage:projects:v1";
 /** Метаданные сессии проекта (скелет, маски, политика) — отдельно от файлов. */
 export const PROJECT_META_PREFIX = "codesage:project-meta:";
 /**
@@ -25,7 +25,7 @@ export const PROJECT_META_PREFIX = "codesage:project-meta:";
  */
 export const LEGACY_PROJECT_META_PREFIX = "codesage:project:";
 /** Больше не держим: старые скелеты съедают квоту, а открывают их редко. */
-export const MAX_PROJECTS = 8;
+const MAX_PROJECTS = 8;
 
 export interface ProjectRecord {
   sessionId: string;

@@ -10,7 +10,7 @@
 
 export type Theme = "light" | "dark";
 
-export const THEME_STORAGE_KEY = "codesage:theme";
+const THEME_STORAGE_KEY = "codesage:theme";
 
 const listeners = new Set<() => void>();
 

@@ -9,9 +9,9 @@ import { invalid, valid, type Validation } from '../validation/result';
  */
 
 export const EMAIL_MAX = 254;
-export const PASSWORD_MIN = 8;
+const PASSWORD_MIN = 8;
 export const PASSWORD_MAX = 128;
-export const NAME_MAX = 80;
+const NAME_MAX = 80;
 
 /** Простая, но предсказуемая проверка: домен с точкой, без пробелов и запятых. */
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[a-z0-9-]{2,}$/i;

@@ -67,10 +67,10 @@ export interface SubmissionReport {
   note?: string;
 }
 
-export const SUBMISSION_MAX_REQUESTS = 40;
-export const SUBMISSION_MAX_EVENTS = 120;
-export const SUBMISSION_MAX_TEXT = 4_000;
-export const SUBMISSION_MAX_MESSAGE = 800;
+const SUBMISSION_MAX_REQUESTS = 40;
+const SUBMISSION_MAX_EVENTS = 120;
+const SUBMISSION_MAX_TEXT = 4_000;
+const SUBMISSION_MAX_MESSAGE = 800;
 
 const PLAN_STATUSES = ['pending', 'active', 'done', 'failed'] as const;
 

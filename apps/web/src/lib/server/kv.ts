@@ -247,8 +247,3 @@ export function getKv(): KvStore {
   globalForKv.__codesageKv = store;
   return store;
 }
-
-/** Только для тестов: сбросить синглтон между кейсами. */
-export function resetKvCache(): void {
-  delete globalForKv.__codesageKv;
-}

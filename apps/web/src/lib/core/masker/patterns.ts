@@ -4,7 +4,7 @@ import type { MaskCategory } from '../types';
  * Имена переменных/свойств, которые почти наверняка содержат секреты.
  * Сравнение — по нижнему регистру, вхождение подстроки.
  */
-export const SECRET_NAME_HINTS: Array<{ hint: string; category: MaskCategory }> = [
+const SECRET_NAME_HINTS: Array<{ hint: string; category: MaskCategory }> = [
   { hint: 'apikey', category: 'api_key' },
   { hint: 'api_key', category: 'api_key' },
   { hint: 'secret', category: 'secret' },
@@ -36,7 +36,7 @@ export function matchSecretName(name: string): MaskCategory | null {
 /**
  * PII-паттерны. Применяются только к строковым литералам.
  */
-export const PII_CHECKS: Array<{ pattern: RegExp; category: MaskCategory }> = [
+const PII_CHECKS: Array<{ pattern: RegExp; category: MaskCategory }> = [
   {
     pattern: /^\+?\d[\d\s\-()]{9,14}\d$/,
     category: 'pii',

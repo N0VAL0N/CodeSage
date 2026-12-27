@@ -10,7 +10,7 @@ export type ChatKind = "agent" | "mentor";
 
 export const CHAT_STORAGE_PREFIX = "codesage:chat:";
 /** Сколько последних сообщений храним: это кэш интерфейса, а не архив. */
-export const MAX_STORED_CHAT_ITEMS = 100;
+const MAX_STORED_CHAT_ITEMS = 100;
 
 interface StoredChat<Item> {
   version: 1;

@@ -162,11 +162,3 @@ export function readProjectEnvelope(): ProjectEnvelope | null {
 
   return { skeletonText: session.skeletonText, policyMd: session.policyMd };
 }
-
-export function countMaskedItems(masks: MaskResult[]): number {
-  return masks.reduce((total, mask) => total + mask.items.length, 0);
-}
-
-export function countBlockedItems(masks: MaskResult[]): number {
-  return masks.reduce((total, mask) => total + mask.blocked.length, 0);
-}

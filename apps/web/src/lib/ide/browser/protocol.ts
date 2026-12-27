@@ -3,7 +3,7 @@
  *
  * Зачем мост: DOM-агенту нельзя показывать модели каждый шаг — это дорого.
  * Модель один раз строит план, harness исполняет его в родительском окне, а в
- * iframe уезжает только известный набор действий из `BRIDGE_ACTIONS`. Никакого
+ * iframe уезжает только известный набор действий (`BridgeAction`). Никакого
  * `eval` и никаких переходов на чужие адреса: документ в песочнице один.
  *
  * Все лимиты собраны здесь же, потому что они — часть экономики токенов:
@@ -16,17 +16,6 @@ export const BRIDGE_REQUEST = 'codesage-dom-req' as const;
 export const BRIDGE_RESPONSE = 'codesage-dom-res' as const;
 
 export type BridgeAction = 'snapshot' | 'click' | 'type' | 'wait' | 'assert' | 'read' | 'open';
-
-/** Действия, которые сценарий может попросить у документа. */
-export const BRIDGE_ACTIONS: readonly BridgeAction[] = [
-  'snapshot',
-  'click',
-  'type',
-  'wait',
-  'assert',
-  'read',
-  'open',
-];
 
 export interface BridgeArgs {
   /** Номер узла из последнего снимка — переживает один шаг, дальше ссылка устаревает. */
@@ -90,7 +79,6 @@ export interface SnapshotPayload {
   viewport?: { width: number; height: number };
 }
 
-export const SNAPSHOT_MAX_NODES = 400;
 /** Сколько символов снимка разрешено отправить модели (≈350 токенов). */
 export const SNAPSHOT_MAX_CHARS = 1_400;
 /** Одна строка журнала шага: больше модели не нужно, она не пересказывает DOM. */

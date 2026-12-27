@@ -5,7 +5,23 @@ import path from 'path';
 dotenv.config({ path: path.resolve(process.cwd(), '.env.local') });
 
 import { processProject } from '../src/lib/core/pipeline';
-import { askMentor } from '../src/lib/core/llm/client';
+import { askMentorStream, type DeepSeekUsage } from '../src/lib/core/llm/client';
+import type { ContextPayload } from '../src/lib/core/types';
+
+/** Один вопрос наставнику потоком: возвращает текст и usage (для замера кэша). */
+async function ask(payload: ContextPayload, message: string) {
+  const stream = await askMentorStream(payload, null, message);
+  let text = '';
+  let usage: DeepSeekUsage | undefined;
+
+  for await (const chunk of stream) {
+    const delta = chunk.choices?.[0]?.delta?.content;
+    if (delta) text += delta;
+    if (chunk.usage) usage = chunk.usage as DeepSeekUsage;
+  }
+
+  return { text, usage };
+}
 
 async function main() {
   if (!process.env.DEEPSEEK_API_KEY) {
@@ -46,7 +62,7 @@ async function main() {
     // ЗАПРОС 1: Создаём кэш (Cache Miss)
     // ==========================================
     console.log('\n[1] Отправляем первый запрос (ожидаем Cache Miss)...');
-    const res1 = await askMentor(result.payload, null, SAME_MESSAGE);
+    const res1 = await ask(result.payload, SAME_MESSAGE);
     console.log('📊 Токены (1):', res1.usage);
 
     console.log('\n⏳ Ждём 3 секунды для записи кэша...');
@@ -56,15 +72,18 @@ async function main() {
     // ЗАПРОС 2: Проверяем кэш (Cache Hit)
     // ==========================================
     console.log('\n[2] Отправляем второй запрос (ожидаем Cache Hit)...');
-    const res2 = await askMentor(result.payload, null, SAME_MESSAGE);
+    const res2 = await ask(result.payload, SAME_MESSAGE);
     console.log('📊 Токены (2):', res2.usage);
 
     // ==========================================
     // ИТОГ
     // ==========================================
-    if (res2.usage.cacheHitTokens > 0) {
+    const hitTokens = res2.usage?.prompt_cache_hit_tokens ?? 0;
+    const promptTokens = res2.usage?.prompt_tokens ?? 0;
+
+    if (hitTokens > 0) {
       console.log('\n🎉 УСПЕХ! Кэш DeepSeek работает. Экономика подтверждена.');
-      console.log(`Кэш съел ${res2.usage.cacheHitTokens} токенов из ${res2.usage.promptTokens} входа.`);
+      console.log(`Кэш съел ${hitTokens} токенов из ${promptTokens} входа.`);
     } else {
       console.log('\n⚠️ Кэш не сработал. Возможно, префикс слишком короткий или изменился.');
     }

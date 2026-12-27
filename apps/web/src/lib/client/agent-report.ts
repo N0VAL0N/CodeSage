@@ -32,11 +32,6 @@ interface StoredReports {
 
 let cachedRaw: string | null | undefined;
 let cachedReports: Record<string, StoredReport> = {};
-const listeners = new Set<() => void>();
-
-function emitChange(): void {
-  for (const listener of listeners) listener();
-}
 
 function emptyUsage(): SubmissionUsage {
   return { promptTokens: 0, completionTokens: 0, cacheHitTokens: 0, cacheMissTokens: 0 };
@@ -108,7 +103,6 @@ function persist(reports: Record<string, StoredReport>): void {
 
   cachedRaw = raw;
   cachedReports = trimmed;
-  emitChange();
 }
 
 export interface AgentTurnInput {
@@ -174,14 +168,4 @@ export function getAgentReportSnapshot(sessionId: string): AgentReportSnapshot {
   };
 }
 
-export function clearAgentReport(sessionId: string): void {
-  const reports = { ...readReports() };
-  if (!(sessionId in reports)) return;
-  delete reports[sessionId];
-  persist(reports);
-}
 
-export function subscribeAgentReport(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-}

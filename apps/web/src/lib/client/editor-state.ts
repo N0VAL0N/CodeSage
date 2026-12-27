@@ -12,29 +12,12 @@ export interface ActiveCode {
 }
 
 let active: ActiveCode | null = null;
-const listeners = new Set<() => void>();
-
-function emitChange(): void {
-  for (const listener of listeners) listener();
-}
 
 export function setActiveCode(next: ActiveCode | null): void {
   if (active?.path === next?.path && active?.content === next?.content) return;
   active = next;
-  emitChange();
 }
 
 export function getActiveCode(): ActiveCode | null {
   return active;
-}
-
-export function getServerActiveCode(): null {
-  return null;
-}
-
-export function subscribeActiveCode(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
 }

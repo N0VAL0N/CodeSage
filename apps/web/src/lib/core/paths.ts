@@ -10,21 +10,6 @@ import {
   isWorkspaceFormatPath,
 } from "./formats";
 
-export {
-  CODE_EXTENSIONS,
-  PROJECT_IMPORT_EXTENSIONS,
-  WORKSPACE_EXTENSIONS,
-  WORKSPACE_FORMATS,
-  extensionOf,
-  formatForPath,
-  isAnalyzedPath,
-  isBundlePath,
-  isProjectImportFormatPath,
-  isWorkspaceFormatPath,
-  languageForPath,
-  loaderForPath,
-} from "./formats";
-
 /**
  * Расширения, которые ядро умеет парсить (см.
  * src/lib/core/parser/parser.ts).

@@ -10,7 +10,7 @@
  * 2026): будни 01:00–04:00 и 06:00–10:00 UTC, выходные — всегда off-peak.
  */
 
-export const PRICES_YUAN = {
+const PRICES_YUAN = {
   offPeak: { cacheHit: 0.02, cacheMiss: 1, output: 4 },
   peak: { cacheHit: 0.04, cacheMiss: 2, output: 8 },
 };
