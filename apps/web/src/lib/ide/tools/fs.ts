@@ -3,7 +3,8 @@ export const fsTools = [
     type: "function" as const,
     function: {
       name: "read_file",
-      description: "Читает содержимое файла.",
+      description:
+        "Читает файл целиком: постраничного чтения нет, размер виден сразу по ответу (в терминале — ещё и в конце вывода cat). Искать по проекту — search_code.",
       parameters: { 
         type: "object", 
         properties: { path: { type: "string" } }, 

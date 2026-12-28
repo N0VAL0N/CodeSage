@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { SHELL_COMMANDS } from "@/lib/ide/shell";
 
 const QUICK_COMMANDS = ["ls", "ls src", "cat package.json"] as const;
 
@@ -14,7 +15,8 @@ interface TerminalPaneProps {
 }
 
 /**
- * Мини-терминал поверх виртуальной ФС: pwd, ls, cat, mkdir, touch, rm, echo.
+ * Мини-терминал поверх виртуальной ФС: поддерживаемые команды — `SHELL_COMMANDS`
+ * из `lib/ide/shell` (тот же список видят агент и пользователь).
  * Это не «единственный вывод» — результат работы виден в файлах, диффах и
  * предпросмотре; лог здесь только для тех, кто спрашивает напрямую.
  */
@@ -87,7 +89,10 @@ export function TerminalPane({ logs, onRun, defaultOpen = false }: TerminalPaneP
           className="max-h-40 overflow-auto border-t border-border/40 px-3 py-2 font-mono text-[11px] leading-5 text-muted-foreground"
         >
           {logs.length === 0 ? (
-            <p>Терминал работает поверх виртуальной ФС: pwd, ls, cat, mkdir, touch, rm, echo.</p>
+            <p>
+              Терминал работает поверх виртуальной ФС: {SHELL_COMMANDS.join(", ")}. Пайпы, перенаправления и
+              sed/grep не поддерживаются.
+            </p>
           ) : (
             logs.map((line, index) => (
               <p key={`${index}-${line.slice(0, 12)}`} className="whitespace-pre-wrap">

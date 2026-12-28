@@ -115,7 +115,113 @@ const NPM_NOTE = 'В Web-IDE нет npm: react/react-dom собираются и
 /** Список поддерживаемых команд — его же видят агент и пользователь. */
 export const SHELL_COMMANDS = ['pwd', 'ls', 'cat', 'mkdir', 'touch', 'rm', 'echo', 'npm'] as const;
 
+/**
+ * Чего в мини-терминале нет. Один текст на описание инструмента
+ * (`run_terminal_command`) и на ошибки: в живом прогоне модель сочинила
+ * `cat src/app.js | sed -n '40000,41000p'`, потому что описание обещало
+ * «ls, cat, npm install и т.д.» — и она считала, что перед ней настоящий shell.
+ */
+export const SHELL_CAPABILITIES =
+  'Одна команда за вызов: пайпы (|), перенаправления (>, >>, <), цепочки (; && &) и подстановки ($(), обратные кавычки) не поддерживаются. ' +
+  'sed, grep, head, tail, find, awk, wc и git тоже отсутствуют: файл целиком — «cat путь» или read_file (постраничного чтения нет), ' +
+  'поиск — search_code, правки — create_file/append_file/delete_file, история — git_status/git_commit/git_log.';
+
+const PIPE_NOTE =
+  'Пайпы (|) не поддерживаются: выполняется только одна команда. Файл целиком — «cat путь» или read_file; поиск по проекту — search_code.';
+const REDIRECT_NOTE =
+  'Перенаправления (>, >>, <) не поддерживаются: файл меняют create_file, append_file и delete_file.';
+const CHAIN_NOTE =
+  'Несколько команд в одной строке (; && &, перевод строки) не поддерживаются: вызывай по одной команде.';
+const SUBST_NOTE = 'Подстановки команд ($(), обратные кавычки) не поддерживаются.';
+
+/**
+ * Синтаксис настоящего shell, который наш терминал не исполняет. Ищем вне
+ * кавычек: `echo "a | b"` — это текст, а не пайп. Раньше `|` и `>` молча
+ * становились аргументами: `cat a | sed ...` возвращал файл целиком, и модель
+ * думала, что получила запрошенные строки.
+ */
+function unsupportedShellSyntax(command: string): string | null {
+  let quote: '"' | "'" | null = null;
+  const chars = [...command];
+
+  for (let index = 0; index < chars.length; index += 1) {
+    const char = chars[index];
+
+    if (quote === "'") {
+      if (char === "'") quote = null;
+      continue;
+    }
+    if (char === '\\') {
+      index += 1;
+      continue;
+    }
+    if (quote === '"') {
+      if (char === '"') quote = null;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      continue;
+    }
+
+    if (char === '|') return PIPE_NOTE;
+    if (char === '>' || char === '<') return REDIRECT_NOTE;
+    if (char === ';' || char === '&' || char === '\n' || char === '\r') return CHAIN_NOTE;
+    if (char === '`') return SUBST_NOTE;
+    if (char === '$' && chars[index + 1] === '(') return SUBST_NOTE;
+  }
+
+  return null;
+}
+
+/**
+ * Чем заменить команды, которых здесь нет. Без подсказки модель повторяет
+ * попытку другими словами, с подсказкой — сразу идёт в нужный инструмент.
+ */
+const COMMAND_HINTS: Record<string, string> = {
+  sed: 'часть файла вырезать нечем: read_file и cat отдают файл целиком',
+  head: 'read_file и cat отдают файл целиком, без обрезки',
+  tail: 'read_file и cat отдают файл целиком, без обрезки',
+  awk: 'read_file и cat отдают файл целиком',
+  cut: 'read_file и cat отдают файл целиком',
+  sort: 'read_file и cat отдают файл целиком',
+  uniq: 'read_file и cat отдают файл целиком',
+  tac: 'read_file и cat отдают файл целиком',
+  wc: 'размер файла написан в конце вывода cat и в read_file',
+  grep: 'поиск по проекту — search_code',
+  rg: 'поиск по проекту — search_code',
+  find: 'поиск по проекту — search_code',
+  git: 'история и коммиты — git_status, git_commit, git_log',
+  node: 'код запускается предпросмотром: start_preview и browser_snapshot',
+  npx: 'пакетов нет: react/react-dom собираются из esm.sh при сборке',
+  curl: 'сети из терминала нет',
+  wget: 'сети из терминала нет',
+  cp: 'копия файла: read_file → create_file',
+  mv: 'переименования агенту нет: create_file с новым путём и delete_file со старым',
+  chmod: 'прав у файлов нет',
+  sudo: 'прав root нет: терминал работает поверх виртуальной ФС',
+  tar: 'архивов нет: выгрузка проекта — кнопка ZIP в воркспейсе',
+  unzip: 'архивов нет: проект уже распакован',
+  python: 'интерпретаторов нет: Python-проект запускается предпросмотром',
+  bash: 'оболочки нет: это мини-терминал поверх виртуальной ФС',
+  sh: 'оболочки нет: это мини-терминал поверх виртуальной ФС',
+};
+
+/**
+ * Хвост к `cat`: размер файла. Модель просила у sed «строки 40000–41000 p»,
+ * не зная, что в файле три сотни строк; с размером в выводе такой вопрос
+ * снимается сразу.
+ */
+function fileSizeNote(path: string, content: string): string {
+  const body = content.endsWith('\n') ? content.slice(0, -1) : content;
+  const lines = body.length === 0 ? 0 : body.split('\n').length;
+  return `\n\n[${path}: строк ${lines}, символов ${content.length} — файл отдан целиком]`;
+}
+
 export function runShellCommand(vfs: VirtualFileSystem, command: string): CommandResult {
+  const syntax = unsupportedShellSyntax(command);
+  if (syntax) return fail(syntax);
+
   const [name, ...args] = tokenizeCommand(command);
 
   if (!name) return fail('Пустая команда');
@@ -172,7 +278,8 @@ export function runShellCommand(vfs: VirtualFileSystem, command: string): Comman
       if (content === null) {
         return fail(`cat: ${path} — это каталог, а не файл`);
       }
-      return ok(content);
+      if (content.length === 0) return ok(`(${path} пуст: строк 0, символов 0)`);
+      return ok(`${content}${fileSizeNote(path, content)}`);
     }
 
     case 'mkdir': {
@@ -231,7 +338,14 @@ export function runShellCommand(vfs: VirtualFileSystem, command: string): Comman
     case 'npm':
       return ok(NPM_NOTE);
 
-    default:
-      return fail(`Команда "${name}" не поддерживается. Доступно: ${SHELL_COMMANDS.join(', ')}`);
+    default: {
+      const hint: string | undefined = COMMAND_HINTS[name];
+      const available = `Доступно: ${SHELL_COMMANDS.join(', ')}.`;
+      return fail(
+        hint
+          ? `Команда "${name}" не поддерживается (${hint}). ${available}`
+          : `Команда "${name}" не поддерживается. ${SHELL_CAPABILITIES} ${available}`,
+      );
+    }
   }
 }

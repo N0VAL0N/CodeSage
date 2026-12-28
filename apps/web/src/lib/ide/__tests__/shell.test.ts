@@ -133,7 +133,7 @@ describe('runShellCommand', () => {
     expect(runShellCommand(vfs, 'ls .github').output).toBe('workflows');
     expect(runShellCommand(vfs, 'ls .github/workflows').output).toBe('bot.yml');
     expect(runShellCommand(vfs, 'ls ./.github/workflows').output).toBe('bot.yml');
-    expect(runShellCommand(vfs, 'cat .github/workflows/bot.yml').output).toBe('name: bot');
+    expect(runShellCommand(vfs, 'cat .github/workflows/bot.yml').output).toContain('name: bot');
   });
 
   it('понимает флаги: ls -la и rm -rf не ищут каталоги /-la и /-rf', () => {
@@ -196,5 +196,64 @@ describe('runShellCommand', () => {
     const removed = runShellCommand(vfs, 'rm src/Nope.tsx');
     expect(removed.exitCode).toBe(1);
     expect(removed.output).toContain('В /src: App.tsx');
+  });
+
+  it('пайпы, перенаправления и цепочки отклоняются, а не становятся аргументами', () => {
+    const vfs = createVfs();
+
+    // Живой прогон: `cat src/app.js | sed -n '40000,41000p'` молча возвращал файл
+    // целиком (| и sed уходили в аргументы cat), и модель думала, что получила строки.
+    const pipe = runShellCommand(vfs, "cat src/App.tsx | sed -n '40000,41000p'");
+    expect(pipe.exitCode).toBe(1);
+    expect(pipe.output).toContain('Пайпы');
+    expect(pipe.output).toContain('read_file');
+
+    const redirect = runShellCommand(vfs, 'echo hi > src/new.txt');
+    expect(redirect.exitCode).toBe(1);
+    expect(redirect.output).toContain('Перенаправления');
+    expect(vfs.exists('/src/new.txt')).toBe(false);
+
+    const chain = runShellCommand(vfs, 'ls; rm src/App.tsx');
+    expect(chain.exitCode).toBe(1);
+    expect(chain.output).toContain('одной строке');
+    expect(vfs.exists('/src/App.tsx')).toBe(true);
+
+    const multiline = runShellCommand(vfs, 'ls\nrm src/App.tsx');
+    expect(multiline.exitCode).toBe(1);
+    expect(vfs.exists('/src/App.tsx')).toBe(true);
+
+    // Кавычки — текст, а не синтаксис: `echo "a | b"` работает как раньше.
+    expect(runShellCommand(vfs, 'echo "a | b"')).toEqual({ exitCode: 0, output: 'a | b' });
+  });
+
+  it('для sed/grep/git подсказывает инструмент вместо голого «не поддерживается»', () => {
+    const vfs = createVfs();
+
+    const sed = runShellCommand(vfs, "sed -n '1,5p' src/App.tsx");
+    expect(sed.exitCode).toBe(1);
+    expect(sed.output).toContain('sed');
+    expect(sed.output).toContain('read_file');
+
+    expect(runShellCommand(vfs, 'grep App src/App.tsx').output).toContain('search_code');
+    expect(runShellCommand(vfs, 'git push').output).toContain('git_status');
+
+    // Незнакомая команда получает полный список возможностей и доступных команд.
+    const unknown = runShellCommand(vfs, 'ffmpeg -i a.mp4');
+    expect(unknown.exitCode).toBe(1);
+    expect(unknown.output).toContain('пайпы');
+    expect(unknown.output).toContain('search_code');
+  });
+
+  it('cat сообщает размер файла: короткий файл не спутать с длинным', () => {
+    const vfs = createVfs();
+    vfs.writeFile('empty.txt', '');
+
+    const result = runShellCommand(vfs, 'cat src/App.tsx');
+    expect(result.exitCode).toBe(0);
+    expect(result.output).toContain('export default function App');
+    expect(result.output).toContain('/src/App.tsx: строк 1, символов');
+    expect(result.output).toContain('файл отдан целиком');
+
+    expect(runShellCommand(vfs, 'cat empty.txt').output).toContain('пуст: строк 0, символов 0');
   });
 });
