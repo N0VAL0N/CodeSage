@@ -21,6 +21,23 @@ describe('tokenizeCommand', () => {
   it('возвращает пустой массив для пустой строки', () => {
     expect(tokenizeCommand('   ')).toEqual([]);
   });
+
+  it('понимает экранирование и кавычки внутри аргумента', () => {
+    expect(tokenizeCommand('cat my\\ file.ts')).toEqual(['cat', 'my file.ts']);
+    expect(tokenizeCommand('cat "my file.ts"')).toEqual(['cat', 'my file.ts']);
+    expect(tokenizeCommand("cat 'my file.ts'")).toEqual(['cat', 'my file.ts']);
+    expect(tokenizeCommand('ls "src/app"')).toEqual(['ls', 'src/app']);
+  });
+
+  it('не съедает обратный слэш в пути внутри двойных кавычек', () => {
+    // `\` в двойных кавычках экранирует только `"` и `\`: путь Windows остаётся путём.
+    expect(tokenizeCommand('cat "src\\main.ts"')).toEqual(['cat', 'src\\main.ts']);
+    expect(tokenizeCommand('echo "a\\"b"')).toEqual(['echo', 'a"b']);
+  });
+
+  it('незакрытая кавычка не роняет разбор', () => {
+    expect(tokenizeCommand('cat "package.json')).toEqual(['cat', 'package.json']);
+  });
 });
 
 describe('runShellCommand', () => {
@@ -106,5 +123,78 @@ describe('runShellCommand', () => {
 
     expect(result.exitCode).toBe(1);
     expect(result.output).toContain(SHELL_COMMANDS[0]);
+  });
+
+  it('видит каталоги с точкой в начале (.github) и не путает их с ./', () => {
+    const vfs = createVfs();
+    vfs.writeFile('.github/workflows/bot.yml', 'name: bot');
+
+    expect(vfs.exists('/.github/workflows')).toBe(true);
+    expect(runShellCommand(vfs, 'ls .github').output).toBe('workflows');
+    expect(runShellCommand(vfs, 'ls .github/workflows').output).toBe('bot.yml');
+    expect(runShellCommand(vfs, 'ls ./.github/workflows').output).toBe('bot.yml');
+    expect(runShellCommand(vfs, 'cat .github/workflows/bot.yml').output).toBe('name: bot');
+  });
+
+  it('понимает флаги: ls -la и rm -rf не ищут каталоги /-la и /-rf', () => {
+    const vfs = createVfs();
+    vfs.writeFile('.github/workflows/bot.yml', 'name: bot');
+
+    const listed = runShellCommand(vfs, 'ls -la .github/workflows');
+    expect(listed.exitCode).toBe(0);
+    expect(listed.output).toBe('bot.yml');
+
+    // Раньше `rm -rf src/old` падал с «rm: /-rf не найден».
+    expect(runShellCommand(vfs, 'rm -rf src/old').exitCode).toBe(1);
+    expect(runShellCommand(vfs, 'mkdir -p src/old').exitCode).toBe(0);
+    expect(runShellCommand(vfs, 'rm -rf src/old').exitCode).toBe(0);
+    expect(vfs.exists('/src/old')).toBe(false);
+  });
+
+  it('резолвит . и .. в путях', () => {
+    const vfs = createVfs();
+    vfs.writeFile('src/app/main.ts', 'export const main = 1;');
+
+    expect(runShellCommand(vfs, 'ls ./src/./app').output).toBe('main.ts');
+    expect(runShellCommand(vfs, 'cat src/app/../App.tsx').output).toContain('export default function App');
+    expect(runShellCommand(vfs, 'ls ..').output).toContain('src');
+  });
+
+  it('ls по нескольким путям отдаёт секции', () => {
+    const vfs = createVfs();
+    const result = runShellCommand(vfs, 'ls src .github');
+
+    expect(result.exitCode).toBe(1);
+    expect(result.output).toContain('/src:\nApp.tsx');
+    expect(result.output).toContain('/.github: не найден');
+  });
+
+  it('к «не найден» добавляет подсказку с содержимым ближайшего каталога', () => {
+    const vfs = createVfs();
+    vfs.writeFile('.github/CODEOWNERS', '* @me');
+
+    // Каталога workflows нет, но .github есть: подсказка показывает его содержимое.
+    const nested = runShellCommand(vfs, 'ls .github/workflows');
+    expect(nested.exitCode).toBe(1);
+    expect(nested.output).toContain('ls: /.github/workflows не найден');
+    expect(nested.output).toContain('В /.github: CODEOWNERS');
+
+    // Каталога .github нет вовсе: подсказка перечисляет корень проекта.
+    const root = runShellCommand(vfs, 'ls docs/api');
+    expect(root.exitCode).toBe(1);
+    expect(root.output).toContain('В корне:');
+    expect(root.output).toContain('package.json');
+  });
+
+  it('cat и rm тоже подсказывают, что рядом', () => {
+    const vfs = createVfs();
+
+    const missing = runShellCommand(vfs, 'cat src/Nope.tsx');
+    expect(missing.exitCode).toBe(1);
+    expect(missing.output).toContain('В /src: App.tsx');
+
+    const removed = runShellCommand(vfs, 'rm src/Nope.tsx');
+    expect(removed.exitCode).toBe(1);
+    expect(removed.output).toContain('В /src: App.tsx');
   });
 });

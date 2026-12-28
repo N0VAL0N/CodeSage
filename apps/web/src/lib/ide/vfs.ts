@@ -1,12 +1,13 @@
 import { Volume } from 'memfs';
+import { normalizeVfsPath } from './vfs-path';
 
 /**
  * memfs резолвит относительные пути от cwd реального процесса, поэтому внутри
- * виртуальной ФС всегда работаем с абсолютными путями от корня '/'.
+ * виртуальной ФС всегда работаем с абсолютными путями от корня '/'. Саму
+ * нормализацию делят VFS и мини-терминал (`vfs-path.ts`).
  */
 function toAbsolute(path: string): string {
-  const clean = path.replace(/\\/g, '/').replace(/^\.?\//, '');
-  return clean ? `/${clean}` : '/';
+  return normalizeVfsPath(path);
 }
 
 export class VirtualFileSystem {

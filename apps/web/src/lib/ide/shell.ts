@@ -1,5 +1,6 @@
 import type { VirtualFileSystem } from './vfs';
 import type { CommandResult } from './types';
+import { normalizeVfsPath, parentVfsPath } from './vfs-path';
 
 /**
  * Мини-терминал Web-IDE: команды выполняются над виртуальной ФС в памяти,
@@ -7,43 +8,79 @@ import type { CommandResult } from './types';
  * поэтому агент может безопасно «запускать» ls/cat/rm.
  */
 
-/** Разбирает строку на аргументы с поддержкой кавычек: cat "my file.ts". */
+/**
+ * Разбирает строку на аргументы: кавычки (`cat "my file.ts"`), экранирование
+ * (`cat my\ file.ts`). Обратный слэш ведёт себя как в POSIX-shell: в одинарных
+ * кавычках он буквален, в двойных экранирует только `"` и `\`, без кавычек —
+ * любой следующий символ. Незакрытая кавычка команду не роняет: остаток строки
+ * становится аргументом, как и раньше.
+ */
 export function tokenizeCommand(command: string): string[] {
   const tokens: string[] = [];
   let current = '';
   let quote: '"' | "'" | null = null;
+  /** Аргумент уже начался: пустые кавычки `""` — тоже аргумент. */
+  let started = false;
 
-  for (const char of command.trim()) {
-    if (quote) {
-      if (char === quote) quote = null;
+  const chars = [...command.trim()];
+  for (let index = 0; index < chars.length; index += 1) {
+    const char = chars[index];
+
+    if (quote === "'") {
+      if (char === "'") quote = null;
+      else current += char;
+      continue;
+    }
+
+    if (char === '\\' && index + 1 < chars.length) {
+      const next = chars[index + 1];
+      // В двойных кавычках `\` экранирует только `"` и `\`: путь `src\main.ts`
+      // внутри кавычек остаётся собой, а не превращается в `srcmain.ts`.
+      if (quote === '"' && next !== '"' && next !== '\\') {
+        current += char;
+        continue;
+      }
+      current += next;
+      started = true;
+      index += 1;
+      continue;
+    }
+
+    if (quote === '"') {
+      if (char === '"') quote = null;
       else current += char;
       continue;
     }
 
     if (char === '"' || char === "'") {
       quote = char;
+      started = true;
       continue;
     }
 
     if (/\s/.test(char)) {
-      if (current) {
+      if (started) {
         tokens.push(current);
         current = '';
+        started = false;
       }
       continue;
     }
 
     current += char;
+    started = true;
   }
 
-  if (current) tokens.push(current);
+  if (started) tokens.push(current);
   return tokens;
 }
 
-function normalize(path: string | undefined): string {
-  if (!path || path === '.' || path === './') return '/';
-  const clean = path.replace(/^\.?\//, '');
-  return clean ? `/${clean}` : '/';
+/**
+ * Пути из аргументов без флагов: `ls -la .github/workflows` → `.github/workflows`.
+ * Раньше флаг становился первым «путём», и команда искала каталог `/-la`.
+ */
+function pathArgs(args: readonly string[]): string[] {
+  return args.filter((arg) => arg.length > 0 && !arg.startsWith('-'));
 }
 
 function ok(output: string): CommandResult {
@@ -52,6 +89,25 @@ function ok(output: string): CommandResult {
 
 function fail(output: string): CommandResult {
   return { exitCode: 1, output };
+}
+
+/**
+ * Подсказка к «не найден»: ближайший существующий каталог и его содержимое.
+ * Агент сразу видит, что каталога нет вообще (или в нём другое), и не тратит
+ * раунды на `ls` наугад.
+ */
+function missingHint(vfs: VirtualFileSystem, path: string): string {
+  let dir = parentVfsPath(path);
+
+  for (;;) {
+    if (vfs.exists(dir) && !vfs.isFile(dir)) {
+      const entries = vfs.ls(dir).sort();
+      const preview = entries.length === 0 ? '(пусто)' : entries.slice(0, 20).join(', ');
+      return dir === '/' ? ` В корне: ${preview}` : ` В ${dir}: ${preview}`;
+    }
+    if (dir === '/') return '';
+    dir = parentVfsPath(dir);
+  }
 }
 
 const NPM_NOTE = 'В Web-IDE нет npm: react/react-dom собираются из esm.sh в момент сборки.';
@@ -64,27 +120,54 @@ export function runShellCommand(vfs: VirtualFileSystem, command: string): Comman
 
   if (!name) return fail('Пустая команда');
 
+  const targets = pathArgs(args);
+
   switch (name) {
     case 'pwd':
       return ok('/');
 
     case 'ls': {
-      const dir = normalize(args[0]);
-      // vfs.ls() на отсутствующем пути возвращает пустой массив, поэтому
-      // проверка существования обязательна: иначе `ls typo` выглядел бы как
-      // пустой каталог и агент шёл бы по ложному следу.
-      if (!vfs.exists(dir)) return fail(`ls: ${dir} не найден`);
-      if (vfs.isFile(dir)) return fail(`ls: ${dir} — это файл, а не каталог`);
-      const entries = vfs.ls(dir);
-      if (entries.length === 0) return ok('(пусто)');
-      return ok(entries.sort().join('\n'));
+      const dirs = targets.length > 0 ? targets : ['/'];
+
+      // Один путь — прежний формат (просто список имён), несколько — секциями.
+      if (dirs.length === 1) {
+        const dir = normalizeVfsPath(dirs[0]);
+        // vfs.ls() на отсутствующем пути возвращает пустой массив, поэтому
+        // проверка существования обязательна: иначе `ls typo` выглядел бы как
+        // пустой каталог, и агент шёл бы по ложному следу.
+        if (!vfs.exists(dir)) return fail(`ls: ${dir} не найден.${missingHint(vfs, dir)}`);
+        if (vfs.isFile(dir)) return fail(`ls: ${dir} — это файл, а не каталог`);
+        const entries = vfs.ls(dir);
+        if (entries.length === 0) return ok('(пусто)');
+        return ok(entries.sort().join('\n'));
+      }
+
+      const blocks: string[] = [];
+      let failed = false;
+      for (const raw of dirs) {
+        const dir = normalizeVfsPath(raw);
+        if (!vfs.exists(dir)) {
+          blocks.push(`${dir}: не найден.${missingHint(vfs, dir)}`);
+          failed = true;
+          continue;
+        }
+        if (vfs.isFile(dir)) {
+          blocks.push(`${dir}: это файл, а не каталог`);
+          failed = true;
+          continue;
+        }
+        const entries = vfs.ls(dir);
+        blocks.push(`${dir}:\n${entries.length === 0 ? '(пусто)' : entries.sort().join('\n')}`);
+      }
+      const output = blocks.join('\n');
+      return failed ? fail(output) : ok(output);
     }
 
     case 'cat': {
-      const target = args[0];
+      const target = targets[0];
       if (!target) return fail('cat: укажите файл');
-      const path = normalize(target);
-      if (!vfs.exists(path)) return fail(`cat: файл ${path} не найден`);
+      const path = normalizeVfsPath(target);
+      if (!vfs.exists(path)) return fail(`cat: файл ${path} не найден.${missingHint(vfs, path)}`);
       const content = vfs.readFile(path);
       if (content === null) {
         return fail(`cat: ${path} — это каталог, а не файл`);
@@ -93,9 +176,9 @@ export function runShellCommand(vfs: VirtualFileSystem, command: string): Comman
     }
 
     case 'mkdir': {
-      const target = args[0];
+      const target = targets[0];
       if (!target) return fail('mkdir: укажите каталог');
-      const path = normalize(target);
+      const path = normalizeVfsPath(target);
       if (path === '/') return ok('Каталог / уже существует');
       if (vfs.isFile(path)) return fail(`mkdir: ${path} уже существует как файл`);
       if (vfs.exists(path)) return ok(`Каталог ${path} уже существует`);
@@ -110,9 +193,9 @@ export function runShellCommand(vfs: VirtualFileSystem, command: string): Comman
     }
 
     case 'touch': {
-      const target = args[0];
+      const target = targets[0];
       if (!target) return fail('touch: укажите файл');
-      const path = normalize(target);
+      const path = normalizeVfsPath(target);
       // Существующий каталог — не файл: раньше команда бодро отвечала
       // «файл готов», и агент продолжал работу с несуществующим файлом.
       if (vfs.exists(path) && !vfs.isFile(path)) {
@@ -129,11 +212,11 @@ export function runShellCommand(vfs: VirtualFileSystem, command: string): Comman
     }
 
     case 'rm': {
-      const target = args[0];
+      const target = targets[0];
       if (!target) return fail('rm: укажите путь');
-      const path = normalize(target);
-      if (!vfs.exists(path)) return fail(`rm: ${path} не найден`);
+      const path = normalizeVfsPath(target);
       if (path === '/') return fail('rm: корень удалять нельзя');
+      if (!vfs.exists(path)) return fail(`rm: ${path} не найден.${missingHint(vfs, path)}`);
       try {
         vfs.vol.rmSync(path, { recursive: true });
       } catch {
