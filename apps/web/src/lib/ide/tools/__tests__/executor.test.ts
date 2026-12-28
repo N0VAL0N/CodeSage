@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { executeIdeTool, looksLikePatch } from '../executor';
 import { MAX_FILE_CHUNK_CHARS } from '@/lib/core/agent/tool-args';
@@ -335,5 +335,71 @@ describe('read_file', () => {
     await expect(executeIdeTool('read_file', { path: 'src/Ghost.ts' }, engine)).resolves.toBe(
       'Файл src/Ghost.ts не найден.',
     );
+  });
+});
+
+describe('github_create_repo', () => {
+  /** Окно с localStorage и событиями: панель «Изменения» ловит привязку живьём. */
+  function stubWindow(): Map<string, string> {
+    const store = new Map<string, string>();
+    const target = new EventTarget();
+    vi.stubGlobal('window', {
+      localStorage: {
+        getItem: (key: string) => store.get(key) ?? null,
+        setItem: (key: string, value: string) => void store.set(key, value),
+        removeItem: (key: string) => void store.delete(key),
+      },
+      addEventListener: target.addEventListener.bind(target),
+      removeEventListener: target.removeEventListener.bind(target),
+      dispatchEvent: target.dispatchEvent.bind(target),
+    });
+    return store;
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('привязывает проект к созданному репозиторию и не просит перечитывать файлы', async () => {
+    const store = stubWindow();
+    const calls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        calls.push(String(url));
+        if (String(url).includes('/api/github/repos')) {
+          return new Response(
+            JSON.stringify({
+              fullName: 'octocat/my-bot',
+              url: 'https://github.com/octocat/my-bot',
+              defaultBranch: 'main',
+              private: true,
+            }),
+            { status: 201 },
+          );
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }),
+    );
+
+    const { engine } = createEngine({});
+    const result = await executeIdeTool(
+      'github_create_repo',
+      { name: 'my-bot' },
+      engine,
+      undefined,
+      's-1',
+    );
+
+    expect(result).toContain('octocat/my-bot');
+    // Репозиторий создаётся с начальным коммитом (auto_init), а источник истины —
+    // песочница: модели незачем идти проверять файлы в GitHub.
+    expect(result).toContain('auto_init');
+    expect(result).toContain('не нужно');
+
+    expect(store.get('codesage:github-link:s-1')).toBe(
+      JSON.stringify({ repo: 'octocat/my-bot', branch: 'main' }),
+    );
+    expect(calls.some((url) => url.includes('/api/github/links'))).toBe(true);
   });
 });

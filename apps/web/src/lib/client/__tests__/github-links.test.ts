@@ -3,9 +3,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   clearProjectGithubLink,
   fetchGithubLinks,
+  onProjectGithubLink,
   readProjectGithubLink,
+  rememberProjectGithubLink,
   saveGithubLinkRemote,
+  takePendingProjectGithubLink,
   writeProjectGithubLink,
+  type ProjectGithubLinkEvent,
 } from "../github-links";
 
 /** localStorage-заглушка: привязка проекта лежит под ключом с его sessionId. */
@@ -52,6 +56,68 @@ describe("привязка проекта к репозиторию в localStor
     expect(readProjectGithubLink("broken")).toBeNull();
     expect(readProjectGithubLink("no-branch")).toEqual({ repo: "octocat/my-bot", branch: "main" });
     expect(readProjectGithubLink("missing")).toBeNull();
+  });
+});
+
+describe("живая привязка от агента", () => {
+  /** Окно с событиями: панель «Изменения» слушает их, а не перезагружает страницу. */
+  function eventsWindow(api: Storage): EventTarget {
+    const target = new EventTarget();
+    vi.stubGlobal("window", {
+      localStorage: api,
+      addEventListener: target.addEventListener.bind(target),
+      removeEventListener: target.removeEventListener.bind(target),
+      dispatchEvent: target.dispatchEvent.bind(target),
+    });
+    return target;
+  }
+
+  it("пишет привязку в localStorage, на сервер и шлёт событие слушателю", async () => {
+    const { store, api } = memoryStorage();
+    eventsWindow(api);
+    const sent: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        sent.push(String(url));
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }),
+    );
+
+    const received: ProjectGithubLinkEvent[] = [];
+    const unsubscribe = onProjectGithubLink((event) => received.push(event));
+
+    rememberProjectGithubLink("s-1", { repo: "octocat/my-bot", branch: "dev" });
+    unsubscribe();
+
+    expect(readProjectGithubLink("s-1")).toEqual({ repo: "octocat/my-bot", branch: "dev" });
+    expect(store.get("codesage:github-link:s-1")).toContain("octocat/my-bot");
+    expect(received).toEqual([{ sessionId: "s-1", repo: "octocat/my-bot", branch: "dev" }]);
+    expect(sent.some((url) => url.includes("/api/github/links"))).toBe(true);
+  });
+
+  it("необработанная привязка отдаётся один раз и только своему проекту", () => {
+    const { api } = memoryStorage();
+    eventsWindow(api);
+
+    rememberProjectGithubLink("s-1", { repo: "octocat/my-bot", branch: "main" });
+
+    expect(takePendingProjectGithubLink("s-2")).toBeNull();
+    expect(takePendingProjectGithubLink("s-1")).toEqual({ repo: "octocat/my-bot", branch: "main" });
+    expect(takePendingProjectGithubLink("s-1")).toBeNull();
+  });
+
+  it("пустой репозиторий не привязывается и события не шлёт", () => {
+    const { api } = memoryStorage();
+    eventsWindow(api);
+    const onEvent = vi.fn();
+    const unsubscribe = onProjectGithubLink(onEvent);
+
+    rememberProjectGithubLink("s-1", { repo: "   ", branch: "main" });
+    unsubscribe();
+
+    expect(onEvent).not.toHaveBeenCalled();
+    expect(readProjectGithubLink("s-1")).toBeNull();
   });
 });
 

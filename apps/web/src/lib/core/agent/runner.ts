@@ -883,6 +883,7 @@ export async function runAgent({
       profile,
       engine,
       scope,
+      sessionId,
       state,
       readPaths,
       readCounts,

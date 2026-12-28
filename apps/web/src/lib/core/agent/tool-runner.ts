@@ -59,12 +59,13 @@ async function runTool(
   call: { name: string; args: Record<string, unknown> },
   engine: CodeSageEngine,
   scope?: ToolScope,
+  sessionId?: string,
 ): Promise<string> {
   if (!isToolAllowed(profile, call.name)) {
     return `Инструмент ${call.name} недоступен в контуре «${profile.title}». Доступны: ${profile.tools.join(', ')}.`;
   }
 
-  return executeIdeTool(call.name, call.args, engine, scope);
+  return executeIdeTool(call.name, call.args, engine, scope, sessionId);
 }
 
 const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
@@ -130,6 +131,8 @@ interface CallContext {
   profile: ProfilePolicy;
   engine: CodeSageEngine;
   scope?: ToolScope;
+  /** Проект: по нему `github_*` привязывает репозиторий для панели «Изменения». */
+  sessionId?: string;
   state: StepState;
   readPaths: Set<string>;
   readCounts: Map<string, number>;
@@ -211,7 +214,7 @@ async function runSingleCall(prepared: PreparedCall, ctx: CallContext): Promise<
     loopBlocked = true;
     ctx.announceLoop('tool_call_loop', call.name);
   } else {
-    result = await runTool(ctx.profile, call, ctx.engine, ctx.scope);
+    result = await runTool(ctx.profile, call, ctx.engine, ctx.scope, ctx.sessionId);
     executed = true;
     callFailed = isToolFailure(result);
 
@@ -231,6 +234,8 @@ export interface ToolBatchOptions {
   profile: ProfilePolicy;
   engine: CodeSageEngine;
   scope?: ToolScope;
+  /** Проект: `github_*` привязывает к нему репозиторий (`github_links`). */
+  sessionId?: string;
   state: StepState;
   readPaths: Set<string>;
   readCounts: Map<string, number>;
@@ -265,6 +270,7 @@ export async function executeToolBatch({
   profile,
   engine,
   scope,
+  sessionId,
   state,
   readPaths,
   readCounts,
@@ -314,6 +320,7 @@ export async function executeToolBatch({
     profile,
     engine,
     scope,
+    sessionId,
     state,
     readPaths,
     readCounts,

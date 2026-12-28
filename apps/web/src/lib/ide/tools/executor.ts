@@ -13,6 +13,7 @@ import {
   type GithubRun,
 } from '@/lib/client/github';
 import { filesLabel } from '@/lib/client/plural';
+import { rememberProjectGithubLink } from '@/lib/client/github-links';
 import { isPushablePath } from '@/lib/github/repo';
 import { isDeviceMode } from '../browser/protocol';
 import { executeGraphTool } from './graph';
@@ -70,7 +71,9 @@ export async function executeIdeTool(
   toolName: string,
   args: Record<string, unknown>,
   engine: CodeSageEngine,
-  scope?: ToolScope
+  scope?: ToolScope,
+  /** Проект, к которому привязывается репозиторий после `github_*` от агента. */
+  sessionId?: string
 ): Promise<string> {
   try {
     // Валидация аргументов до исполнения: пустой path и отсутствие content
@@ -245,7 +248,17 @@ export async function executeIdeTool(
         });
         if (!res.ok || !res.fullName) return `Ошибка: ${res.error ?? "репозиторий не создан."}`;
 
-        return `Успех: репозиторий ${res.fullName} создан (${res.private ? "приватный" : "публичный"}). Адрес: ${res.url}. Ветка по умолчанию: ${res.defaultBranch ?? "main"}. Дальше — github_push с repo: ${res.fullName}.`;
+        const branch = res.defaultBranch ?? "main";
+        // Привязка проекта сразу: вкладка «Изменения» показывает репозиторий в
+        // реальном времени, а не после перезагрузки страницы.
+        if (sessionId) rememberProjectGithubLink(sessionId, { repo: res.fullName, branch });
+
+        return (
+          `Успех: репозиторий ${res.fullName} создан (${res.private ? "приватный" : "публичный"}, ветка ${branch}, ` +
+          "начальный коммит с README от auto_init). " +
+          `Адрес: ${res.url}. Дальше — github_push с repo: ${res.fullName}: он отправит весь проект одним коммитом. ` +
+          "Проверять, что уже лежит в репозитории, не нужно, и перечитывать файлы проекта тоже: источник истины — песочница."
+        );
       }
 
       case "github_push": {
@@ -268,9 +281,13 @@ export async function executeIdeTool(
         });
         if (!res.ok) return `Ошибка: ${res.error ?? "push не удался."}`;
 
+        const pushedBranch = res.branch ?? "main";
+        if (sessionId) rememberProjectGithubLink(sessionId, { repo, branch: pushedBranch });
+
         return (
-          `Успех: отправлено ${filesLabel(res.files ?? payload.length)} в ${repo}@${res.branch ?? "main"}` +
-          `${res.created ? " (ветка создана)" : ""}. Коммит: ${res.commitUrl ?? ""}.`
+          `Успех: отправлено ${filesLabel(res.files ?? payload.length)} в ${repo}@${pushedBranch}` +
+          `${res.created ? " (ветка создана)" : ""}. Коммит: ${res.commitUrl ?? ""}. ` +
+          "Репозиторий синхронизирован с песочницей: файлы в GitHub перечитывать и сверять не нужно."
         );
       }
 
@@ -280,6 +297,10 @@ export async function executeIdeTool(
 
         const res = await enableGithubPages({ repo, branch: asText(args.branch).trim() || undefined });
         if (!res.ok || !res.url) return `Ошибка: ${res.error ?? "GitHub Pages не включён."}`;
+
+        if (sessionId) {
+          rememberProjectGithubLink(sessionId, { repo, branch: asText(args.branch).trim() || "main" });
+        }
 
         return (
           `Успех: GitHub Pages ${res.created ? "включён" : "уже был включён"}` +

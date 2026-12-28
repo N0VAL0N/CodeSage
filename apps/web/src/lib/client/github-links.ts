@@ -129,3 +129,61 @@ export async function deleteGithubLinkRemote(sessionId: string): Promise<boolean
     return false;
   }
 }
+
+/** Событие «агент только что привязал проект к репозиторию» для панели «GitHub». */
+export const PROJECT_GITHUB_LINK_EVENT = "codesage:github-link";
+
+export interface ProjectGithubLinkEvent extends ProjectGithubLink {
+  sessionId: string;
+}
+
+/**
+ * Последняя привязка, о которой ещё не узнала панель: агент может сработать,
+ * пока вкладка «Изменения» не открыта, и тогда событие некому поймать.
+ */
+let pendingLink: ProjectGithubLinkEvent | null = null;
+
+/**
+ * Агент создал репозиторий или отправил push: привязка сразу ложится в
+ * localStorage проекта, дублируется на сервер и уходит событием в открытую
+ * панель — репозиторий появляется в «Изменениях» в реальном времени, а не
+ * после перезагрузки страницы.
+ */
+export function rememberProjectGithubLink(sessionId: string, link: ProjectGithubLink): void {
+  const next: ProjectGithubLinkEvent = {
+    sessionId,
+    repo: link.repo.trim(),
+    branch: link.branch.trim() || DEFAULT_BRANCH,
+  };
+  if (!next.sessionId || next.repo.length === 0) return;
+
+  const clean: ProjectGithubLink = { repo: next.repo, branch: next.branch };
+  writeProjectGithubLink(sessionId, clean);
+  void saveGithubLinkRemote(sessionId, clean);
+  pendingLink = next;
+
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent<ProjectGithubLinkEvent>(PROJECT_GITHUB_LINK_EVENT, { detail: next }));
+  }
+}
+
+/**
+ * Привязка, которую панель пропустила (её не было на экране): отдаём один раз
+ * и забываем — иначе она перетирала бы выбор пользователя при каждом монтаже.
+ */
+export function takePendingProjectGithubLink(sessionId: string): ProjectGithubLink | null {
+  if (!pendingLink || pendingLink.sessionId !== sessionId) return null;
+
+  const link: ProjectGithubLink = { repo: pendingLink.repo, branch: pendingLink.branch };
+  pendingLink = null;
+  return link;
+}
+
+/** Подписка панели на живые привязки от агента. Возвращает отписку. */
+export function onProjectGithubLink(listener: (event: ProjectGithubLinkEvent) => void): () => void {
+  if (typeof window === "undefined") return () => {};
+
+  const handler = (event: Event) => listener((event as CustomEvent<ProjectGithubLinkEvent>).detail);
+  window.addEventListener(PROJECT_GITHUB_LINK_EVENT, handler);
+  return () => window.removeEventListener(PROJECT_GITHUB_LINK_EVENT, handler);
+}

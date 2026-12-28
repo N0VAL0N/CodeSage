@@ -24,13 +24,15 @@ import {
   clearProjectGithubLink,
   deleteGithubLinkRemote,
   fetchGithubLinks,
+  onProjectGithubLink,
   readProjectGithubLink,
   saveGithubLinkRemote,
+  takePendingProjectGithubLink,
   writeProjectGithubLink,
   type ProjectGithubLink,
 } from "@/lib/client/github-links";
 import { filesLabel } from "@/lib/client/plural";
-import { isPushablePath } from "@/lib/github/repo";
+import { isPushablePath, parseRepoRef, repoHtmlUrl } from "@/lib/github/repo";
 
 const FIELD =
   "w-full rounded-lg border border-border/60 bg-background px-2.5 py-1.5 text-xs outline-none focus-visible:border-ring";
@@ -107,7 +109,9 @@ export function GithubPanel({
       // Привязка из localStorage поднимается сразу после первого ответа: панель
       // открывается с уже заполненным репозиторием этого проекта.
       if (sessionId) {
-        const local = readProjectGithubLink(sessionId);
+        // Агент мог привязать репозиторий, пока вкладка «Изменения» не была
+        // открыта: забираем необработанную привязку, иначе она бы потерялась.
+        const local = takePendingProjectGithubLink(sessionId) ?? readProjectGithubLink(sessionId);
         if (local) {
           setLink(local);
           setRepo(local.repo);
@@ -139,6 +143,22 @@ export function GithubPanel({
     return () => {
       cancelled = true;
     };
+  }, [sessionId]);
+
+  // Живая привязка от агента: `github_create_repo` / `github_push` уже записали
+  // репозиторий в localStorage и на сервер, панели остаётся показать его сразу.
+  useEffect(() => {
+    if (!sessionId) return;
+
+    return onProjectGithubLink((event) => {
+      if (event.sessionId !== sessionId) return;
+
+      const next: ProjectGithubLink = { repo: event.repo, branch: event.branch };
+      setLink(next);
+      setRepo(next.repo);
+      setBranch(next.branch);
+      setNote(`Агент привязал проект к репозиторию ${next.repo}@${next.branch}.`);
+    });
   }, [sessionId]);
 
   /** Запоминает, что проект привязан к репозиторию: localStorage + БД. */
@@ -418,6 +438,9 @@ export function GithubPanel({
   }, [sessionId]);
 
   const connected = connection?.state === "connected";
+  /** Ссылка на привязанный репозиторий: кликабельная, если адрес разобран. */
+  const linkedRef = link ? parseRepoRef(link.repo) : null;
+  const linkedUrl = linkedRef ? repoHtmlUrl(linkedRef) : null;
 
   /** Форма PAT: основной способ, если OAuth не настроен, и запасной — если настроен. */
   const patForm = (
@@ -495,7 +518,20 @@ export function GithubPanel({
           {link && sessionId ? (
             <p className="flex flex-wrap items-center gap-1 text-[11px] leading-4 text-muted-foreground">
               <span>
-                Проект привязан: <span className="font-mono">{link.repo}@{link.branch}</span>
+                Проект привязан:{" "}
+                {linkedUrl ? (
+                  <a
+                    href={linkedUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-mono underline underline-offset-4 hover:text-foreground"
+                  >
+                    {link.repo}
+                  </a>
+                ) : (
+                  <span className="font-mono">{link.repo}</span>
+                )}
+                @{link.branch}
               </span>
               <button
                 type="button"
