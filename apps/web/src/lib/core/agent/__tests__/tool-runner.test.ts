@@ -239,6 +239,58 @@ describe('executeToolBatch', () => {
     ).toBe(false);
   });
 
+  it('read_file для неизменённого файла берёт версию из истории, а не платит за чтение снова', async () => {
+    const content = 'export default function App() {}';
+    const { engine, store } = createEngine({ 'src/App.tsx': content });
+    const readFile = vi.spyOn(engine, 'readFile');
+    const readPaths = new Set<string>();
+    const readCounts = new Map<string, number>();
+    // Прошлый запуск (другое сообщение пользователя) уже прочитал этот файл.
+    const messages: AgentMessage[] = [
+      {
+        role: 'assistant',
+        content: null,
+        tool_calls: [
+          {
+            id: 'old',
+            type: 'function',
+            function: { name: 'read_file', arguments: JSON.stringify({ path: 'src/App.tsx' }) },
+          },
+        ],
+      },
+      { role: 'tool', tool_call_id: 'old', content },
+    ];
+
+    await executeToolBatch(
+      batch({
+        engine,
+        readPaths,
+        readCounts,
+        messages,
+        toolCalls: [{ id: 'c1', name: 'read_file', args: { path: 'src/App.tsx' } }],
+      }),
+    );
+
+    expect(String(messages.at(-1)?.content)).toContain('уже в истории');
+    expect(readFile).not.toHaveBeenCalled();
+    expect(readPaths.has('src/App.tsx')).toBe(true);
+    expect(readCounts.get('src/App.tsx')).toBe(1);
+
+    // Файл изменился — старая версия из истории не актуальна, читаем заново.
+    store['src/App.tsx'] = 'новый код';
+    await executeToolBatch(
+      batch({
+        engine,
+        readPaths: new Set<string>(),
+        readCounts: new Map<string, number>(),
+        messages,
+        toolCalls: [{ id: 'c2', name: 'read_file', args: { path: 'src/App.tsx' } }],
+      }),
+    );
+
+    expect(String(messages.at(-1)?.content)).toBe('новый код');
+  });
+
   it('повтор read_file не считается петлёй: работает дедупликация', async () => {
     const { engine } = createEngine({ 'src/App.tsx': 'код' });
     const readPaths = new Set(['src/App.tsx']);

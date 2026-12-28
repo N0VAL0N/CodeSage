@@ -14,7 +14,7 @@ import {
   validateToolCallBeforeExecution,
 } from './tool-args';
 import type { AgentStreamToolCall } from './tool-call-stream';
-import type { AgentMessage } from './history';
+import { hasFreshFileRead, type AgentMessage } from './history';
 import { isToolAllowed, type ProfilePolicy } from '../profiles';
 import type { StepState } from './step-state';
 import { notifyTool, type AgentToolCall, type AgentToolEvent } from './tool-events';
@@ -125,6 +125,8 @@ interface CallOutcome {
   denied: boolean;
   /** Инструмент реально исполнялся, а не вернул кэш/guard-сообщение. */
   executed: boolean;
+  /** Чтение отдано из истории: файл не менялся с прошлого чтения. */
+  readFromHistory: boolean;
 }
 
 interface CallContext {
@@ -136,8 +138,19 @@ interface CallContext {
   state: StepState;
   readPaths: Set<string>;
   readCounts: Map<string, number>;
+  /** История раунда: в ней ищем уже прочитанную версию файла. */
+  messages: readonly AgentMessage[];
   sequenceRepeated: boolean;
   announceLoop: (kind: LoopKind, detail?: string) => void;
+}
+
+/** Содержимое файла сейчас — для сверки с историей; сбой мока не роняет вызов. */
+function currentFileContent(engine: CodeSageEngine, path: string): string {
+  try {
+    return typeof engine.readFileSync === 'function' ? engine.readFileSync(path) ?? '' : '';
+  } catch {
+    return '';
+  }
 }
 
 /**
@@ -155,6 +168,7 @@ async function runSingleCall(prepared: PreparedCall, ctx: CallContext): Promise<
     oversizedLoop: false,
     denied: false,
     executed: false,
+    readFromHistory: false,
   };
 
   if (denied) {
@@ -171,6 +185,7 @@ async function runSingleCall(prepared: PreparedCall, ctx: CallContext): Promise<
   let loopBlocked = false;
   let oversizedLoop = false;
   let executed = false;
+  let readFromHistory = false;
 
   if (preflightError) {
     result = preflightError;
@@ -195,6 +210,15 @@ async function runSingleCall(prepared: PreparedCall, ctx: CallContext): Promise<
     result = loopErrorText('file_read_ceiling', path);
     callFailed = true;
     ctx.announceLoop('file_read_ceiling', path);
+  } else if (
+    call.name === 'read_file' &&
+    path &&
+    hasFreshFileRead(ctx.messages, path, currentFileContent(ctx.engine, path))
+  ) {
+    // Файл не менялся с прошлого чтения (возможно, в предыдущем запуске):
+    // актуальная версия уже в истории, второй раз платить за те же токены незачем.
+    result = `[read_file ${path}: файл не менялся, актуальная версия уже в истории выше. Не читай его повторно.]`;
+    readFromHistory = true;
   } else if (call.name === 'git_commit' && ctx.state.commitCount >= MAX_RUN_COMMITS) {
     result = `Ошибка: достаточно ${MAX_RUN_COMMITS} коммитов на задачу — коммить в конце этапа, а не после каждого файла.`;
   } else if (call.name === 'start_preview' && ctx.state.previewIsCurrent()) {
@@ -227,7 +251,7 @@ async function runSingleCall(prepared: PreparedCall, ctx: CallContext): Promise<
     }
   }
 
-  return { ...base, result, callFailed, loopBlocked, oversizedLoop, executed };
+  return { ...base, result, callFailed, loopBlocked, oversizedLoop, executed, readFromHistory };
 }
 
 export interface ToolBatchOptions {
@@ -324,6 +348,7 @@ export async function executeToolBatch({
     state,
     readPaths,
     readCounts,
+    messages,
     sequenceRepeated,
     announceLoop,
   };
@@ -386,6 +411,13 @@ export async function executeToolBatch({
       if (call.name === 'browser_snapshot' && result.length > 0 && !result.startsWith('Ошибка')) {
         state.recordSnapshot();
       }
+    }
+
+    if (outcome.readFromHistory && path) {
+      // Чтение из истории тоже считается прочитанным: иначе один и тот же
+      // файл можно было бы «читать» бесконечно и потолок не сработал бы.
+      batchReadPaths.push(path);
+      readCounts.set(path, (readCounts.get(path) ?? 0) + 1);
     }
 
     state.recordToolOutcome(callFailed);

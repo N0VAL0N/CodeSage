@@ -210,6 +210,34 @@ export function dedupeFileReads(messages: readonly AgentMessage[]): AgentMessage
   });
 }
 
+/**
+ * Актуальная версия файла уже лежит в истории как результат `read_file`.
+ *
+ * Новый запуск агента (следующее сообщение пользователя) не помнит `readPaths`,
+ * поэтому без этой проверки модель платит за то же чтение ещё раз: именно так
+ * после `github_create_repo` она заново перечитывала весь проект. Сверяем
+ * содержимое, а не только путь: изменившийся файл читаем заново.
+ */
+export function hasFreshFileRead(
+  messages: readonly AgentMessage[],
+  path: string,
+  content: string,
+): boolean {
+  const target = content.trim();
+  if (!path || !target) return false;
+
+  const meta = collectToolMeta(messages);
+  for (const message of messages) {
+    if (message.role !== 'tool' || typeof message.content !== 'string') continue;
+
+    const info = message.tool_call_id ? meta.get(message.tool_call_id) : undefined;
+    if (info?.name !== 'read_file' || info.path !== path) continue;
+    if (message.content.trim() === target) return true;
+  }
+
+  return false;
+}
+
 export interface CompactionSplit {
   /** Ведущие system-сообщения: байт-в-байт те же, что и в кэш-префиксе. */
   head: AgentMessage[];
