@@ -20,6 +20,8 @@ describe('run_terminal_command: описание для модели', () => {
   });
 
   it('предупреждает, что файл отдаётся целиком, без среза по строкам', () => {
-    expect(description).toContain('Файл отдаётся целиком');
+    expect(description).toContain('файл целиком');
+    expect(description).toContain('постраничного чтения нет');
+    expect(description).toContain('Размер файла');
   });
 });
