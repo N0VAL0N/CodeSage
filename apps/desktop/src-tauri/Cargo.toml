@@ -12,4 +12,5 @@ tauri = { version = "2", features = [] }
 
 [profile.release]
 strip = true
-lto = true
+# Thin LTO: размер почти тот же, а линковка на Windows в разы быстрее fat-LTO.
+lto = "thin"

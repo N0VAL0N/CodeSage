@@ -1,3 +1,4 @@
 /target
 /gen/schemas
-/icons
+# Иконки коммитятся: `cargo tauri build` без них падает, а `icons/icon.ico`
+# нужен ещё и установщику. Перегенерировать — `node ../scripts/make-icon.mjs --icons`.

@@ -51,3 +51,7 @@ apps/web/.runtime/
 
 # turbo
 .turbo
+
+# ресурсы десктопной оболочки (собирает apps/desktop/scripts/build-web.mjs):
+# standalone-сервер веба (~110 МБ) и Node для сайдкара (~75 МБ)
+apps/desktop/src-tauri/resources/

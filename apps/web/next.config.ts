@@ -13,6 +13,13 @@ const nextConfig: NextConfig = {
   partialPrefetching: true,
   outputFileTracingRoot: MONOREPO_ROOT,
 
+  // Десктопная оболочка (`apps/desktop`) поднимает это же приложение как
+  // сайдкар: `next start` из упакованного архива не запустить (в `node_modules`
+  // pnpm одни симлинки), поэтому `apps/desktop/scripts/build-web.mjs` собирает
+  // сервер в режиме standalone и кладёт `.next/standalone` в ресурсы Tauri.
+  // Сайт и Vercel этот флаг не видят: без `CODESAGE_DESKTOP=1` сборка прежняя.
+  ...(process.env.CODESAGE_DESKTOP ? { output: "standalone" as const } : {}),
+
   // Контент — отдельный workspace-пакет (@codesage/content) с исходниками TypeScript:
   // Next компилирует его как часть приложения, без отдельной сборки.
   transpilePackages: ["@codesage/content"],
