@@ -28,11 +28,21 @@
   `AgentStreamToolCall` с `rawArgs/argumentError` реэкспортируется из
   `llm/client.ts`; `request.ts` и `route.ts` пробрасывают `truncated`.
 - **Лимит файла и `append_file`** — `tool-args.ts`: `MAX_FILE_CHUNK_CHARS =
-  10 000`, `oversizedFileMessage`, `isFileTooLargeError`; `create_file` и
-  `append_file` больше лимита не исполняются. `append_file` добавлен в
+  10 000`, `oversizedFileMessage`, `isFileTooLargeError`; лимит применяется к
+  `append_file` и к `create_file` с `overwrite: true`, а новый файл пишется
+  одним `create_file` любого размера. `append_file` добавлен в
   `fs.ts`, `executor.ts`, `registry.ts`, `types.ts` и только для `dev_solo`
   (в задании — при `allowCreateFiles`); `looksLikePatch` вынесен в
   `apps/web/src/lib/ide/tools/file-guards.ts`.
+- **Постраничное чтение и обрезка** — `apps/web/src/lib/ide/file-page.ts`
+  (`FILE_PAGE_CHARS = 6 000`, `takeFilePage`, `filePageNote`): `read_file`
+  принимает `offset`/`limit`, `cat` отдаёт страницу и пишет «вывод cat
+  обрезан… Не повторяй cat — read_file с offset». `ContextPolicy`
+  (`history.ts`) режет сообщение с подписью «обрезано: показано M из N».
+  `readPaths` различает страницы ключом `путь#offset` (`readKey`),
+  `forgetFileReads`/`forgetCatPath` сбрасывают их после правки, `dedupeFileReads`
+  учитывает offset; повторный `cat` ловит `catPaths` и отдаёт
+  `repeatedCatText` вместо того же текста.
 - **Лимит вывода и обрыв** — `llm/client.ts`: `agentMaxTokens()` (env
   `AGENT_MAX_TOKENS`, дефолт 8 000) для стрима и JSON-фолбэка. Раннер при
   `truncated` один раз (`MAX_TRUNCATION_RETRIES = 1`) просит разбить большой

@@ -4,8 +4,8 @@
 > **Не вставляйте сюда секреты:** `DEEPSEEK_API_KEY`, `DATABASE_URL`, токены Redis, пароли, cookies и git PAT. Если секрет всё же попал в текст — замените его на `<redacted>`.
 > Для скриншотов и логов добавьте ссылки на файлы или вставьте текст в блоки ниже.
 >
-> Актуальный автоматический гейт (27.12.2026): `check-types`, `lint`, `test` — **104 файла / 811 тестов**,
-> `build` — зелёный (см. §21, §22, §23, §24), тот же набор плюс `licenses:check` идёт в GitHub Actions
+> Актуальный автоматический гейт (28.12.2026): `check-types`, `lint`, `test` — **108 файлов / 864 теста**,
+> `build` — зелёный (см. §25), тот же набор плюс `licenses:check` идёт в GitHub Actions
 > (`.github/workflows/ci.yml`). Ручная проверка ниже — исторический снимок на `2103f81`
 > (13.12.2026); после неё продукт заметно изменился (см. `story.md`), поэтому перед релизом нужен
 > новый ручной прогон: тема лендинга, тарифы в профиле, генератор задач и практика, статусы сдач,
@@ -516,3 +516,29 @@ npm run dev
   `<домен>/api/github/oauth/callback` и задать `GITHUB_OAUTH_CLIENT_ID/SECRET`; на проде проверить:
   вход кнопкой → «Создать» репозиторий → Push → «Включить Pages» (шаблон мини-приложения) →
   «Проверить сборку» → ссылка на `app-debug-apk` скачивается zip-ом и открывается в чате.
+
+## 25. Автоматический прогон 28.12.2026 — чтение страницами и новый файл одним вызовом
+
+- **Гейт:** `check-types` — зелёный (`next typegen` + `tsc --noEmit`); `lint` — зелёный;
+  `test` — **108 файлов / 864 теста**; `build` — зелёный.
+- **Триггер правок:** `read_file`/`cat` отдавали файл целиком, а `ContextPolicy.maxChars = 8 000`
+  молча резал результат с `…` — модель считала, что видит весь файл, и повторяла `cat`
+  («покажи строки 40000–41000» у файла в 300 строк).
+- **Новый файл:** `create_file` без `overwrite` не ограничен по размеру; `MAX_FILE_CHUNK_CHARS`
+  (10 000) остался только у `append_file` и `create_file` с `overwrite: true`.
+- **Страницы:** новый `lib/ide/file-page.ts` (`FILE_PAGE_CHARS = 6 000`) — `takeFilePage`,
+  `filePageNote`, `isWholeFile`, `countTextLines`; `read_file` принимает `offset`/`limit`.
+- **Подписи среза:** `cat` пишет «вывод cat обрезан: показано M из N… Не повторяй cat — read_file
+  с offset», `trimMessage` в `history.ts` — «обрезано: показано M из N символов».
+- **Повторный `cat`:** `catTarget` в `shell.ts`, `catPaths`/`repeatedCatText` в `tool-runner.ts`,
+  `forgetCatPath` чистит обе формы пути, `loopRecoveryMessage('tool_call_loop')` подсказывает
+  `read_file` с offset / `search_code`; read-only команды терминала больше не чистят `readPaths`.
+- **Ключ чтения:** `readKey(path, offset)` = `путь#offset` в `tool-runner.ts` и `dedupeFileReads`.
+- **Тесты:** `file-page` — через `shell.test.ts`, `executor.test.ts`, `terminal.test.ts`; лимиты
+  `create_file` — `tool-args.test.ts`; подпись обрезки и ключи по offset — `history.test.ts`;
+  повтор `cat` — `tool-runner.test.ts` и `runner.test.ts`; описания — `profiles.test.ts`.
+- **Документы:** `README.md`, `AGENTS.md`, `HARDCODE.md`, `function.md`, `REFACTORING.md`,
+  `story.md`; новый `FILES.md` — карта всех файлов репозитория.
+- **Десктоп:** эксперимент «Next standalone + Node-сайдкар» откатан и вынесен в ветку
+  `wip/desktop-next-sidecar`; `main` вернулся к каркасу `apps/desktop` до выбора архитектуры.
+

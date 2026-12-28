@@ -3,6 +3,45 @@
 > Хронология релизов и блоков: что сделано и когда. README держит только актуальное
 > описание продукта и правила запуска, здесь — журнал от первого дня до сегодня.
 
+### 28.12.2026 — чтение файлов страницами, новый файл одним вызовом, `cat` без повторов
+
+Гейт: `check-types` + `lint` + `test` (**108 файлов / 864 теста**) + `build` из корня.
+
+- **Что было не так.** `read_file` и `cat` отдавали файл целиком, а `ContextPolicy.maxChars = 8 000`
+  молча резал результат с `…`: модель считала, что видит весь файл, повторяла `cat` и просила у
+  «sed» строки 40000–41000 у файла в 300 строк. Новый файл приходилось дробить из-за лимита в
+  10 000 символов.
+- **Новый файл — одним вызовом.** `create_file` без `overwrite` больше не режется по
+  `MAX_FILE_CHUNK_CHARS` (10 000): лимит остался у `append_file` и `create_file` с `overwrite: true`
+  («Файл слишком большой для одного вызова. Разбей на части…»). Описания в `lib/ide/tools/fs.ts` и
+  `core/profiles/instruction.ts` поправлены.
+- **Страницы чтения.** Новый чистый модуль `lib/ide/file-page.ts` (`FILE_PAGE_CHARS = 6 000`):
+  `takeFilePage`, `filePageNote`, `isWholeFile`, `countTextLines`. `read_file` принимает
+  `offset`/`limit`; страница намеренно ниже `maxChars` истории (8 000), поэтому подпись и offset
+  доживают до модели. Файл целиком по-прежнему отдаётся как есть — `hasFreshFileRead` узнаёт его
+  по содержимому.
+- **Явный срез.** `cat` в `lib/ide/shell.ts` отдаёт страницу с подписью «вывод cat обрезан:
+  показано M из N… Не повторяй cat — read_file с offset», а `trimMessage` в `core/agent/history.ts`
+  пишет «обрезано: показано M из N символов».
+- **`cat` меняет тактику.** `shell.ts` экспортирует `catTarget(command)`; `tool-runner.ts` держит
+  `catPaths` и отвечает `repeatedCatText()`, `loopRecoveryMessage('tool_call_loop')` подсказывает
+  `read_file` с offset / `search_code`. `forgetCatPath` удаляет обе формы пути (`/src/App.tsx` и
+  `src/App.tsx`): `normalizeVfsPath` добавляет ведущий слэш.
+- **Ключ чтения — `путь#offset`.** `readKey(path, offset)`, `forgetFileReads` и `dedupeFileReads`
+  различают страницы: вторая страница не считается повтором и обе доживают до истории. Read-only
+  команды терминала больше не чистят `readPaths`/`catPaths` — раньше обычный `cat` стирал состояние
+  guard'ов и повтор не ловился.
+- **Тесты:** поведение `file-page` — в `shell.test.ts`, `executor.test.ts`, `terminal.test.ts`; в
+  `tool-args.test.ts` — новый файл не ограничен; в `history.test.ts` — подпись обрезки и ключи по
+  offset; в `tool-runner.test.ts` и `runner.test.ts` — повторный `cat` и подсказка тактики; в
+  `profiles.test.ts` — описания инструментов. Всего 108 файлов / 864 теста.
+- **Документы.** `README.md`, `AGENTS.md`, `HARDCODE.md` (строка `file-page.ts`), `function.md`
+  (§5.3), `REFACTORING.md`; новый `FILES.md` — полная карта файлов репозитория.
+- **Десктоп: эксперимент откатан.** Подход «Next standalone + Node-сайдкар в WebView» отклонён как
+  «веб-версия в окне»: ~300 МБ ресурсов, симлинки pnpm, а у агента всё те же `memfs` и
+  `esbuild-wasm` вместо диска, терминала, git и настоящего гейта. Работа лежит в ветке
+  `wip/desktop-next-sidecar`; в `main` десктоп остался каркасом до выбора архитектуры.
+
 ### 27.12.2026 — публикация из чата: GitHub OAuth, репозиторий, Pages, APK ссылкой
 
 Гейт: `check-types` + `lint` + `test` (**104 файла / 811 тестов**) + `build` из корня.

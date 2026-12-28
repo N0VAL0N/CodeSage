@@ -2,7 +2,8 @@
 
 > Что делает продукт, из каких частей состоит и как они связаны. Документ для нас и для
 > новых разработчиков: здесь функционал и схемы, а правила работы, гейты, переменные окружения
-> и «грабли» — в [`AGENTS.md`](./AGENTS.md). Что осталось сделать — в [`Plan.md`](./Plan.md) и
+> и «грабли» — в [`AGENTS.md`](./AGENTS.md), карта всех файлов репозитория — в
+> [`FILES.md`](./FILES.md). Что осталось сделать — в [`Plan.md`](./Plan.md) и
 > [`next.md`](./next.md), история — в [`story.md`](./story.md).
 >
 > **Сокращения путей:** `src/...` — это `apps/web/src/...`, `content/...` — это
@@ -175,9 +176,10 @@ runAgent({ task, files, profile, settings, planSteps, onTool, onPatch, onChunk, 
 
 | Модуль | Что проверяет |
 |---|---|
-| `tool-args.ts` | только полный JSON-объект; `placeholder`/контент < 10 символов; `create_file`/`append_file` ≤ 10 000 символов (`MAX_FILE_CHUNK_CHARS`) — иначе просьба разбить файл |
+| `tool-args.ts` | только полный JSON-объект; `placeholder`/контент < 10 символов; ≤ 10 000 символов (`MAX_FILE_CHUNK_CHARS`) — только `append_file` и `create_file` с `overwrite: true`, новый файл пишется целиком одним вызовом |
+| `file-page.ts` | страница файла для `read_file` и `cat` (`FILE_PAGE_CHARS = 6 000`): «показано M из N; остальное — read_file с offset: …» — молчаливого среза в истории больше нет |
 | `tool-call-stream.ts` | дельты копятся без парсинга, `finalize()` после `finish_reason`: `tool_calls` — единственный валидный финал с вызовами, `length` → `truncated`, `stop` с недособранными — `incomplete` |
-| `tool-runner.ts` | guard'ы батча: `readPaths` (не читать файл дважды за запуск), preview/snapshot без правок, ≤ 2 коммита, file read ceiling |
+| `tool-runner.ts` | guard'ы батча: `readPaths` (не читать файл дважды за запуск; страницы различаются ключом `путь#offset`), `catPaths` (повторный `cat` даёт подсказку `read_file` с offset), preview/snapshot без правок, ≤ 2 коммита, file read ceiling |
 | `action-guard.ts` | лимит reasoning (`MAX_REASONING_CHARS/LINES`), один повтор действия (`MAX_ACTION_RETRIES`), один повтор после обрыва (`MAX_TRUNCATION_RETRIES`) |
 | `loop-guard.ts` | thinking/semantic/output петли по стриму (`loop_detected`), stagnation по Jaccard, tool-call loop по отпечатку «имя+args», recovery вместо «стоп навсегда» (`MAX_LOOP_RECOVERIES`) |
 | `step-state.ts` | флаги шага (`hasAction`, `hasProductiveAction`, `lastToolFailed`), счётчики мутаций, коммитов и повторов — один класс вместо россыпи `let` |
@@ -604,7 +606,7 @@ license_keys (key_code, kind, plan, seats, months, is_used, used_by_user_id) —
 
 ## 15. Тесты и гейт
 
-- Vitest: **103 файла / 784 теста** (`pnpm test` из корня или `cd apps/web && npm test`).
+- Vitest: **108 файлов / 864 теста** (`pnpm test` из корня или `cd apps/web && npm test`).
   Покрыты чистые слои: агент (runner, tool-runner, patches, action-guard, loop-guard, history,
   tool-args, tool-call-stream, project-rules), план и прогресс, форматы и парсер, маскер, диффы,
   IDE (compiler, graph, symbols, browser plan/run/snapshot, persistence, git-engine, zip/folder),

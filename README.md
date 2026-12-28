@@ -16,7 +16,10 @@
   патчи SEARCH/REPLACE, терминал, git, предпросмотр) и **показывает диффы** — по настройке
   применяет сразу по потоку или ждёт «Применить». Ответ идёт SSE-потоком: первый токен виден
   сразу, «Стоп» обрывает раунд, «Повторить» повторяет последний запрос. Перед каждой правкой
-  ставится git-чекпоинт, откат — одной кнопкой в «Истории».
+  ставится git-чекпоинт, откат — одной кнопкой в «Истории». Большие файлы читаются страницами:
+  `read_file` принимает `offset`/`limit` и отдаёт до 6 000 символов с подписью «показано M из N»,
+  а новый файл пишется целиком одним `create_file` (лимит в 10 000 символов остался только у
+  `append_file` и `create_file` с `overwrite`).
 - **Проект с нуля или импорт.** `/project/new` принимает папку/файлы, демо и модалку
   «Создать с нуля»: Лендинг, React + TypeScript, TypeScript, JavaScript, HTML + CSS, Python,
   **Пустой**, **ТГ-бот: чат** (Node.js + grammY, тесты и CI), **ТГ-бот: мини-приложение**
@@ -183,7 +186,7 @@ pnpm dev                                   # http://localhost:3000 (turbo → @c
 |---|---|
 | `pnpm dev` / `pnpm build` / `pnpm lint` / `pnpm test` / `pnpm check-types` | корень: `turbo run …` по воркспейсам (`apps/web`, `packages/content`) |
 | `pnpm --filter @codesage/web run start` | прод-запуск Next.js после сборки (wasm синхронизируется в `dev`/`build` и `postinstall`) |
-| `pnpm --filter @codesage/web test` / `… run test:watch` | Vitest: сейчас **103 файла / 784 теста** |
+| `pnpm --filter @codesage/web test` / `… run test:watch` | Vitest: сейчас **108 файлов / 864 теста** |
 | `pnpm --filter @codesage/web run licenses:check` | аудит лицензий по установленным `node_modules` (коммерческая совместимость) |
 | `pnpm --filter @codesage/web run test:cache` | проверка кэш-префиксов промптов |
 | `pnpm --filter @codesage/web run db:push` / `… db:studio` | миграции и студия Drizzle (читают `apps/web/.env.local`) |
@@ -230,6 +233,11 @@ Actions (`.github/workflows/ci.yml`) на push в `main`, на PR и вручн�
 - **Песочница — memfs**: агенту `delete_file` доступен только в `dev_solo` (в режиме задания
   запрещён), удаление обратимо — авточекпоинт и откат возвращают файл; переименование агенту
   недоступно, каталоги создаются через `VirtualFileSystem.writeFile`.
+- **Молчаливых срезов нет**: `read_file` и `cat` отдают страницу `FILE_PAGE_CHARS` (6 000 символов,
+  `lib/ide/file-page.ts`) с подписью «показано M из N; остальное — read_file с offset», история
+  режется с той же подписью «обрезано: показано M из N», а повторный `cat` не отдаёт файл снова —
+  он подсказывает `read_file` с `offset`. Ключ чтения — `путь#offset`, поэтому вторая страница не
+  считается повтором.
 - **БД — ленивый клиент** (`getDb()`), драйвер `neon-http` без интерактивных транзакций:
   многошаговые записи через `db.batch` или условный `UPDATE`.
 - **Правила проекта — в динамической части контекста**: `AGENTS.md`, `HARDCODE.md`,
@@ -266,14 +274,19 @@ apps/web/src/lib/support              база знаний бота подде�
 apps/web/src/lib/client               состояние редактора, применение патчей, сессии агента, прогресс и тема
 apps/web/src/db, apps/web/src/lib/billing  схема Drizzle (аккаунты, сессии, классы, задания, лицензии) и ключи,
                              каталог тарифов и лицензий организаций (INSTITUTION_CATALOG)
-apps/desktop                          каркас десктопной оболочки (Tauri 2, src-tauri/ + README); не собирался
+apps/desktop                          каркас десктопной оболочки (Tauri 2, src-tauri/ + README); не собирался,
+                             эксперимент «веб как сайдкар» откатан в ветку wip/desktop-next-sidecar
 .github/workflows/ci.yml, .codesage/rules.md  гейт в GitHub Actions и правила проекта для агента
 packages/content/src/curriculum       учебный маршрут (юниты × шаги) для плана наставника
 packages/content/src/tasks            справочники задач (категории, важность, XP) и типы
 packages/content/src/tutor/hints.ts   уровни подсказок 1–5
 ```
 
-Документы проекта: [`function.md`](./function.md) — что делает продукт, схемы потоков и логика
+Полная карта файлов (каждый файл репозитория и что в нём) — [`FILES.md`](./FILES.md): её читают
+вместо обхода дерева, когда нужно найти владельца логики.
+
+Документы проекта: [`FILES.md`](./FILES.md) — карта всех файлов репозитория;
+[`function.md`](./function.md) — что делает продукт, схемы потоков и логика
 кода; [`story.md`](./story.md) — история продукта по датам; [`Plan.md`](./Plan.md) — правила
 работы, решения, оставшиеся задачи и пул идей; [`next.md`](./next.md) — что дальше: открытые
 блоки, порядок и стратегия; [`REFACTORING.md`](./REFACTORING.md) — план распила агента и бэклог
