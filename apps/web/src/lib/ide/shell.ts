@@ -1,6 +1,7 @@
 import type { VirtualFileSystem } from './vfs';
 import type { CommandResult } from './types';
 import { normalizeVfsPath, parentVfsPath } from './vfs-path';
+import { FILE_PAGE_CHARS, countTextLines, filePageNote, takeFilePage } from './file-page';
 
 /**
  * Мини-терминал Web-IDE: команды выполняются над виртуальной ФС в памяти,
@@ -123,11 +124,11 @@ export const SHELL_COMMANDS = ['pwd', 'ls', 'cat', 'mkdir', 'touch', 'rm', 'echo
  */
 export const SHELL_CAPABILITIES =
   'Одна команда за вызов: пайпы (|), перенаправления (>, >>, <), цепочки (; && &) и подстановки ($(), обратные кавычки) не поддерживаются. ' +
-  'sed, grep, head, tail, find, awk, wc и git тоже отсутствуют: файл целиком — «cat путь» или read_file (постраничного чтения нет), ' +
+  `sed, grep, head, tail, find, awk, wc и git тоже отсутствуют: часть файла — read_file с offset и limit (cat отдаёт только первые ${FILE_PAGE_CHARS} символов и подсказывает offset), ` +
   'поиск — search_code, правки — create_file/append_file/delete_file, история — git_status/git_commit/git_log.';
 
 const PIPE_NOTE =
-  'Пайпы (|) не поддерживаются: выполняется только одна команда. Файл целиком — «cat путь» или read_file; поиск по проекту — search_code.';
+  'Пайпы (|) не поддерживаются: выполняется только одна команда. Файл (или его часть) — read_file с offset и limit; поиск по проекту — search_code.';
 const REDIRECT_NOTE =
   'Перенаправления (>, >>, <) не поддерживаются: файл меняют create_file, append_file и delete_file.';
 const CHAIN_NOTE =
@@ -179,14 +180,14 @@ function unsupportedShellSyntax(command: string): string | null {
  * попытку другими словами, с подсказкой — сразу идёт в нужный инструмент.
  */
 const COMMAND_HINTS: Record<string, string> = {
-  sed: 'часть файла вырезать нечем: read_file и cat отдают файл целиком',
-  head: 'read_file и cat отдают файл целиком, без обрезки',
-  tail: 'read_file и cat отдают файл целиком, без обрезки',
-  awk: 'read_file и cat отдают файл целиком',
-  cut: 'read_file и cat отдают файл целиком',
-  sort: 'read_file и cat отдают файл целиком',
-  uniq: 'read_file и cat отдают файл целиком',
-  tac: 'read_file и cat отдают файл целиком',
+  sed: 'часть файла — read_file с offset и limit (offset указан в подписи к cat)',
+  head: 'начало файла — read_file с limit (cat отдаёт первые символы)',
+  tail: 'часть файла — read_file с offset и limit',
+  awk: 'часть файла — read_file с offset и limit',
+  cut: 'часть файла — read_file с offset и limit',
+  sort: 'часть файла — read_file с offset и limit',
+  uniq: 'часть файла — read_file с offset и limit',
+  tac: 'часть файла — read_file с offset и limit',
   wc: 'размер файла написан в конце вывода cat и в read_file',
   grep: 'поиск по проекту — search_code',
   rg: 'поиск по проекту — search_code',
@@ -213,9 +214,24 @@ const COMMAND_HINTS: Record<string, string> = {
  * снимается сразу.
  */
 function fileSizeNote(path: string, content: string): string {
-  const body = content.endsWith('\n') ? content.slice(0, -1) : content;
-  const lines = body.length === 0 ? 0 : body.split('\n').length;
-  return `\n\n[${path}: строк ${lines}, символов ${content.length} — файл отдан целиком]`;
+  return `\n\n[${path}: строк ${countTextLines(content)}, символов ${content.length} — файл отдан целиком]`;
+}
+
+/**
+ * Файл, который показывает `cat`, или null для любой другой команды.
+ *
+ * Раннеру это нужно, чтобы отличить повторное чтение от работы: повторный
+ * `cat` того же файла возвращает ровно тот же — уже обрезанный — текст, и
+ * модель должна получить не «повтори последовательность», а «читай дальше
+ * через read_file с offset».
+ */
+export function catTarget(command: string): string | null {
+  const [name, ...args] = tokenizeCommand(command);
+  if (name !== 'cat') return null;
+  const target = pathArgs(args)[0];
+  if (!target) return null;
+  const path = normalizeVfsPath(target);
+  return path === '/' ? null : path;
 }
 
 export function runShellCommand(vfs: VirtualFileSystem, command: string): CommandResult {
@@ -279,7 +295,18 @@ export function runShellCommand(vfs: VirtualFileSystem, command: string): Comman
         return fail(`cat: ${path} — это каталог, а не файл`);
       }
       if (content.length === 0) return ok(`(${path} пуст: строк 0, символов 0)`);
-      return ok(`${content}${fileSizeNote(path, content)}`);
+
+      // Большой файл отдаём страницей: иначе вывод молча срежет ContextPolicy
+      // истории, и модель решит, что видела файл целиком.
+      const page = takeFilePage(content);
+      if (page.next === null) return ok(`${page.text}${fileSizeNote(path, content)}`);
+
+      return ok(
+        `${page.text}${filePageNote(path, page)}\n` +
+          `… вывод cat обрезан: показано ${page.shown} из ${page.total} символов. Не повторяй cat — ` +
+          `продолжение читай через read_file с offset: ${page.next} и limit: ${FILE_PAGE_CHARS}, ` +
+          `а нужную строку ищи через search_code.`,
+      );
     }
 
     case 'mkdir': {

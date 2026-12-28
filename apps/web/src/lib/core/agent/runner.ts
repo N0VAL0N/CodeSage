@@ -54,7 +54,7 @@ import {
   type LoopKind,
 } from './loop-guard';
 import { StepState } from './step-state';
-import { executeToolBatch, loopErrorText } from './tool-runner';
+import { executeToolBatch, forgetCatPath, forgetFileReads, loopErrorText } from './tool-runner';
 import { buildFollowUpSuggestions, type FollowUpSuggestion } from './suggestions';
 import {
   notifyTool,
@@ -350,6 +350,8 @@ export async function runAgent({
   const autonomous = resolveAutonomous(profile, requestedAutonomous, Boolean(assignment));
   // Файлы, уже прочитанные в этом запуске: повторное чтение — баг, а не экономия.
   const readPaths = new Set<string>();
+  // Файлы, которые уже показывал `cat`: повтор даёт смену тактики, а не тот же текст.
+  const catPaths = new Set<string>();
   // Сколько раз читали каждый файл за запуск: отдельный потолок на случай
   // сброса readPaths после сжатия истории.
   const readCounts = new Map<string, number>();
@@ -363,7 +365,8 @@ export async function runAgent({
   let repeatedToolRounds = 0;
   const notePatch = (event: AgentPatchEvent) => {
     if (event.ok) {
-      readPaths.delete(event.filePath);
+      forgetFileReads(readPaths, event.filePath);
+      forgetCatPath(catPaths, event.filePath);
       state.recordPatchApplied();
     }
     onPatch?.(event);
@@ -606,7 +609,10 @@ export async function runAgent({
   // все шаги общего плана подряд. Стоимость стережёт недельная квота токенов.
   for (;;) {
     // После сжатия старые чтения выпадают из истории — их можно прочитать снова.
-    if (messages.length > COMPACT_TRIGGER) readPaths.clear();
+    if (messages.length > COMPACT_TRIGGER) {
+      readPaths.clear();
+      catPaths.clear();
+    }
     messages = prepareHistory(messages);
 
     // Потоковый разбор: как только очередной SEARCH/REPLACE-блок закрылся,
@@ -674,6 +680,7 @@ export async function runAgent({
       const split = splitForCompaction(messages);
       if (split) messages = buildCompacted(split.head, data.compacted.summary, split.keep);
       readPaths.clear();
+      catPaths.clear();
     }
 
     // Ответ оборван лимитом вывода: промежуточный JSON не исполняем. Просим
@@ -887,6 +894,7 @@ export async function runAgent({
       state,
       readPaths,
       readCounts,
+      catPaths,
       messages,
       toolCalls,
       sequenceRepeated,

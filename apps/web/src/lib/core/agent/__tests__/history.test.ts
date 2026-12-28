@@ -82,6 +82,61 @@ describe('dedupeFileReads', () => {
     expect(result[1].content).not.toBe(long);
     expect(result[2].content).toBe(long);
   });
+
+  it('не выкидывает вторую страницу того же файла: offset — часть ключа чтения', () => {
+    const page1 = 'x'.repeat(120);
+    const page2 = 'y'.repeat(120);
+    const pageCall = (id: string, offset: number): AgentMessage => ({
+      role: 'assistant',
+      content: null,
+      tool_calls: [
+        {
+          id,
+          type: 'function',
+          function: { name: 'read_file', arguments: JSON.stringify({ path: 'src/Big.tsx', offset }) },
+        },
+      ],
+    });
+    const messages: AgentMessage[] = [
+      PREFIX,
+      pageCall('p1', 0),
+      toolResult('p1', page1),
+      pageCall('p2', 120),
+      toolResult('p2', page2),
+    ];
+
+    const result = dedupeFileReads(messages);
+
+    expect(result[2].content).toBe(page1);
+    expect(result[4].content).toBe(page2);
+  });
+
+  it('повтор той же страницы схлопывается, как и полное чтение', () => {
+    const page1 = 'x'.repeat(120);
+    const pageCall = (id: string): AgentMessage => ({
+      role: 'assistant',
+      content: null,
+      tool_calls: [
+        {
+          id,
+          type: 'function',
+          function: { name: 'read_file', arguments: JSON.stringify({ path: 'src/Big.tsx', offset: 120 }) },
+        },
+      ],
+    });
+    const messages: AgentMessage[] = [
+      PREFIX,
+      pageCall('p1'),
+      toolResult('p1', 'старая страница'),
+      pageCall('p2'),
+      toolResult('p2', page1),
+    ];
+
+    const result = dedupeFileReads(messages);
+
+    expect(String(result[2].content)).toContain('актуальная версия ниже');
+    expect(result[4].content).toBe(page1);
+  });
 });
 
 describe('splitForCompaction', () => {
@@ -387,7 +442,11 @@ describe('ContextPolicy', () => {
     expect(result[0]).toBe(PREFIX);
     expect(result.some((message) => message.content === 'старый ответ')).toBe(false);
     expect(result.some((message) => message.content === 'новый ответ')).toBe(true);
-    expect(result.at(-1)?.content).toBe(`${'x'.repeat(50)}…`);
+    const trimmed = String(result.at(-1)?.content);
+    expect(trimmed.startsWith('x'.repeat(50))).toBe(true);
+    // Обрезка больше не молчаливая: модель видит, сколько показано из скольки.
+    expect(trimmed).toContain('обрезано: показано 50 из 120 символов');
+    expect(trimmed).toContain('read_file с offset');
     expect(DEFAULT_CONTEXT_POLICY.window).toBeGreaterThan(0);
     expect(DEFAULT_CONTEXT_POLICY.hideOwnStatements).toBe(false);
   });

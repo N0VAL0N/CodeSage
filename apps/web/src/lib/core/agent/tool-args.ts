@@ -13,17 +13,16 @@
 export const MIN_FILE_CONTENT_CHARS = 10;
 
 /**
- * Максимум символов в одном вызове create_file/append_file.
+ * Максимум символов в одном вызове `create_file` с `overwrite: true` и
+ * `append_file`.
  *
- * Один вызов = один кусок файла. Модель физически не может надёжно вернуть
- * большой файл одним JSON-аргументом: ответ обрывается по лимиту вывода, JSON
- * остаётся неполным, а инструмент не исполняется. Поэтому новый файл
- * собирается из частей: create_file (первая) → append_file (остальные) или
- * SEARCH/REPLACE-патчи.
+ * Новый файл (без `overwrite`) модель пишет целиком одним вызовом: дробить его
+ * на части — лишние раунды, склейка переводов строки и обрезанные файлы, когда
+ * части терялись. Обрыв длинного JSON ловит другой предохранитель — `truncated`
+ * и повтор «разбей на части» (`action-guard.ts`).
  *
- * Исключение — create_file с `overwrite: true`: это осознанная замена файла
- * целиком, и размер здесь не ограничиваем. Без overwrite лимит остаётся
- * защитой от обрыва JSON и случайной перезаписи.
+ * Лимит остаётся там, где модель уже пишет поверх существующего файла:
+ * `overwrite: true` (замена целиком) и `append_file` (дописывание куска).
  */
 export const MAX_FILE_CHUNK_CHARS = 10_000;
 
@@ -90,7 +89,7 @@ function text(value: unknown): string {
 
 /** Файл не влезает в один вызов — говорим модели, как разбить его на части. */
 export function oversizedFileMessage(toolName: string, length: number): string {
-  return `Ошибка: ${FILE_TOO_LARGE_MARKER} (${toolName}: ${length} символов, максимум ${MAX_FILE_CHUNK_CHARS}). Разбей на части: создай файл с первой частью (до ${MAX_FILE_CHUNK_CHARS} символов), затем дополняй через append_file или патчи (SEARCH/REPLACE).`;
+  return `Ошибка: ${FILE_TOO_LARGE_MARKER} (${toolName}: ${length} символов, максимум ${MAX_FILE_CHUNK_CHARS}). Разбей на части: create_file без overwrite создаёт новый файл любого размера, а для замены существующего используй append_file по ${MAX_FILE_CHUNK_CHARS} символов или патчи (SEARCH/REPLACE).`;
 }
 
 /** Текст ошибки говорит, что вызов слишком большой и его нужно разбить. */
@@ -123,9 +122,11 @@ export function validateToolCallBeforeExecution(
     if (typeof args.content !== 'string') {
       return 'Ошибка: create_file: content обязателен; повтори вызов с path и content.';
     }
-    // overwrite: true — осознанная замена файла целиком, размер не режем.
-    // Без overwrite действует лимит: новый файл собирается частями.
-    if (args.overwrite !== true && args.content.length > MAX_FILE_CHUNK_CHARS) {
+    // Новый файл (без overwrite) — одним вызовом любого размера: разбивать его
+    // на части незачем. Лимит оставлен для overwrite: true — там модель
+    // переписывает существующий файл целиком, и обрыв длинного JSON дешевле
+    // предотвратить, чем переделывать.
+    if (args.overwrite === true && args.content.length > MAX_FILE_CHUNK_CHARS) {
       return oversizedFileMessage(toolName, args.content.length);
     }
     return null;

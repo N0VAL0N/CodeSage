@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { executeIdeTool, looksLikePatch } from '../executor';
 import { MAX_FILE_CHUNK_CHARS } from '@/lib/core/agent/tool-args';
+import { FILE_PAGE_CHARS } from '@/lib/ide/file-page';
 import type { CodeSageEngine } from '../../engine';
 
 interface FakeEngine {
@@ -73,18 +74,32 @@ describe('create_file', () => {
     expect(store['src/useCount.ts']).toBe(content);
   });
 
-  it('не принимает слишком большой файл одним вызовом', async () => {
+  it('создаёт новый файл больше 10 000 символов одним вызовом', async () => {
     const { engine, store } = createEngine({});
+    const content = 'a'.repeat(MAX_FILE_CHUNK_CHARS + 1);
 
     const result = await executeIdeTool(
       'create_file',
-      { path: 'src/Big.tsx', content: 'a'.repeat(MAX_FILE_CHUNK_CHARS + 1) },
+      { path: 'src/Big.tsx', content },
+      engine,
+    );
+
+    expect(result).toContain('создан');
+    expect(store['src/Big.tsx']).toBe(content);
+  });
+
+  it('не перезаписывает существующий файл больше 10 000 символов даже с overwrite: true', async () => {
+    const { engine, store } = createEngine({ 'src/App.tsx': 'важный код' });
+
+    const result = await executeIdeTool(
+      'create_file',
+      { path: 'src/App.tsx', content: 'a'.repeat(MAX_FILE_CHUNK_CHARS + 1), overwrite: true },
       engine,
     );
 
     expect(result).toContain('Файл слишком большой для одного вызова');
     expect(result).toContain('append_file');
-    expect(store).toEqual({});
+    expect(store['src/App.tsx']).toBe('важный код');
   });
 
   it('не перезаписывает существующий файл и просит патч', async () => {
@@ -122,11 +137,11 @@ describe('create_file', () => {
     expect(store['src/App.tsx']).toBe(content);
   });
 
-  it('перезаписывает существующий файл больше 10 000 символов при overwrite: true', async () => {
+  it('перезаписывает существующий файл при overwrite: true в пределах лимита', async () => {
     const { engine, store } = createEngine({ 'src/App.tsx': 'важный код' });
-    const content = `export const value = 1;\n${'// строка\n'.repeat(2_000)}`;
+    const content = `export const value = 1;\n${'// строка\n'.repeat(400)}`;
 
-    expect(content.length).toBeGreaterThan(MAX_FILE_CHUNK_CHARS);
+    expect(content.length).toBeLessThan(MAX_FILE_CHUNK_CHARS);
 
     const result = await executeIdeTool(
       'create_file',
@@ -335,6 +350,59 @@ describe('read_file', () => {
     await expect(executeIdeTool('read_file', { path: 'src/Ghost.ts' }, engine)).resolves.toBe(
       'Файл src/Ghost.ts не найден.',
     );
+  });
+
+  it('маленький файл отдаёт ровно содержимым, без подписи', async () => {
+    const { engine } = createEngine({ 'src/App.tsx': 'export const a = 1;' });
+
+    await expect(executeIdeTool('read_file', { path: 'src/App.tsx' }, engine)).resolves.toBe(
+      'export const a = 1;',
+    );
+  });
+
+  it('большой файл режет на страницы и называет offset продолжения', async () => {
+    const content = `${'a'.repeat(FILE_PAGE_CHARS)}${'b'.repeat(100)}`;
+    const { engine } = createEngine({ 'src/Big.tsx': content });
+
+    const first = await executeIdeTool('read_file', { path: 'src/Big.tsx' }, engine);
+    expect(first.startsWith('a'.repeat(FILE_PAGE_CHARS))).toBe(true);
+    expect(first).toContain(`показано ${FILE_PAGE_CHARS} из ${content.length} символов`);
+    expect(first).toContain(`остальное — read_file с offset: ${FILE_PAGE_CHARS}`);
+
+    const second = await executeIdeTool(
+      'read_file',
+      { path: 'src/Big.tsx', offset: FILE_PAGE_CHARS },
+      engine,
+    );
+    expect(second.startsWith('b'.repeat(100))).toBe(true);
+    expect(second).toContain('это конец файла');
+  });
+
+  it('принимает offset и limit строкой и не отдаёт больше лимита страницы', async () => {
+    const content = 'c'.repeat(FILE_PAGE_CHARS * 2);
+    const { engine } = createEngine({ 'src/Big.tsx': content });
+
+    const result = await executeIdeTool(
+      'read_file',
+      { path: 'src/Big.tsx', offset: '10', limit: String(FILE_PAGE_CHARS * 5) },
+      engine,
+    );
+
+    expect(result.startsWith('c'.repeat(FILE_PAGE_CHARS))).toBe(true);
+    expect(result).toContain(`показано ${FILE_PAGE_CHARS} из ${content.length} символов`);
+    expect(result).toContain(`offset: ${FILE_PAGE_CHARS + 10}`);
+  });
+
+  it('offset за концом файла честно говорит, что файл кончился', async () => {
+    const { engine } = createEngine({ 'src/App.tsx': 'export const a = 1;' });
+
+    const result = await executeIdeTool(
+      'read_file',
+      { path: 'src/App.tsx', offset: 10_000 },
+      engine,
+    );
+
+    expect(result).toContain('за концом файла');
   });
 });
 

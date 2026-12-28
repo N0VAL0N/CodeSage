@@ -58,6 +58,14 @@ export const DEFAULT_CONTEXT_POLICY: ContextPolicy = {
 /** Потолок reasoning_content в истории: длинные мысли не должны дублировать контекст. */
 export const MAX_MESSAGE_REASONING_CHARS = 12_000;
 
+/**
+ * Обрезка сообщения истории с явной подписью.
+ *
+ * Раньше здесь стояло молчаливое `…`: агент видел начало большого файла и
+ * считал, что прочитал его целиком, а потом повторял `cat`. Теперь модель
+ * видит, что показано M из N символов, и знает, что остаток берётся через
+ * `read_file` с offset.
+ */
 function trimMessage(message: AgentMessage, maxChars: number): AgentMessage {
   if (
     maxChars <= 0 ||
@@ -67,7 +75,11 @@ function trimMessage(message: AgentMessage, maxChars: number): AgentMessage {
     return message;
   }
 
-  return { ...message, content: `${message.content.slice(0, maxChars)}…` };
+  const total = message.content.length;
+  return {
+    ...message,
+    content: `${message.content.slice(0, maxChars)}\n… [обрезано: показано ${maxChars} из ${total} символов — сообщение длиннее лимита истории; остаток читай частями через read_file с offset]`,
+  };
 }
 
 /**
@@ -136,16 +148,20 @@ export function needsThinkingFallback(messages: readonly AgentMessage[]): boolea
 interface ToolMeta {
   name: string;
   path: string | null;
+  /** Смещение страницы у `read_file`: разные страницы одного файла нужны обе. */
+  page: number;
 }
 
-function toolPathFor(args: string): string | null {
+function toolArgsFor(args: string): { path: string | null; page: number } {
   try {
     const parsed: unknown = JSON.parse(args || '{}');
-    if (typeof parsed !== 'object' || parsed === null) return null;
-    const path = (parsed as { path?: unknown }).path;
-    return typeof path === 'string' && path.length > 0 ? path : null;
+    if (typeof parsed !== 'object' || parsed === null) return { path: null, page: 0 };
+    const record = parsed as { path?: unknown; offset?: unknown };
+    const path = typeof record.path === 'string' && record.path.length > 0 ? record.path : null;
+    const offset = typeof record.offset === 'number' ? record.offset : Number(record.offset);
+    return { path, page: Number.isFinite(offset) && offset > 0 ? offset : 0 };
   } catch {
-    return null;
+    return { path: null, page: 0 };
   }
 }
 
@@ -154,7 +170,8 @@ function collectToolMeta(messages: readonly AgentMessage[]): Map<string, ToolMet
 
   for (const message of messages) {
     for (const call of message.tool_calls ?? []) {
-      meta.set(call.id, { name: call.function.name, path: toolPathFor(call.function.arguments) });
+      const { path, page } = toolArgsFor(call.function.arguments);
+      meta.set(call.id, { name: call.function.name, path, page });
     }
   }
 
@@ -162,13 +179,21 @@ function collectToolMeta(messages: readonly AgentMessage[]): Map<string, ToolMet
 }
 
 function stubFor(meta: ToolMeta): string {
-  const target = meta.path ? ` ${meta.path}` : '';
+  const target = meta.path ? ` ${meta.path}${meta.page > 0 ? ` (offset ${meta.page})` : ''}` : '';
   return `[${meta.name}${target}: результат уже был выше, актуальная версия ниже]`;
+}
+
+/** Ключ чтения: последняя страница каждого файла и каждая страница — отдельно. */
+function readKeyFor(meta: ToolMeta): string | null {
+  return meta.path ? `${meta.path}#${meta.page}` : null;
 }
 
 /**
  * Оставляет только последнее чтение каждого файла (подход Cline).
  * Если агент прочитал App.tsx трижды, в контексте нужна одна — свежая — копия.
+ *
+ * Постраничное чтение (`read_file` с offset) — исключение: первая и вторая
+ * страницы одного файла обе нужны, иначе модель теряет половину кода.
  */
 export function dedupeFileReads(messages: readonly AgentMessage[]): AgentMessage[] {
   const meta = collectToolMeta(messages);
@@ -181,7 +206,8 @@ export function dedupeFileReads(messages: readonly AgentMessage[]): AgentMessage
 
     if (message.tool_call_id) {
       const info = meta.get(message.tool_call_id);
-      if (info?.name === 'read_file' && info.path) lastReadIndex.set(info.path, index);
+      const key = info?.name === 'read_file' ? readKeyFor(info) : null;
+      if (key) lastReadIndex.set(key, index);
     }
 
     if (typeof message.content === 'string' && message.content.length > SHORT_RESULT) {
@@ -194,8 +220,9 @@ export function dedupeFileReads(messages: readonly AgentMessage[]): AgentMessage
 
     const info = message.tool_call_id ? meta.get(message.tool_call_id) : undefined;
 
-    if (info?.name === 'read_file' && info.path && lastReadIndex.get(info.path) !== index) {
-      return { ...message, content: stubFor(info) };
+    if (info?.name === 'read_file') {
+      const key = readKeyFor(info);
+      if (key && lastReadIndex.get(key) !== index) return { ...message, content: stubFor(info) };
     }
 
     if (
@@ -203,7 +230,7 @@ export function dedupeFileReads(messages: readonly AgentMessage[]): AgentMessage
       message.content.length > SHORT_RESULT &&
       lastContentIndex.get(message.content) !== index
     ) {
-      return { ...message, content: stubFor(info ?? { name: 'tool', path: null }) };
+      return { ...message, content: stubFor(info ?? { name: 'tool', path: null, page: 0 }) };
     }
 
     return message;

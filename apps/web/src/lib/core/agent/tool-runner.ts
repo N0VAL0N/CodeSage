@@ -1,4 +1,7 @@
 import type { CodeSageEngine } from '../../ide/engine';
+import { FILE_PAGE_CHARS } from '../../ide/file-page';
+import { catTarget } from '../../ide/shell';
+import { normalizeVfsPath } from '../../ide/vfs-path';
 import { executeIdeTool, type ToolScope } from '../../ide/tools/executor';
 import {
   MAX_FILE_READS_PER_PATH,
@@ -21,6 +24,59 @@ import { notifyTool, type AgentToolCall, type AgentToolEvent } from './tool-even
 
 /** На задачу достаточно двух коммитов: коммит — в конце этапа, а не после файла. */
 export const MAX_RUN_COMMITS = 2;
+
+/**
+ * Ключ чтения в `readPaths`: полное чтение — путь, страница — путь со
+ * смещением. Иначе вторая страница большого файла считалась бы повтором и
+ * модель не смогла бы дочитать файл до конца.
+ */
+export function readKey(path: string, offset = 0): string {
+  return offset > 0 ? `${path}#${offset}` : path;
+}
+
+/** Запись или патч файла сбрасывает все прочитанные страницы этого пути. */
+export function forgetFileReads(readPaths: Set<string>, path: string): void {
+  readPaths.delete(path);
+  for (const key of [...readPaths]) {
+    if (key.startsWith(`${path}#`)) readPaths.delete(key);
+  }
+}
+
+/**
+ * Сброс кэша `cat` для пути в любой форме записи: `catTarget` нормализует
+ * путь до `/src/A.tsx`, а инструменты приходят как `src/A.tsx`.
+ */
+export function forgetCatPath(catPaths: Set<string>, path: string): void {
+  catPaths.delete(path);
+  catPaths.delete(normalizeVfsPath(path));
+}
+
+/** Смещение страницы из аргументов `read_file` (0 — чтение с начала файла). */
+function pageOffsetOf(args: Record<string, unknown>): number {
+  const raw = args.offset;
+  const value = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw) : 0;
+  return Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+}
+
+/** Файл, который показывает `cat`, если вызов — это `cat`; иначе null. */
+function catPathOf(call: { name: string; args: Record<string, unknown> }): string | null {
+  if (call.name !== 'run_terminal_command') return null;
+  return catTarget(typeof call.args.command === 'string' ? call.args.command : '');
+}
+
+/**
+ * Повторный `cat` того же файла: не «остановись», а смени тактику. Вывод `cat`
+ * обрезан по `FILE_PAGE_CHARS`, поэтому второй такой вызов вернёт ровно тот же
+ * текст; продолжение берётся постраничным `read_file`, а нужная строка —
+ * `search_code`.
+ */
+function repeatedCatText(path: string, nextOffset: number = FILE_PAGE_CHARS): string {
+  return (
+    `loop_detected [tool_call_loop]: cat ${path} уже отдавал этот файл — повтор вернёт тот же обрезанный текст ` +
+    `(вывод cat ограничен ${FILE_PAGE_CHARS} символами). Смени тактику: продолжение — read_file с path: ${path}, ` +
+    `offset: ${nextOffset} и limit: ${FILE_PAGE_CHARS}; нужная строка — search_code. Не повторяй cat.`
+  );
+}
 
 /**
  * Результат инструмента — ошибка исполнения, а не служебный отказ guard'а
@@ -138,6 +194,8 @@ interface CallContext {
   state: StepState;
   readPaths: Set<string>;
   readCounts: Map<string, number>;
+  /** Файлы, которые уже показывал `cat`: повтор даёт подсказку вместо текста. */
+  catPaths: Set<string>;
   /** История раунда: в ней ищем уже прочитанную версию файла. */
   messages: readonly AgentMessage[];
   sequenceRepeated: boolean;
@@ -161,6 +219,10 @@ function currentFileContent(engine: CodeSageEngine, path: string): string {
 async function runSingleCall(prepared: PreparedCall, ctx: CallContext): Promise<CallOutcome> {
   const { call, preflightError, denied } = prepared;
   const path = typeof call.args.path === 'string' ? call.args.path.trim() : '';
+  // Страницы одного файла читаются независимо: ключ учитывает offset.
+  const readPage = call.name === 'read_file' ? pageOffsetOf(call.args) : 0;
+  const readTarget = readKey(path, readPage);
+  const catPath = catPathOf(call);
   const base = {
     call,
     path,
@@ -199,9 +261,9 @@ async function runSingleCall(prepared: PreparedCall, ctx: CallContext): Promise<
       loopBlocked = true;
       ctx.announceLoop('tool_call_loop', call.name);
     }
-  } else if (call.name === 'read_file' && path && ctx.readPaths.has(path)) {
+  } else if (call.name === 'read_file' && path && ctx.readPaths.has(readTarget)) {
     // Повторное чтение уже прочитанного файла — лишние токены и раунд.
-    result = `[read_file ${path}: файл уже прочитан в этом запуске, актуальное содержимое выше. Не читай его повторно.]`;
+    result = `[read_file ${path}${readPage > 0 ? ` (offset ${readPage})` : ''}: эта часть файла уже прочитана в этом запуске, актуальное содержимое выше. Продолжение — с другого offset.]`;
   } else if (
     call.name === 'read_file' &&
     path &&
@@ -213,12 +275,19 @@ async function runSingleCall(prepared: PreparedCall, ctx: CallContext): Promise<
   } else if (
     call.name === 'read_file' &&
     path &&
+    readPage === 0 &&
     hasFreshFileRead(ctx.messages, path, currentFileContent(ctx.engine, path))
   ) {
     // Файл не менялся с прошлого чтения (возможно, в предыдущем запуске):
     // актуальная версия уже в истории, второй раз платить за те же токены незачем.
     result = `[read_file ${path}: файл не менялся, актуальная версия уже в истории выше. Не читай его повторно.]`;
     readFromHistory = true;
+  } else if (catPath && ctx.catPaths.has(catPath)) {
+    // Тот же `cat` того же файла: вывод уже обрезан и лежит в истории —
+    // вместо повторного текста даём смену тактики.
+    result = repeatedCatText(catPath);
+    loopBlocked = true;
+    ctx.announceLoop('tool_call_loop', catPath);
   } else if (call.name === 'git_commit' && ctx.state.commitCount >= MAX_RUN_COMMITS) {
     result = `Ошибка: достаточно ${MAX_RUN_COMMITS} коммитов на задачу — коммить в конце этапа, а не после каждого файла.`;
   } else if (call.name === 'start_preview' && ctx.state.previewIsCurrent()) {
@@ -233,10 +302,12 @@ async function runSingleCall(prepared: PreparedCall, ctx: CallContext): Promise<
     oversizedLoop = ctx.state.lastOversizedCall;
     result = oversizedLoop
       ? truncationRecoveryMessage()
-      : loopErrorText('tool_call_loop', call.name);
+      : catPath
+        ? repeatedCatText(catPath)
+        : loopErrorText('tool_call_loop', call.name);
     callFailed = true;
     loopBlocked = true;
-    ctx.announceLoop('tool_call_loop', call.name);
+    ctx.announceLoop('tool_call_loop', catPath ?? call.name);
   } else {
     result = await runTool(ctx.profile, call, ctx.engine, ctx.scope, ctx.sessionId);
     executed = true;
@@ -263,6 +334,8 @@ export interface ToolBatchOptions {
   state: StepState;
   readPaths: Set<string>;
   readCounts: Map<string, number>;
+  /** Файлы, которые уже показывал `cat` за этот запуск (живёт вместе с readPaths). */
+  catPaths?: Set<string>;
   messages: AgentMessage[];
   toolCalls: AgentStreamToolCall[];
   /** Тот же набор вызовов пришёл повторно: блокируем петлю, кроме read_file. */
@@ -298,6 +371,7 @@ export async function executeToolBatch({
   state,
   readPaths,
   readCounts,
+  catPaths = new Set<string>(),
   messages,
   toolCalls,
   sequenceRepeated,
@@ -348,6 +422,7 @@ export async function executeToolBatch({
     state,
     readPaths,
     readCounts,
+    catPaths,
     messages,
     sequenceRepeated,
     announceLoop,
@@ -376,27 +451,45 @@ export async function executeToolBatch({
 
     if (outcome.executed) {
       if (call.name === 'read_file' && path && !callFailed) {
-        batchReadPaths.push(path);
+        batchReadPaths.push(readKey(path, pageOffsetOf(call.args)));
         readCounts.set(path, (readCounts.get(path) ?? 0) + 1);
       }
 
       if (call.name === 'create_file' && result.startsWith('Успех:')) {
-        if (path) readPaths.delete(path);
+        if (path) {
+          forgetFileReads(readPaths, path);
+          forgetCatPath(catPaths, path);
+        }
         state.recordProductiveMutation();
       }
 
       if (call.name === 'append_file' && result.startsWith('Успех:')) {
-        if (path) readPaths.delete(path);
+        if (path) {
+          forgetFileReads(readPaths, path);
+          forgetCatPath(catPaths, path);
+        }
         state.recordProductiveMutation();
       }
 
       if (call.name === 'delete_file' && result.startsWith('Успех:')) {
-        if (path) readPaths.delete(path);
+        if (path) {
+          forgetFileReads(readPaths, path);
+          forgetCatPath(catPaths, path);
+        }
         state.recordProductiveMutation();
       }
 
       if (call.name === 'run_terminal_command' && result.startsWith('Успех:')) {
-        readPaths.clear();
+        const command = typeof call.args.command === 'string' ? call.args.command : '';
+        const shown = catTarget(command);
+        if (shown) catPaths.add(shown);
+        // Читающие команды (`cat`, `ls`, `pwd`, проверки) файлы не меняют:
+        // иначе сброс readPaths после `cat` разрешал бы «перечитывать» то же
+        // самое бесконечно, а catPaths обнулялся бы на каждом же вызове.
+        if (!shown && !isReadOnlyTerminalCommand(command)) {
+          readPaths.clear();
+          catPaths.clear();
+        }
         state.recordProductiveMutation();
       }
 

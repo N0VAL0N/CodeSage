@@ -16,11 +16,22 @@ import { filesLabel } from '@/lib/client/plural';
 import { rememberProjectGithubLink } from '@/lib/client/github-links';
 import { isPushablePath } from '@/lib/github/repo';
 import { isDeviceMode } from '../browser/protocol';
+import { FILE_PAGE_CHARS, filePageNote, isWholeFile, takeFilePage } from '../file-page';
 import { executeGraphTool } from './graph';
 import { executeSearchTool } from './search';
 import { looksLikePatch } from './file-guards';
 
 export { looksLikePatch };
+
+/** Число из аргумента инструмента: модель шлёт и число, и строку «6000». */
+function numberOf(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return undefined;
+}
 
 /** Границы файлов в режиме задания: приходят из политики преподавателя. */
 export interface ToolScope {
@@ -86,7 +97,19 @@ export async function executeIdeTool(
         const path = asText(args.path).trim();
         const denied = guardPath(path, scope, 'read');
         if (denied) return denied;
-        return (await engine.readFile(path)) ?? `Файл ${path} не найден.`;
+
+        const content = await engine.readFile(path);
+        if (content === null) return `Файл ${path} не найден.`;
+
+        const offset = numberOf(args.offset);
+        const limit = numberOf(args.limit);
+        const page = takeFilePage(content, offset ?? 0, limit ?? FILE_PAGE_CHARS);
+
+        // Весь файл без явного offset — ровно его содержимое, без подписи:
+        // по нему `hasFreshFileRead` сверяет историю с текущим файлом.
+        if (offset === undefined && isWholeFile(page)) return page.text;
+
+        return `${page.text}${filePageNote(path, page)}`;
       }
 
       case "create_file": {

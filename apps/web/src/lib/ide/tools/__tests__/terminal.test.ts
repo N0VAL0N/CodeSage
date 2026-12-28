@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { FILE_PAGE_CHARS } from '../../file-page';
 import { SHELL_COMMANDS } from '../../shell';
 import { TERMINAL_TOOL_DESCRIPTION, terminalTools } from '../terminal';
 
@@ -19,9 +20,9 @@ describe('run_terminal_command: описание для модели', () => {
     expect(description).toContain('search_code');
   });
 
-  it('предупреждает, что файл отдаётся целиком, без среза по строкам', () => {
-    expect(description).toContain('файл целиком');
-    expect(description).toContain('постраничного чтения нет');
+  it('предупреждает, что cat отдаёт страницу и называет offset', () => {
+    expect(description).toContain('read_file с offset и limit');
+    expect(description).toContain(`не больше ${FILE_PAGE_CHARS} символов`);
     expect(description).toContain('Размер файла');
   });
 });

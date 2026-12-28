@@ -1294,6 +1294,42 @@ describe('валидация инструментов и закрытие шаг
     expect(store['src/New.tsx']).toBe('export const value = 1;');
   });
 
+  it('повторный cat меняет тактику: подсказывает read_file с offset и не отдаёт файл снова', async () => {
+    const { engine } = createEngine({ 'src/Big.tsx': 'код' });
+    const cat = { name: 'run_terminal_command', args: { command: 'cat src/Big.tsx' } };
+    const requests = mockChat([
+      { type: 'tool_calls', toolCalls: [{ id: 'c1', ...cat }] },
+      { type: 'tool_calls', toolCalls: [{ id: 'c2', ...cat }] },
+      {
+        type: 'tool_calls',
+        toolCalls: [
+          { id: 'c3', name: 'create_file', args: { path: 'src/New.tsx', content: 'export const value = 1;' } },
+        ],
+      },
+      { type: 'text', content: 'Готово.' },
+    ]);
+    const tools: AgentToolEvent[] = [];
+
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'посмотри Big',
+      onChunk: () => {},
+      onTool: (event) => tools.push(event),
+    });
+
+    const blocked = requests[2].history.find(
+      (message) => message.role === 'tool' && message.tool_call_id === 'c2',
+    );
+    expect(blocked?.content).toContain('Не повторяй cat');
+    expect(blocked?.content).toContain('read_file');
+    expect(blocked?.content).toContain('search_code');
+    // Recovery-сообщение тоже подсказывает смену тактики, а не только «стоп».
+    expect(requests[2].history.at(-1)?.content).toContain('не повторяй cat');
+    expect(tools.some((event) => event.name === 'loop_detected')).toBe(true);
+    expect(result.text).toBe('Готово.');
+  });
+
   it('блокирует повтор одинаковой последовательности вызовов и даёт recovery', async () => {
     const { engine, store } = createEngine({ 'src/App.tsx': 'код' });
     const createCall = {
@@ -1338,33 +1374,15 @@ describe('валидация инструментов и закрытие шаг
     expect(result.text).toBe('Готово.');
   });
 
-  it('отклоняет большой create_file и собирает файл из create_file + append_file', async () => {
+  it('создаёт новый файл больше 10 000 символов одним вызовом create_file', async () => {
     const { engine, store } = createEngine({ 'src/App.tsx': 'код' });
+    const content = `export const big = 1;\n${'// строка\n'.repeat(1_500)}`;
+    expect(content.length).toBeGreaterThan(MAX_FILE_CHUNK_CHARS);
+
     const requests = mockChat([
       {
         type: 'tool_calls',
-        toolCalls: [
-          {
-            id: 'big-1',
-            name: 'create_file',
-            args: { path: 'src/Big.tsx', content: 'a'.repeat(MAX_FILE_CHUNK_CHARS + 1) },
-          },
-        ],
-      },
-      {
-        type: 'tool_calls',
-        toolCalls: [
-          {
-            id: 'part-1',
-            name: 'create_file',
-            args: { path: 'src/Big.tsx', content: 'export const part1 = 1;\n' },
-          },
-          {
-            id: 'part-2',
-            name: 'append_file',
-            args: { path: 'src/Big.tsx', content: 'export const part2 = 2;\n' },
-          },
-        ],
+        toolCalls: [{ id: 'big-1', name: 'create_file', args: { path: 'src/Big.tsx', content } }],
       },
       { type: 'text', content: 'Готово.' },
     ]);
@@ -1376,9 +1394,54 @@ describe('валидация инструментов и закрытие шаг
       onChunk: () => {},
     });
 
+    expect(requests).toHaveLength(2);
+    expect(store['src/Big.tsx']).toBe(content);
+    const tool = requests[1].history.find(
+      (message) => message.role === 'tool' && message.tool_call_id === 'big-1',
+    );
+    expect(tool?.content).toContain('создан');
+    expect(result.text).toBe('Готово.');
+  });
+
+  it('отклоняет слишком большой create_file с overwrite: true и просит собрать файл частями', async () => {
+    const { engine, store } = createEngine({ 'src/Big.tsx': 'старый код' });
+    const requests = mockChat([
+      {
+        type: 'tool_calls',
+        toolCalls: [
+          {
+            id: 'big-1',
+            name: 'create_file',
+            args: {
+              path: 'src/Big.tsx',
+              content: 'a'.repeat(MAX_FILE_CHUNK_CHARS + 1),
+              overwrite: true,
+            },
+          },
+        ],
+      },
+      {
+        type: 'tool_calls',
+        toolCalls: [
+          {
+            id: 'part-1',
+            name: 'append_file',
+            args: { path: 'src/Big.tsx', content: '\nexport const part2 = 2;\n' },
+          },
+        ],
+      },
+      { type: 'text', content: 'Готово.' },
+    ]);
+
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'замени Big',
+      onChunk: () => {},
+    });
+
     expect(requests).toHaveLength(3);
-    expect('src/Big.tsx' in store).toBe(true);
-    expect(store['src/Big.tsx']).toBe('export const part1 = 1;\nexport const part2 = 2;\n');
+    expect(store['src/Big.tsx']).toBe('старый код\nexport const part2 = 2;\n');
     const firstTool = requests[1].history.find(
       (message) => message.role === 'tool' && message.tool_call_id === 'big-1',
     );
@@ -1414,7 +1477,11 @@ describe('валидация инструментов и закрытие шаг
     const oversized = {
       id: 'big-1',
       name: 'create_file',
-      args: { path: 'src/Big.tsx', content: 'a'.repeat(MAX_FILE_CHUNK_CHARS + 1) },
+      args: {
+        path: 'src/App.tsx',
+        content: 'a'.repeat(MAX_FILE_CHUNK_CHARS + 1),
+        overwrite: true,
+      },
     };
     const requests = mockChat([
       { type: 'tool_calls', toolCalls: [oversized] },

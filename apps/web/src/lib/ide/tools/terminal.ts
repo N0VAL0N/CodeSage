@@ -1,4 +1,5 @@
 import { SHELL_CAPABILITIES, SHELL_COMMANDS } from "../shell";
+import { FILE_PAGE_CHARS } from "../file-page";
 
 /**
  * Описание терминала — контракт для модели, а не реклама. Список команд
@@ -10,6 +11,7 @@ export const TERMINAL_TOOL_DESCRIPTION = [
   "Выполняет ОДНУ команду в мини-терминале Web-IDE поверх файлов проекта (реального shell нет).",
   `Доступно только: ${SHELL_COMMANDS.join(", ")}.`,
   SHELL_CAPABILITIES,
+  `cat отдаёт не больше ${FILE_PAGE_CHARS} символов и в подписи пишет offset продолжения — дальше читай read_file с offset и limit.`,
   "Размер файла виден в конце вывода cat и в ответе read_file.",
 ].join(" ");
 

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { VirtualFileSystem } from '../vfs';
-import { runShellCommand, tokenizeCommand, SHELL_COMMANDS } from '../shell';
+import { FILE_PAGE_CHARS } from '../file-page';
+import { runShellCommand, catTarget, tokenizeCommand, SHELL_COMMANDS } from '../shell';
 
 function createVfs() {
   const vfs = new VirtualFileSystem();
@@ -255,5 +256,32 @@ describe('runShellCommand', () => {
     expect(result.output).toContain('файл отдан целиком');
 
     expect(runShellCommand(vfs, 'cat empty.txt').output).toContain('пуст: строк 0, символов 0');
+  });
+
+  it('cat режет большой файл и прямо говорит, что вывод обрезан, и с каким offset читать дальше', () => {
+    const vfs = createVfs();
+    const big = `${'a'.repeat(FILE_PAGE_CHARS)}${'b'.repeat(500)}`;
+    vfs.writeFile('src/big.js', big);
+
+    const result = runShellCommand(vfs, 'cat src/big.js');
+
+    expect(result.exitCode).toBe(0);
+    expect(result.output).toContain(`показано ${FILE_PAGE_CHARS} из ${big.length} символов`);
+    expect(result.output).toContain(`read_file с offset: ${FILE_PAGE_CHARS}`);
+    expect(result.output).toContain('вывод cat обрезан');
+    expect(result.output).toContain('Не повторяй cat');
+    // Хвост файла в вывод не попал — иначе ContextPolicy снова срежет молча.
+    expect(result.output).not.toContain('b'.repeat(500));
+  });
+});
+
+describe('catTarget', () => {
+  it('возвращает путь только для cat', () => {
+    expect(catTarget('cat src/App.tsx')).toBe('/src/App.tsx');
+    expect(catTarget('cat -n src/App.tsx')).toBe('/src/App.tsx');
+    expect(catTarget('cat "my file.ts"')).toBe('/my file.ts');
+    expect(catTarget('ls src')).toBeNull();
+    expect(catTarget('cat')).toBeNull();
+    expect(catTarget('echo cat src/App.tsx')).toBeNull();
   });
 });

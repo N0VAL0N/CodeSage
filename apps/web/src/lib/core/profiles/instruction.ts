@@ -2,6 +2,7 @@ import { VISUAL_DESIGN_GUIDE } from '../agent/design-guide';
 import type { AgentMessage } from '../agent/history';
 import { MAX_FILE_CHUNK_CHARS } from '../agent/tool-args';
 import { SEARCH_RECOMMENDED_LINES } from '../diff/applier';
+import { FILE_PAGE_CHARS } from '../../ide/file-page';
 import type { ProfilePolicy } from './types';
 
 /**
@@ -45,15 +46,19 @@ export function buildSystemInstruction(
       : 'Не отвечай текстом о том, что собираешься сделать; сразу вызывай инструмент. План → действие в том же ответе: не пиши «сейчас сделаю» без вызова инструмента или патча.',
   ];
 
+  rules.push(
+    `Большой файл читай частями: read_file с offset и limit (один ответ — до ${FILE_PAGE_CHARS} символов). Если в ответе написано «показано M из N» — бери следующее offset оттуда же. Не повторяй cat и не ищи sed/head/tail: их нет.`,
+  );
+
   if (allowed.has('create_file')) {
     rules.push(
-      'Файла ещё нет — используй create_file (всё, кроме конфигов, кладём в src/). Существующий файл целиком — только create_file с overwrite: true.',
+      'Файла ещё нет — используй create_file целиком одним вызовом (всё, кроме конфигов, кладём в src/). Существующий файл целиком — только create_file с overwrite: true.',
     );
   }
 
   if (allowed.has('create_file') && allowed.has('append_file')) {
     rules.push(
-      `Новый файл или append_file — не больше ${MAX_FILE_CHUNK_CHARS} символов за вызов: большой файл собирай create_file (первая часть) → append_file (остальные части) или SEARCH/REPLACE-патчами. Заменить существующий файл целиком можно одним create_file с overwrite: true — размер в этом режиме не ограничен.`,
+      `Новый файл создаётся целиком одним create_file — разбивать его на части не нужно, размер не ограничен. Лимит ${MAX_FILE_CHUNK_CHARS} символов действует только на append_file и на create_file с overwrite: true: больше — дописывай append_file по частям или правь SEARCH/REPLACE-патчами.`,
     );
   }
 

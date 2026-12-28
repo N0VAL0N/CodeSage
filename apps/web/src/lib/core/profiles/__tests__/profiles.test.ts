@@ -204,14 +204,17 @@ describe('системный промпт контура', () => {
     expect(teacher).not.toContain('create_file с overwrite: true');
   });
 
-  it('учит делить большой файл на create_file + append_file и не обещает это наставнику', () => {
+  it('новый файл пишется одним create_file, а лимит остаётся у append_file и overwrite', () => {
     const dev = buildSystemInstruction(getProfile('dev_solo'));
     const teacher = buildSystemInstruction(getProfile('learn_with_teacher'));
 
-    expect(dev).toContain('не больше 10000 символов');
-    expect(dev).toContain('create_file (первая часть)');
-    expect(dev).toContain('append_file (остальные части)');
-    expect(dev).toContain('overwrite: true — размер в этом режиме не ограничен');
+    expect(dev).toContain('Новый файл создаётся целиком одним create_file');
+    expect(dev).toContain('размер не ограничен');
+    expect(dev).toContain('Лимит 10000 символов действует только на append_file');
+    expect(dev).toContain('overwrite: true');
+    // Большой файл читается частями: модель не должна повторять cat.
+    expect(dev).toContain('read_file с offset и limit');
+    expect(dev).toContain('Не повторяй cat');
     expect(teacher).not.toContain('append_file');
   });
 

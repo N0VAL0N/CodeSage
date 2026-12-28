@@ -50,10 +50,26 @@ describe('validateToolCallBeforeExecution', () => {
     expect(validateToolCallBeforeExecution('read_file', { path: 'src/A.tsx' })).toBeNull();
   });
 
-  it('отклоняет create_file больше лимита и велит разбить файл на части', () => {
+  it('не ограничивает размер нового create_file: файл пишется целиком за вызов', () => {
+    expect(
+      validateToolCallBeforeExecution('create_file', {
+        path: 'src/styles.css',
+        content: 'a'.repeat(MAX_FILE_CHUNK_CHARS + 1),
+      }),
+    ).toBeNull();
+    expect(
+      validateToolCallBeforeExecution('create_file', {
+        path: 'src/huge.tsx',
+        content: 'a'.repeat(MAX_FILE_CHUNK_CHARS * 4),
+      }),
+    ).toBeNull();
+  });
+
+  it('отклоняет create_file с overwrite: true больше лимита и велит разбить файл на части', () => {
     const message = validateToolCallBeforeExecution('create_file', {
-      path: 'src/styles.css',
+      path: 'src/App.tsx',
       content: 'a'.repeat(MAX_FILE_CHUNK_CHARS + 1),
+      overwrite: true,
     });
 
     expect(message).toContain(FILE_TOO_LARGE_MARKER);
@@ -63,17 +79,8 @@ describe('validateToolCallBeforeExecution', () => {
     expect(isFileTooLargeError(message)).toBe(true);
     expect(
       validateToolCallBeforeExecution('create_file', {
-        path: 'src/ok.ts',
-        content: 'a'.repeat(MAX_FILE_CHUNK_CHARS),
-      }),
-    ).toBeNull();
-  });
-
-  it('не ограничивает размер create_file с overwrite: true', () => {
-    expect(
-      validateToolCallBeforeExecution('create_file', {
         path: 'src/App.tsx',
-        content: 'a'.repeat(MAX_FILE_CHUNK_CHARS + 1),
+        content: 'a'.repeat(MAX_FILE_CHUNK_CHARS),
         overwrite: true,
       }),
     ).toBeNull();

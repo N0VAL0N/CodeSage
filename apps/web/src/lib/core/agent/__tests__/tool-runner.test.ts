@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { CodeSageEngine } from '../../../ide/engine';
+import { FILE_PAGE_CHARS } from '../../../ide/file-page';
 import { getProfile } from '../../profiles';
 import type { AgentMessage } from '../history';
 import { StepState } from '../step-state';
@@ -308,5 +309,116 @@ describe('executeToolBatch', () => {
 
     expect(outcome.loopBlocked).toBe(false);
     expect(announceLoop).not.toHaveBeenCalled();
+  });
+
+  it('дочитывает большой файл: страница с offset не считается повтором чтения', async () => {
+    const content = `${'a'.repeat(FILE_PAGE_CHARS)}${'b'.repeat(100)}`;
+    const { engine } = createEngine({ 'src/Big.tsx': content });
+    const readPaths = new Set<string>();
+    const readCounts = new Map<string, number>();
+    const messages: AgentMessage[] = [];
+
+    await executeToolBatch(
+      batch({
+        engine,
+        readPaths,
+        readCounts,
+        messages,
+        toolCalls: [{ id: 'c1', name: 'read_file', args: { path: 'src/Big.tsx' } }],
+      }),
+    );
+
+    expect(readPaths.has('src/Big.tsx')).toBe(true);
+    expect(String(messages.at(-1)?.content)).toContain(`read_file с offset: ${FILE_PAGE_CHARS}`);
+
+    await executeToolBatch(
+      batch({
+        engine,
+        readPaths,
+        readCounts,
+        messages,
+        toolCalls: [
+          { id: 'c2', name: 'read_file', args: { path: 'src/Big.tsx', offset: FILE_PAGE_CHARS } },
+        ],
+      }),
+    );
+
+    expect(String(messages.at(-1)?.content)).toContain('b'.repeat(100));
+    expect(readPaths.has(`src/Big.tsx#${FILE_PAGE_CHARS}`)).toBe(true);
+    expect(readCounts.get('src/Big.tsx')).toBe(2);
+  });
+
+  it('повторный cat того же файла не отдаёт текст снова, а требует read_file с offset', async () => {
+    const { engine, store } = createEngine({ 'src/Big.tsx': 'код' });
+    const catPaths = new Set<string>();
+    const messages: AgentMessage[] = [];
+    const announceLoop = vi.fn();
+
+    const first = await executeToolBatch(
+      batch({
+        engine,
+        catPaths,
+        messages,
+        announceLoop,
+        toolCalls: [{ id: 'c1', name: 'run_terminal_command', args: { command: 'cat src/Big.tsx' } }],
+      }),
+    );
+
+    expect(first.loopBlocked).toBe(false);
+    expect(catPaths.has('/src/Big.tsx')).toBe(true);
+    expect(store['src/Big.tsx']).toBe('код');
+
+    const second = await executeToolBatch(
+      batch({
+        engine,
+        catPaths,
+        messages,
+        announceLoop,
+        toolCalls: [{ id: 'c2', name: 'run_terminal_command', args: { command: 'cat src/Big.tsx' } }],
+      }),
+    );
+
+    const blocked = String(messages.at(-1)?.content);
+    expect(second.loopBlocked).toBe(true);
+    expect(blocked).toContain('Не повторяй cat');
+    expect(blocked).toContain(`offset: ${FILE_PAGE_CHARS}`);
+    expect(blocked).toContain('search_code');
+    expect(announceLoop).toHaveBeenCalledWith('tool_call_loop', '/src/Big.tsx');
+  });
+
+  it('после правки файла cat снова разрешён: кэш подсказки сбрасывается', async () => {
+    const { engine } = createEngine({ 'src/Big.tsx': 'старый код' });
+    const catPaths = new Set<string>(['/src/Big.tsx']);
+    const messages: AgentMessage[] = [];
+
+    const outcome = await executeToolBatch(
+      batch({
+        engine,
+        catPaths,
+        messages,
+        toolCalls: [
+          { id: 'c1', name: 'append_file', args: { path: 'src/Big.tsx', content: '\\n// ещё' } },
+        ],
+      }),
+    );
+
+    expect(outcome.loopBlocked).toBe(false);
+    expect(catPaths.has('/src/Big.tsx')).toBe(false);
+  });
+
+  it('запись файла сбрасывает прочитанные страницы этого пути', async () => {
+    const { engine } = createEngine({ 'src/Big.tsx': 'код' });
+    const readPaths = new Set<string>(['src/Big.tsx', `src/Big.tsx#${FILE_PAGE_CHARS}`]);
+
+    await executeToolBatch(
+      batch({
+        engine,
+        readPaths,
+        toolCalls: [{ id: 'c1', name: 'delete_file', args: { path: 'src/Big.tsx' } }],
+      }),
+    );
+
+    expect(readPaths.has('src/Big.tsx')).toBe(false);
+    expect(readPaths.has(`src/Big.tsx#${FILE_PAGE_CHARS}`)).toBe(false);
   });
 });
