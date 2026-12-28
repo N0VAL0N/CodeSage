@@ -198,6 +198,45 @@ describe("pushToGithub", () => {
     expect(ref?.body).toEqual({ ref: "refs/heads/feature/x", sha: "commit1" });
   });
 
+  it("существующую ветку обновляет быстрой перемоткой по /git/refs", async () => {
+    await connect();
+
+    const calls = mockGithub((call) => {
+      if (call.url.endsWith("/repos/o/r")) {
+        return { status: 200, body: { default_branch: "main", permissions: { push: true } } };
+      }
+      // Чтение ветки — /git/ref/{ref}, обновление — только /git/refs/{ref}:
+      // на PATCH по /git/ref GitHub отвечает 404 «Not Found».
+      if (call.url.endsWith("/repos/o/r/git/ref/heads/main") && call.method === "GET") {
+        return { status: 200, body: { object: { sha: "head123" } } };
+      }
+      if (call.url.endsWith("/repos/o/r/git/refs/heads/main") && call.method === "PATCH") {
+        return { status: 200, body: { object: { sha: "commit1" } } };
+      }
+      if (call.url.endsWith("/git/blobs")) return { status: 201, body: { sha: "blob1" } };
+      if (call.url.endsWith("/git/trees")) return { status: 201, body: { sha: "tree1" } };
+      if (call.url.endsWith("/git/commits")) return { status: 201, body: { sha: "commit1" } };
+      return null;
+    });
+
+    const result = await pushToGithub(USER, {
+      repo: "o/r",
+      branch: "main",
+      message: "Обновление",
+      files: [{ path: "src/index.ts", content: "x" }],
+    });
+
+    expect(result).toMatchObject({ branch: "main", commitSha: "commit1", created: false });
+
+    const patches = calls.filter((call) => call.method === "PATCH");
+    expect(patches).toHaveLength(1);
+    expect(patches[0]?.url).toBe("https://api.github.com/repos/o/r/git/refs/heads/main");
+    expect(patches[0]?.body).toEqual({ sha: "commit1", force: false });
+
+    const commit = calls.find((call) => call.url.endsWith("/git/commits"));
+    expect(commit?.body).toEqual({ message: "Обновление", tree: "tree1", parents: ["head123"] });
+  });
+
   it("существующую ветку обновляет без force: ушедшая вперёд — conflict", async () => {
     await connect();
 
@@ -209,7 +248,9 @@ describe("pushToGithub", () => {
       if (call.url.endsWith("/git/blobs")) return { status: 201, body: { sha: "blob1" } };
       if (call.url.endsWith("/git/trees")) return { status: 201, body: { sha: "tree1" } };
       if (call.url.endsWith("/git/commits")) return { status: 201, body: { sha: "commit1" } };
-      if (call.method === "PATCH") return { status: 422, body: { message: "Update is not a fast forward" } };
+      if (call.url.endsWith("/git/refs/heads/main") && call.method === "PATCH") {
+        return { status: 422, body: { message: "Update is not a fast forward" } };
+      }
       return null;
     });
 

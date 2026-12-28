@@ -480,8 +480,13 @@ export async function pushToGithub(userId: string, input: PushInput): Promise<Pu
   }
 
   const defaultBranch = typeof meta.data?.default_branch === "string" ? meta.data.default_branch : "main";
-  const refPath = `${repoPath}/git/ref/heads/${encodeURIComponent(branch)}`;
-  const existing = await call(token, refPath);
+  // Читать ветку и обновлять её — разные адреса в Git Data API: `GET
+  // /git/ref/{ref}` (единственное число) и `PATCH /git/refs/{ref}` (множественное).
+  // На `PATCH` по `ref` GitHub отвечает 404 «Not Found», и push падал с
+  // «репозиторий не найден» уже после создания коммита. Не объединяй пути.
+  const refGetPath = `${repoPath}/git/ref/heads/${encodeURIComponent(branch)}`;
+  const refUpdatePath = `${repoPath}/git/refs/heads/${encodeURIComponent(branch)}`;
+  const existing = await call(token, refGetPath);
 
   // Пустой репозиторий (только что созданный, без коммитов) отвечает 409
   // «Git Repository is empty» вместо 404 — это та же «ветки ещё нет».
@@ -534,7 +539,7 @@ export async function pushToGithub(userId: string, input: PushInput): Promise<Pu
   if (!commitSha) throw new GithubError("github", "GitHub не вернул sha коммита.");
 
   if (existing.status === 200) {
-    const updated = await call(token, refPath, { method: "PATCH", body: { sha: commitSha, force: false } });
+    const updated = await call(token, refUpdatePath, { method: "PATCH", body: { sha: commitSha, force: false } });
     if (updated.status === 422) {
       throw new GithubError("conflict", "Ветка в репозитории ушла вперёд: сначала сделайте pull, потом push.");
     }
