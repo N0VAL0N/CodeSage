@@ -507,7 +507,7 @@
 | `lib/server/assignments.ts` | задания и сдачи: создание, сдача (скрытые тесты до записи), отчёт, `AssignmentError` |
 | `lib/server/hidden-tests.ts` | проверщик скрытых тестов: `esbuild-wasm` + `node:vm` с таймаутом (только сервер) |
 | `lib/server/test-prelude.ts` | `TEST_PRELUDE` — мини-`expect` внутри `node:vm` для скрытых тестов |
-| `lib/server/github.ts` | GitHub-мост: токен в KV, `getGithubStatus`, `connectGithub`, `disconnectGithub`, push/pull, repos, Pages, runs, artifact |
+| `lib/server/github.ts` | GitHub-мост: токен в KV, `getGithubStatus`, `connectGithub`, `disconnectGithub`, push/pull, repos, Pages, runs, artifact; ветка читается `GET /git/ref/heads/…`, обновляется `PATCH /git/refs/heads/…` (пути не объединять — на `ref` GitHub отвечает 404) |
 | `lib/server/github-oauth.ts` | OAuth App: `state`-cookie, обмен `code` → токен, scope `workflow` |
 | `lib/server/github-secret.ts` | `setGithubSecret`, `sealSecretValue` (libsodium `crypto_box_seal`), валидация имени и значения |
 | `lib/server/github-links.ts` | привязки «проект → `owner/repo` + ветка» в таблице `github_links` (`MAX_LINKS`) |
