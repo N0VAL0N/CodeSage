@@ -18,6 +18,8 @@ import {
   type RepoRef,
 } from "@/lib/github/repo";
 import { isGithubOAuthConfigured } from "@/lib/server/github-oauth";
+import { deleteGithubLinks } from "@/lib/server/github-links";
+import { sealSecretValue, secretNameError, secretValueError } from "@/lib/server/github-secret";
 import { getKv } from "@/lib/server/kv";
 
 /**
@@ -39,6 +41,8 @@ export type GithubErrorCode =
   | "bad_repo"
   | "bad_branch"
   | "bad_files"
+  | "bad_name"
+  | "bad_value"
   | "unauthorized"
   | "forbidden"
   | "workflow_scope"
@@ -68,6 +72,8 @@ const STATUS_BY_CODE: Record<GithubErrorCode, number> = {
   bad_repo: 400,
   bad_branch: 400,
   bad_files: 400,
+  bad_name: 400,
+  bad_value: 400,
   unauthorized: 424,
   forbidden: 403,
   workflow_scope: 403,
@@ -377,9 +383,22 @@ export async function connectGithub(
   return { login };
 }
 
-/** Отключает GitHub: токен удаляется из KV и больше не используется. */
+/**
+ * Отключает GitHub: токен удаляется из KV, привязки проектов к репозиториям — из
+ * БД. Без токена привязки бесполезны, а сбой БД не должен оставлять аккаунт
+ * «подключённым»: токен уже удалён, ошибку только пишем в лог.
+ */
 export async function disconnectGithub(userId: string): Promise<void> {
   await getKv().del(tokenKey(userId));
+
+  // Без DATABASE_URL привязок в БД и быть не может: не шумим ошибкой на каждом отключении.
+  if (!process.env.DATABASE_URL) return;
+
+  try {
+    await deleteGithubLinks(userId);
+  } catch (error: unknown) {
+    console.error("[GitHub] не удалось удалить привязки проектов:", error);
+  }
 }
 
 /** Проверяет адрес и ветку до сети: ошибки ввода понятнее, чем 404 от GitHub. */
@@ -645,6 +664,88 @@ export async function pullFromGithub(userId: string, input: PullInput): Promise<
   };
 }
 
+export interface SecretInput {
+  repo: string;
+  name: string;
+  value: string;
+}
+
+export interface SecretResult {
+  repo: string;
+  name: string;
+  /** Идентификатор ключа GitHub, которым зашифровано значение. */
+  keyId: string;
+}
+
+/**
+ * Записывает секрет GitHub Actions (`BOT_TOKEN`, ключи API и т.п.).
+ *
+ * Значение шифруется на нашем сервере публичным ключом репозитория и уходит в
+ * GitHub уже запечатанным: открытый текст не попадает ни в ответ, ни в KV, ни в
+ * лог. Классический PAT или OAuth со scope `repo` даёт это право (отдельного
+ * scope `secrets` у классических токенов нет); если прав заведомо не хватает,
+ * говорим об этом до запроса к GitHub.
+ */
+export async function setGithubSecret(userId: string, input: SecretInput): Promise<SecretResult> {
+  const connection = await requireConnection(userId);
+  const ref = parseRepoRef(input.repo);
+  if (!ref) {
+    throw new GithubError("bad_repo", "Адрес репозитория — owner/repo или ссылка https://github.com/owner/repo.");
+  }
+
+  // GitHub хранит имена секретов в верхнем регистре: BOT_TOKEN и bot_token — один секрет.
+  const name = input.name.trim().toUpperCase();
+  const nameError = secretNameError(name);
+  if (nameError) throw new GithubError("bad_name", nameError);
+  const valueError = secretValueError(input.value);
+  if (valueError) throw new GithubError("bad_value", valueError);
+
+  if (connection.scopes && !connection.scopes.includes("repo")) {
+    throw new GithubError(
+      "forbidden",
+      "Токену не хватает права repo: секреты Actions пишутся только с ним. Пересоздайте PAT со scope repo и workflow или войдите через GitHub заново.",
+    );
+  }
+
+  const token = connection.token;
+  const repoPath = `/repos/${ref.owner}/${ref.repo}`;
+
+  const key = await call(token, `${repoPath}/actions/secrets/public-key`);
+  if (key.status === 404) {
+    throw new GithubError(
+      "not_found",
+      `Репозиторий ${ref.owner}/${ref.repo} не найден или токену он недоступен.`,
+    );
+  }
+  if (key.status !== 200) throw fail("получение ключа секретов", key);
+
+  const keyId = typeof key.data?.key_id === "string" ? key.data.key_id : "";
+  const publicKey = typeof key.data?.key === "string" ? key.data.key : "";
+  if (!keyId || !publicKey) throw new GithubError("github", "GitHub не вернул ключ для шифрования секрета.");
+
+  const encrypted = sealSecretValue(input.value, publicKey);
+
+  const saved = await call(token, `${repoPath}/actions/secrets/${encodeURIComponent(name)}`, {
+    method: "PUT",
+    body: { encrypted_value: encrypted, key_id: keyId },
+  });
+  if (saved.status === 403) {
+    throw new GithubError(
+      "forbidden",
+      "GitHub не разрешил записать секрет: нужен PAT со scope repo (fine-grained — доступ «Secrets: Read and write»).",
+    );
+  }
+  if (saved.status === 404) {
+    throw new GithubError(
+      "not_found",
+      `Репозиторий ${ref.owner}/${ref.repo} не найден или секретам в нём нет доступа.`,
+    );
+  }
+  if (saved.status !== 201 && saved.status !== 204) throw fail("запись секрета", saved);
+
+  return { repo: `${ref.owner}/${ref.repo}`, name, keyId };
+}
+
 export interface CreateRepoInput {
   name: string;
   description?: string;
@@ -659,13 +760,15 @@ export interface CreateRepoResult {
 }
 
 /**
- * Создаёт пустой репозиторий от имени подключённого аккаунта.
+ * Создаёт репозиторий от имени подключённого аккаунта.
  *
- * `auto_init: false` — намеренно: первый push кладёт точный снимок песочницы, и
- * лишний README от GitHub в проекте не нужен. Пустой репозиторий push уже
- * понимает (ответ 409 «Git Repository is empty» — та же «ветки ещё нет»).
- * Приватный по умолчанию: код пользователя не должен стать публичным из-за
- * забытой галочки.
+ * `auto_init: true` — намеренно: GitHub сразу делает первый коммит и ветку по
+ * умолчанию. Без него свежий репозиторий на чтение ветки отвечает 409 «Git
+ * Repository is empty», и первый push выглядит как ошибка, а Pages и Actions до
+ * первого коммита вообще не запускаются. Дерево push собирается без
+ * `base_tree`, поэтому стартовый README заменяется точным снимком песочницы;
+ * пустую историю push тоже понимает. Приватный по умолчанию: код пользователя
+ * не должен стать публичным из-за забытой галочки.
  */
 export async function createGithubRepo(
   userId: string,
@@ -689,7 +792,7 @@ export async function createGithubRepo(
       name,
       description,
       private: isPrivate,
-      auto_init: false,
+      auto_init: true,
       has_issues: true,
       has_wiki: false,
     },

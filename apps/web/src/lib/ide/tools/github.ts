@@ -57,6 +57,23 @@ export const githubTools = [
   {
     type: "function" as const,
     function: {
+      name: "github_set_secret",
+      description:
+        "Записывает секрет GitHub Actions в репозиторий (например, BOT_TOKEN для Telegram-бота). Значение уходит на сервер, шифруется ключом GitHub и обратно не возвращается: не повторяй его в ответе. Если значения секрета у тебя нет — не выдумывай его: попроси пользователя вставить секрет в панели «GitHub» на вкладке «Изменения» или прислать его в чат. Нужен токен со scope repo.",
+      parameters: {
+        type: "object",
+        properties: {
+          repo: { type: "string", description: "Репозиторий: owner/repo" },
+          name: { type: "string", description: "Имя секрета заглавными латинскими буквами (например, BOT_TOKEN)" },
+          value: { type: "string", description: "Значение секрета (токен, ключ API) — не повторяй его в ответе" },
+        },
+        required: ["repo", "name", "value"],
+      },
+    },
+  },
+  {
+    type: "function" as const,
+    function: {
       name: "github_check_build",
       description:
         "Проверяет сборки GitHub Actions и GitHub Pages: статусы последних запусков, ссылки, артефакты свежего запуска (APK — ссылка на скачивание zip) и адрес Pages. Ничего не меняет.",

@@ -32,6 +32,7 @@ export type AgentToolName =
   | 'github_create_repo'
   | 'github_push'
   | 'github_enable_pages'
+  | 'github_set_secret'
   | 'github_check_build';
 
 /** Порядок совпадает с порядком определений в `src/lib/ide/tools/*` — это проверяет тест. */
@@ -55,6 +56,7 @@ export const ALL_TOOL_NAMES: readonly AgentToolName[] = [
   'github_create_repo',
   'github_push',
   'github_enable_pages',
+  'github_set_secret',
   'github_check_build',
 ];
 

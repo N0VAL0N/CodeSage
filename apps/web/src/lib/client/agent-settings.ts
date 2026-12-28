@@ -156,6 +156,7 @@ const PUBLISH_TOOLS: ReadonlySet<string> = new Set([
   "github_create_repo",
   "github_push",
   "github_enable_pages",
+  "github_set_secret",
 ]);
 
 /** Какие вызовы требуют подтверждения пользователя при текущих настройках. */

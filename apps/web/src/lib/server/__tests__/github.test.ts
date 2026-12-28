@@ -12,6 +12,7 @@ import {
   listGithubRepos,
   pullFromGithub,
   pushToGithub,
+  setGithubSecret,
 } from "../github";
 
 /**
@@ -437,7 +438,7 @@ describe("createGithubRepo", () => {
       name: "my-bot",
       description: "мини-приложение",
       private: true,
-      auto_init: false,
+      auto_init: true,
       has_issues: true,
       has_wiki: false,
     });
@@ -451,6 +452,68 @@ describe("createGithubRepo", () => {
     expect(calls).toHaveLength(0);
 
     expect(await codeOf(() => createGithubRepo(USER, { name: "my-bot" }))).toBe("conflict");
+  });
+});
+
+describe("setGithubSecret", () => {
+  const PUBLIC_KEY = Buffer.alloc(32, 7).toString("base64");
+
+  function mockSecretApi(putStatus = 201): Call[] {
+    return mockGithub((call) => {
+      if (call.url.endsWith("/repos/o/r/actions/secrets/public-key") && call.method === "GET") {
+        return { status: 200, body: { key_id: "key-1", key: PUBLIC_KEY } };
+      }
+      if (call.url.endsWith("/repos/o/r/actions/secrets/BOT_TOKEN") && call.method === "PUT") {
+        return { status: putStatus, body: {} };
+      }
+      return null;
+    });
+  }
+
+  it("шифрует значение ключом репозитория: открытый текст не уходит в GitHub и в ответ", async () => {
+    await connect("repo,workflow");
+    const calls = mockSecretApi();
+
+    const result = await setGithubSecret(USER, { repo: "o/r", name: "bot_token", value: "123456:ABC-DEF" });
+
+    expect(result).toEqual({ repo: "o/r", name: "BOT_TOKEN", keyId: "key-1" });
+
+    const put = calls.find((call) => call.method === "PUT");
+    expect(put?.url).toContain("/repos/o/r/actions/secrets/BOT_TOKEN");
+    const body = put?.body as { encrypted_value?: string; key_id?: string };
+    expect(body.key_id).toBe("key-1");
+    // Запечатанный текст — base64 и точно не само значение.
+    expect(body.encrypted_value).toMatch(/^[A-Za-z0-9+/]+=*$/);
+    expect(body.encrypted_value).not.toContain("ABC-DEF");
+    expect(JSON.stringify(result)).not.toContain("ABC-DEF");
+  });
+
+  it("без scope repo секрет не пишется: отказ до запроса к GitHub", async () => {
+    await connect("workflow");
+    const calls = mockGithub(() => null);
+
+    expect(await codeOf(() => setGithubSecret(USER, { repo: "o/r", name: "BOT_TOKEN", value: "x" }))).toBe("forbidden");
+    expect(calls).toHaveLength(0);
+  });
+
+  it("мусорное имя и пустое значение отклоняются до запроса", async () => {
+    await connect("repo,workflow");
+    const calls = mockGithub(() => null);
+
+    expect(await codeOf(() => setGithubSecret(USER, { repo: "o/r", name: "мой токен", value: "x" }))).toBe("bad_name");
+    expect(await codeOf(() => setGithubSecret(USER, { repo: "o/r", name: "GITHUB_TOKEN", value: "x" }))).toBe("bad_name");
+    expect(await codeOf(() => setGithubSecret(USER, { repo: "o/r", name: "BOT_TOKEN", value: "" }))).toBe("bad_value");
+    expect(calls).toHaveLength(0);
+  });
+
+  it("репозиторий без доступа — not_found, отказ GitHub на записи — forbidden", async () => {
+    await connect("repo,workflow");
+
+    mockGithub(() => ({ status: 404, body: { message: "Not Found" } }));
+    expect(await codeOf(() => setGithubSecret(USER, { repo: "o/r", name: "BOT_TOKEN", value: "x" }))).toBe("not_found");
+
+    mockSecretApi(403);
+    expect(await codeOf(() => setGithubSecret(USER, { repo: "o/r", name: "BOT_TOKEN", value: "x" }))).toBe("forbidden");
   });
 });
 

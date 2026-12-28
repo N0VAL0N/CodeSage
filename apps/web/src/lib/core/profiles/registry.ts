@@ -34,7 +34,7 @@ const devSolo: ProfilePolicy = {
   title: 'Разработка соло',
   label: 'Разработка',
   audience: 'разработчик, которому нужна готовая фича в своём проекте',
-  tools: ['read_file', 'create_file', 'append_file', 'delete_file', 'run_terminal_command', 'start_preview', 'browser_snapshot', 'git_init', 'git_commit', 'git_status', 'git_log', 'search_code', 'find_symbol', 'get_dependency_graph', 'get_call_graph', 'get_impact_analysis', 'github_create_repo', 'github_push', 'github_enable_pages', 'github_check_build'],
+  tools: ['read_file', 'create_file', 'append_file', 'delete_file', 'run_terminal_command', 'start_preview', 'browser_snapshot', 'git_init', 'git_commit', 'git_status', 'git_log', 'search_code', 'find_symbol', 'get_dependency_graph', 'get_call_graph', 'get_impact_analysis', 'github_create_repo', 'github_push', 'github_enable_pages', 'github_set_secret', 'github_check_build'],
   fileAccess: 'edit',
   rules: [
     'Работай быстро: меньше объяснений, больше сделанного кода.',

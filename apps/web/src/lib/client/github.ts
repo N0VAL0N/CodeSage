@@ -262,6 +262,42 @@ export async function enableGithubPages(input: {
   }
 }
 
+export interface GithubSecretOutcome {
+  ok: boolean;
+  name?: string;
+  error?: string;
+}
+
+/**
+ * Записывает секрет GitHub Actions (`BOT_TOKEN` и т.п.).
+ *
+ * Значение уходит на наш роут один раз: там оно шифруется ключом репозитория и
+ * уходит в GitHub запечатанным. Ответ содержит только имя секрета — значение
+ * обратно не возвращается и в localStorage не пишется.
+ */
+export async function setGithubSecret(input: {
+  repo: string;
+  name: string;
+  value: string;
+}): Promise<GithubSecretOutcome> {
+  try {
+    const response = await fetch("/api/github/secrets", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    });
+
+    const data = (await response.json()) as { name?: string; error?: string };
+    if (!response.ok || !data.name) {
+      return { ok: false, error: data.error ?? "Секрет не записан: попробуйте ещё раз." };
+    }
+
+    return { ok: true, name: data.name };
+  } catch {
+    return { ok: false, error: "Сеть недоступна: проверьте соединение." };
+  }
+}
+
 export interface GithubRunArtifact {
   id: number;
   name: string;

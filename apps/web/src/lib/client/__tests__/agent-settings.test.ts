@@ -102,7 +102,7 @@ describe("настройки агента", () => {
       autonomous: false,
     };
 
-    for (const tool of ["github_create_repo", "github_push", "github_enable_pages"]) {
+    for (const tool of ["github_create_repo", "github_push", "github_enable_pages", "github_set_secret"]) {
       expect(requiresToolApproval(tool, locked)).toBe(true);
       // Даже с включённым autoApproveTools внешнее действие остаётся под вопросом.
       expect(requiresToolApproval(tool, unlocked)).toBe(true);

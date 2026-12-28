@@ -9,6 +9,7 @@ import {
   enableGithubPages,
   fetchGithubRuns,
   pushProjectToGithub,
+  setGithubSecret,
   type GithubRun,
 } from '@/lib/client/github';
 import { filesLabel } from '@/lib/client/plural';
@@ -285,6 +286,21 @@ export async function executeIdeTool(
           `${res.buildType === "workflow" ? " (режим GitHub Actions)" : ` (ветка ${res.branch ?? ""})`}. ` +
           `Адрес: ${res.url}. После push запустится сборка — её статус покажет github_check_build.`
         );
+      }
+
+      case "github_set_secret": {
+        const repo = asText(args.repo).trim();
+        const name = asText(args.name).trim();
+        const value = asText(args.value);
+        if (!repo) return "Ошибка: не указан репозиторий (repo: owner/repo).";
+        if (!name) return "Ошибка: не указано имя секрета (name, например BOT_TOKEN).";
+        if (!value) return "Ошибка: не указано значение секрета (value). Если его нет, попроси пользователя вставить секрет в панели «GitHub».";
+
+        const res = await setGithubSecret({ repo, name, value });
+        if (!res.ok) return `Ошибка: ${res.error ?? "секрет не записан."}`;
+
+        // Значение в ответ инструменту не возвращаем: иначе оно окажется в истории чата.
+        return `Успех: секрет ${res.name ?? name} записан в ${repo}. Значение не сохраняется в чате.`;
       }
 
       case "github_check_build": {

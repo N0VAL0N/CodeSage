@@ -60,6 +60,15 @@ describe("конфигурация GitHub OAuth", () => {
     expect(url.toString()).not.toContain("secret");
   });
 
+  it("запрос прав покрывает секреты Actions: repo обязателен, workflow — для файлов workflow", () => {
+    // Отдельного scope «secrets» у OAuth App и классического PAT нет: секреты Actions
+    // пишутся только со scope repo (GitHub Docs: «OAuth tokens and personal access
+    // tokens (classic) need the repo scope to use this endpoint»), а `.github/workflows/*`
+    // — только с workflow. Если убрать repo из запроса, форма «Записать секрет» и
+    // инструмент github_set_secret начнут отказывать с 403.
+    expect(GITHUB_OAUTH_SCOPES.split(/\s+/)).toEqual(["repo", "workflow"]);
+  });
+
   it("state случаен и каждый раз новый", () => {
     const first = newOAuthState();
     const second = newOAuthState();
