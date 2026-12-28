@@ -15,10 +15,20 @@ import {
   GITHUB_OAUTH_START_URL,
   pullProjectFromGithub,
   pushProjectToGithub,
+  setGithubSecret,
   type GithubConnection,
   type GithubRun,
   type RepoListItem,
 } from "@/lib/client/github";
+import {
+  clearProjectGithubLink,
+  deleteGithubLinkRemote,
+  fetchGithubLinks,
+  readProjectGithubLink,
+  saveGithubLinkRemote,
+  writeProjectGithubLink,
+  type ProjectGithubLink,
+} from "@/lib/client/github-links";
 import { filesLabel } from "@/lib/client/plural";
 import { isPushablePath } from "@/lib/github/repo";
 
@@ -40,6 +50,8 @@ interface GithubPanelProps {
   deleteFile: (path: string) => Promise<{ exitCode: number; output: string }>;
   autoCheckpoint: (message: string) => Promise<{ exitCode: number; output: string }>;
   refreshGit: () => Promise<void>;
+  /** Идентификатор открытого проекта: к нему привязывается репозиторий. */
+  sessionId?: string;
 }
 
 /**
@@ -59,6 +71,7 @@ export function GithubPanel({
   deleteFile,
   autoCheckpoint,
   refreshGit,
+  sessionId,
 }: GithubPanelProps) {
   const [connection, setConnection] = useState<GithubConnection | null>(null);
   const [token, setToken] = useState("");
@@ -66,7 +79,7 @@ export function GithubPanel({
   const [branch, setBranch] = useState("main");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState<
-    "connect" | "disconnect" | "push" | "pull" | "create" | "pages" | "runs" | null
+    "connect" | "disconnect" | "push" | "pull" | "create" | "pages" | "runs" | "secret" | "unlink" | null
   >(null);
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -75,6 +88,10 @@ export function GithubPanel({
   const [newRepoPrivate, setNewRepoPrivate] = useState(true);
   const [pagesUrl, setPagesUrl] = useState<string | null>(null);
   const [runs, setRuns] = useState<GithubRun[] | null>(null);
+  const [secretName, setSecretName] = useState("BOT_TOKEN");
+  const [secretValue, setSecretValue] = useState("");
+  /** Привязка открытого проекта к репозиторию: подставляется в форму сама. */
+  const [link, setLink] = useState<ProjectGithubLink | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -87,18 +104,57 @@ export function GithubPanel({
       const oauthError = consumeGithubOAuthError();
       if (oauthError) setError(oauthError);
 
+      // Привязка из localStorage поднимается сразу после первого ответа: панель
+      // открывается с уже заполненным репозиторием этого проекта.
+      if (sessionId) {
+        const local = readProjectGithubLink(sessionId);
+        if (local) {
+          setLink(local);
+          setRepo(local.repo);
+          setBranch(local.branch);
+        }
+      }
+
       setConnection(result);
       if (result.state !== "connected") return;
 
       void fetchGithubRepos().then((list) => {
         if (!cancelled && list.ok && list.repos) setRepos(list.repos);
       });
+
+      if (!sessionId) return;
+      // Серверная копия привязки важнее локальной: она переживает чистку браузера.
+      void fetchGithubLinks().then((links) => {
+        if (cancelled) return;
+        const remote = links[sessionId];
+        if (!remote) return;
+
+        setLink(remote);
+        setRepo(remote.repo);
+        setBranch(remote.branch);
+        writeProjectGithubLink(sessionId, remote);
+      });
     });
 
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [sessionId]);
+
+  /** Запоминает, что проект привязан к репозиторию: localStorage + БД. */
+  const persistLink = useCallback(
+    (nextRepo: string, nextBranch: string) => {
+      const cleanRepo = nextRepo.trim();
+      const cleanBranch = nextBranch.trim() || "main";
+      const next: ProjectGithubLink = { repo: cleanRepo, branch: cleanBranch };
+      setLink(next);
+
+      if (!sessionId || cleanRepo.length === 0) return;
+      writeProjectGithubLink(sessionId, next);
+      void saveGithubLinkRemote(sessionId, next);
+    },
+    [sessionId],
+  );
 
   const handleConnect = useCallback(async () => {
     if (token.trim().length === 0) return;
@@ -144,11 +200,19 @@ export function GithubPanel({
       setRepos([]);
       setRuns(null);
       setPagesUrl(null);
-      setNote("GitHub отключён: токен удалён с сервера.");
+
+      // Сервер уже удалил привязки вместе с токеном: локальную копию чистим тоже,
+      // чтобы панель не подставляла репозиторий отключённого аккаунта.
+      if (sessionId) clearProjectGithubLink(sessionId);
+      setLink(null);
+      setRepo("");
+      setBranch("main");
+
+      setNote("GitHub отключён: токен и привязки проектов удалены с сервера.");
     } finally {
       setBusy(null);
     }
-  }, [connection?.oauth]);
+  }, [connection?.oauth, sessionId]);
 
   const handlePush = useCallback(async () => {
     setBusy("push");
@@ -167,6 +231,8 @@ export function GithubPanel({
       }
 
       const short = result.commitSha ? result.commitSha.slice(0, 7) : "";
+      // Успешный push — момент, когда проект точно связан с репозиторием.
+      persistLink(repo, result.branch ?? branch);
       setNote(
         `Отправлено ${filesLabel(result.files ?? 0)} в ${repo}@${result.branch ?? branch}` +
           `${short ? ` · коммит ${short}` : ""}${result.created ? " · ветка создана" : ""}.`,
@@ -175,7 +241,7 @@ export function GithubPanel({
     } finally {
       setBusy(null);
     }
-  }, [branch, files, message, readFile, repo]);
+  }, [branch, files, message, persistLink, readFile, repo]);
 
   const handlePull = useCallback(async () => {
     const confirmed = window.confirm(
@@ -213,6 +279,7 @@ export function GithubPanel({
       await refreshGit();
 
       const short = result.commitSha ? result.commitSha.slice(0, 7) : "";
+      persistLink(repo, result.branch ?? branch);
       setNote(
         `Получено ${filesLabel(remote.size)} из ветки ${result.branch ?? branch}` +
           `${short ? ` (${short})` : ""}${result.skipped ? ` · пропущено бинарных: ${result.skipped}` : ""}.`,
@@ -220,7 +287,7 @@ export function GithubPanel({
     } finally {
       setBusy(null);
     }
-  }, [autoCheckpoint, branch, deleteFile, files, refreshGit, repo, writeFile]);
+  }, [autoCheckpoint, branch, deleteFile, files, persistLink, refreshGit, repo, writeFile]);
 
   const handleCreateRepo = useCallback(async () => {
     if (newRepo.trim().length === 0) return;
@@ -238,6 +305,7 @@ export function GithubPanel({
 
       setRepo(created.fullName);
       setBranch(created.defaultBranch ?? "main");
+      persistLink(created.fullName, created.defaultBranch ?? "main");
       setNewRepo("");
       setRepos((previous) => [
         {
@@ -256,7 +324,7 @@ export function GithubPanel({
     } finally {
       setBusy(null);
     }
-  }, [newRepo, newRepoPrivate]);
+  }, [newRepo, newRepoPrivate, persistLink]);
 
   const handleEnablePages = useCallback(async () => {
     if (repo.trim().length === 0) return;
@@ -273,13 +341,14 @@ export function GithubPanel({
       }
 
       setPagesUrl(result.url);
+      persistLink(repo, branch);
       setNote(
         `GitHub Pages ${result.created ? "включён" : "уже был включён"}${result.buildType === "workflow" ? " (режим GitHub Actions)" : ""}: ${result.url}`,
       );
     } finally {
       setBusy(null);
     }
-  }, [repo]);
+  }, [branch, persistLink, repo]);
 
   const handleCheckRuns = useCallback(async () => {
     if (repo.trim().length === 0) return;
@@ -304,6 +373,49 @@ export function GithubPanel({
       setBusy(null);
     }
   }, [branch, repo]);
+
+  const handleSaveSecret = useCallback(async () => {
+    if (repo.trim().length === 0 || secretName.trim().length === 0 || secretValue.length === 0) return;
+
+    setBusy("secret");
+    setError(null);
+    setNote(null);
+
+    try {
+      const result = await setGithubSecret({ repo, name: secretName, value: secretValue });
+      if (!result.ok) {
+        setError(result.error ?? "Секрет не записан.");
+        return;
+      }
+
+      // Значение стираем сразу после записи: в браузере оно не хранится.
+      setSecretValue("");
+      setNote(`Секрет ${result.name ?? secretName.trim().toUpperCase()} записан в ${repo}. Значение на сервере не сохраняется.`);
+    } finally {
+      setBusy(null);
+    }
+  }, [repo, secretName, secretValue]);
+
+  const handleUnlink = useCallback(async () => {
+    if (!sessionId) return;
+
+    setBusy("unlink");
+    setError(null);
+    setNote(null);
+
+    try {
+      clearProjectGithubLink(sessionId);
+      const removed = await deleteGithubLinkRemote(sessionId);
+      setLink(null);
+      setNote(
+        removed
+          ? "Проект отвязан от репозитория: файлы в GitHub остались, подстановка убрана."
+          : "Проект отвязан локально; на сервере привязка не удалилась (нужен вход в аккаунт).",
+      );
+    } finally {
+      setBusy(null);
+    }
+  }, [sessionId]);
 
   const connected = connection?.state === "connected";
 
@@ -331,7 +443,8 @@ export function GithubPanel({
         {busy === "connect" ? "Проверяю…" : "Подключить"}
       </Button>
       <p className="text-[11px] leading-4 text-muted-foreground">
-        Нужен personal access token с правами <span className="font-mono">repo</span> и{" "}
+        Нужен personal access token с правами <span className="font-mono">repo</span> (репозитории,
+        секреты Actions, Pages) и{" "}
         <span className="font-mono">workflow</span>.{" "}
         <a
           href={TOKEN_PAGE}
@@ -379,6 +492,21 @@ export function GithubPanel({
             aria-label="Репозиторий GitHub"
             className={FIELD}
           />
+          {link && sessionId ? (
+            <p className="flex flex-wrap items-center gap-1 text-[11px] leading-4 text-muted-foreground">
+              <span>
+                Проект привязан: <span className="font-mono">{link.repo}@{link.branch}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleUnlink()}
+                disabled={busy !== null}
+                className="underline underline-offset-4 hover:text-foreground disabled:opacity-40"
+              >
+                {busy === "unlink" ? "отвязываю…" : "отвязать"}
+              </button>
+            </p>
+          ) : null}
           {repos.length > 0 ? (
             <select
               value={repos.some((item) => item.fullName === repo) ? repo : ""}
@@ -486,6 +614,45 @@ export function GithubPanel({
               {busy === "create" ? "Создаю…" : "Создать"}
             </Button>
           </div>
+          <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-2">
+            <input
+              value={secretName}
+              onChange={(event) => setSecretName(event.target.value)}
+              placeholder="BOT_TOKEN"
+              aria-label="Имя секрета GitHub Actions"
+              autoComplete="off"
+              className={`${FIELD} w-32 shrink-0 font-mono`}
+            />
+            <input
+              type="password"
+              value={secretValue}
+              onChange={(event) => setSecretValue(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") void handleSaveSecret();
+              }}
+              placeholder="значение секрета"
+              aria-label="Значение секрета GitHub Actions"
+              autoComplete="off"
+              className={`${FIELD} min-w-0 flex-1`}
+            />
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void handleSaveSecret()}
+              disabled={
+                busy !== null ||
+                repo.trim().length === 0 ||
+                secretName.trim().length === 0 ||
+                secretValue.length === 0
+              }
+            >
+              {busy === "secret" ? "Записываю…" : "Записать секрет"}
+            </Button>
+            <p className="w-full text-[11px] leading-4 text-muted-foreground">
+              Секрет Actions (например, <span className="font-mono">BOT_TOKEN</span>): шифруется ключом
+              репозитория на сервере, в браузере и в чате значение не сохраняется.
+            </p>
+          </div>
           {pagesUrl ? (
             <a
               href={pagesUrl}
@@ -545,7 +712,8 @@ export function GithubPanel({
               </a>
               <p className="text-[11px] leading-4 text-muted-foreground">
                 Откроется страница GitHub: права <span className="font-mono">repo</span> и{" "}
-                <span className="font-mono">workflow</span> — репозитории, файлы workflow, Pages и сборки.
+                <span className="font-mono">workflow</span> — репозитории, секреты Actions, файлы workflow,
+                Pages и сборки.
               </p>
             </div>
           ) : null}

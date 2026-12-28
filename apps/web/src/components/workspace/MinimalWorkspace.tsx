@@ -841,6 +841,7 @@ export function MinimalWorkspace({
                     deleteFile={deleteFile}
                     autoCheckpoint={autoCheckpoint}
                     refreshGit={refreshGit}
+                    sessionId={session.sessionId}
                   />
                 </div>
               ) : null}

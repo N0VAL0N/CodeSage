@@ -959,6 +959,7 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
                   deleteFile={ide.deleteFile}
                   autoCheckpoint={autoCheckpoint}
                   refreshGit={refreshGit}
+                  sessionId={session.sessionId}
                 />
               </div>
             ) : rightTab === "terminal" ? (
