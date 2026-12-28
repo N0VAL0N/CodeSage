@@ -160,6 +160,40 @@ jobs:
 `,
     },
     {
+      path: ".github/workflows/bot.yml",
+      content: `name: Run Telegram Bot
+
+on:
+  schedule:
+    # Каждые 5 минут: минимальный шаг расписания в GitHub Actions.
+    - cron: "0 */5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Два одновременных long polling дают у Telegram ошибку Conflict: держим один запуск.
+  group: telegram-bot
+  cancel-in-progress: false
+
+jobs:
+  bot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install
+      - name: Запуск бота
+        run: node src/bot.js
+        env:
+          BOT_TOKEN: \${{ secrets.BOT_TOKEN }}
+`,
+    },
+    {
       path: "README.md",
       content: `# ${name}
 
@@ -176,6 +210,15 @@ Telegram-бот на Node.js и [grammY](https://grammy.dev): отвечает �
 - \`src/bot.js\` — подключение к Telegram (long polling, публичный URL не нужен).
 - \`src/reply.js\` — чистая функция ответа: сюда добавляют вызов модели, базу знаний или команды.
 - \`test/reply.test.js\` — тесты на \`node --test\`; их же гоняет GitHub Actions (\`.github/workflows/ci.yml\`) после push.
+
+## Запуск в GitHub Actions
+
+Свой сервер не обязателен: workflow \`.github/workflows/bot.yml\` запускается по расписанию (каждые 5 минут) и вручную.
+
+1. Запишите токен секретом репозитория: Settings → Secrets and variables → Actions → New repository secret с именем \`BOT_TOKEN\`. В CodeSage это делает поле «Записать секрет» в панели «GitHub» или агент инструментом \`github_set_secret\`: значение шифруется ключом репозитория и в чат не попадает.
+2. Вкладка Actions → «Run Telegram Bot» → Run workflow.
+
+Ограничения честные: задача GitHub ограничена 6 часами (в workflow стоит \`timeout-minutes: 350\`), запуск по расписанию может задерживаться, а long polling живёт, только пока задача запущена. Для бота круглосуточно нужен хостинг с постоянным процессом — workflow тогда остаётся проверкой, что бот стартует.
 
 ## Проверка
 
@@ -335,7 +378,7 @@ Telegram Mini App: статическая страница, которую Teleg
 ## Публикация
 
 1. Запушьте проект в репозиторий GitHub (панель «GitHub» в CodeSage).
-2. В настройках репозитория включите GitHub Pages → Source: GitHub Actions.
+2. Включите GitHub Pages: кнопка «Включить Pages» в панели «GitHub» CodeSage (то же делает агент инструментом \`github_enable_pages\`) или Settings → Pages → Source: GitHub Actions.
 3. После push workflow \`.github/workflows/pages.yml\` выложит страницу и покажет её адрес.
 4. В @BotFather: \`/newapp\` → выберите бота → укажите этот адрес.
 
@@ -510,7 +553,7 @@ Android-приложение на Capacitor: web-часть лежит в \`www/
 ## Как получить APK
 
 1. Запушьте проект в репозиторий GitHub (панель «GitHub» в CodeSage).
-2. Откройте вкладку Actions → «Android APK».
+2. Откройте вкладку Actions → «Android APK» (или нажмите «Проверить сборку» в панели «GitHub» CodeSage — она покажет статус и ссылку на APK).
 3. После сборки скачайте артефакт \`app-debug-apk\` — внутри \`app-debug.apk\`.
 
 APK отладочный: его можно установить на телефон, но не опубликовать в Google Play.
