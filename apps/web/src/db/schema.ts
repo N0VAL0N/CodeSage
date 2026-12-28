@@ -171,6 +171,23 @@ export const activationKeys = pgTable("activation_keys", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
+// 9. Привязка проекта песочницы к репозиторию GitHub
+// Проект живёт в браузере (`codesage:project-meta:<sessionId>`), аккаунт — на
+// сервере, поэтому связка «проект → owner/repo + ветка» хранится здесь: она
+// переживает перезагрузку и чистку localStorage, а отключение GitHub удаляет её
+// целиком (`disconnectGithub`). Токен здесь не хранится — он в KV.
+export const githubLinks = pgTable("github_links", {
+  userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }).notNull(),
+  /** Сессия проекта в браузере (`ProjectSession.sessionId`). */
+  sessionId: text("session_id").notNull(),
+  /** Репозиторий `owner/repo`. */
+  repo: text("repo").notNull(),
+  branch: text("branch").default("main").notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => ({
+  pk: primaryKey({ columns: [table.userId, table.sessionId] }),
+}));
+
 // --- Связи ---
 // Нужны для `db.query.*.findFirst({ with: ... })`. Без них Drizzle считает
 // вложенную сущность `never`, и relational-запросы не типизируются.
@@ -182,6 +199,7 @@ export const usersRelations = relations(users, ({ many, one }) => ({
   activationKeys: many(activationKeys),
   licenseKeys: many(licenseKeys),
   ownedLicenses: many(orgLicenses),
+  githubLinks: many(githubLinks),
   sessions: many(sessions),
   progress: one(learningProgress, {
     fields: [users.id],
@@ -234,6 +252,10 @@ export const orgLicensesRelations = relations(orgLicenses, ({ one, many }) => ({
 
 export const licenseKeysRelations = relations(licenseKeys, ({ one }) => ({
   usedBy: one(users, { fields: [licenseKeys.usedByUserId], references: [users.id] }),
+}));
+
+export const githubLinksRelations = relations(githubLinks, ({ one }) => ({
+  user: one(users, { fields: [githubLinks.userId], references: [users.id] }),
 }));
 
 export const activationKeysRelations = relations(activationKeys, ({ one }) => ({
