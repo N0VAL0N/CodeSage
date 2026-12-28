@@ -167,6 +167,10 @@ describe('системный промпт контура', () => {
     expect(dev).toContain('github_check_build');
     expect(dev).toContain('не выдумывай адреса');
     expect(dev).toContain('панели «GitHub» на вкладке «Изменения»');
+    // Репозиторий создаётся сразу, без вопросов про имя и без перепроверки файлов.
+    expect(dev).toContain('сразу вызывай github_create_repo с именем из названия проекта');
+    expect(dev).toContain('не спрашивай имя');
+    expect(dev).toContain('песочница — источник истины');
 
     expect(teacher).not.toContain('Публикация в GitHub');
     expect(teacher).not.toContain('github_push');
