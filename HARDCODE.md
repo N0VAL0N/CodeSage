@@ -45,7 +45,7 @@
 | `/api/classes/**`, `/api/assignments/**` | `CLASSES_RATE_LIMIT` | 30 |
 | `/api/progress` | `PROGRESS_RATE_LIMIT` | 60 |
 | `/api/billing/activate` | `BILLING_ACTIVATE_RATE_LIMIT` | 10 |
-| `/api/github/{connection,push,pull,repos,pages,runs,artifact}` | `GITHUB_RATE_LIMIT` | 20 |
+| `/api/github/{connection,push,pull,repos,pages,runs,artifact,secrets,links}` | `GITHUB_RATE_LIMIT` | 20 |
 
 Все окна — `60_000` мс; `MAX_KEYS = 5_000` в `apps/web/src/lib/server/rate-limit.ts`.
 
@@ -69,6 +69,8 @@
 | `apps/web/src/lib/github/repo.ts` | `MAX_PUSH_FILES = 400`, `MAX_PUSH_BYTES = 1_500_000`, `MAX_PUSH_PATH_CHARS = 240`, `MAX_REPO_NAME_CHARS = 100`, `MAX_REPO_DESCRIPTION_CHARS = 350`, PAT 20–255 символов | GitHub push/pull: лимиты на снимок, имя и описание репозитория |
 | `apps/web/src/lib/server/github.ts` | `BLOB_CHUNK = 8` файлов на пачку запросов, `MAX_MESSAGE_CHARS = 500`, `MAX_RUNS = 5` запусков Actions | Git Data API: blob → tree → commit → ref; сборки и артефакты |
 | `apps/web/src/lib/server/github-oauth.ts` | `GITHUB_OAUTH_SCOPES = "repo workflow"`, `GITHUB_OAUTH_STATE_TTL_SEC = 300`, длина `state` — 32 hex | Вход кнопкой через GitHub OAuth App |
+| `apps/web/src/lib/server/github-secret.ts` | `SECRET_NAME_MAX = 100`, `SECRET_VALUE_MAX_BYTES = 16 * 1024`, имя по `SECRET_NAME_PATTERN = /^[A-Z_][A-Z0-9_]*$/`, префикс `GITHUB_` зарезервирован | секреты GitHub Actions: длину 48 КБ GitHub считает своей, наши токены и ключи столько не весят |
+| `apps/web/src/lib/server/github-links.ts` | `MAX_LINKS = 20` привязок на пользователя, `MAX_SESSION_CHARS = 120`, ветка по умолчанию `main` | таблица `github_links`: проект (`sessionId`) → `owner/repo` + ветка |
 
 ## Редактор и UI
 
