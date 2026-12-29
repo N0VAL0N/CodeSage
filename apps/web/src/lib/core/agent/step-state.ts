@@ -30,6 +30,14 @@ export class StepState {
   truncationRetries = 0;
   /** Прошлый раунд отклонён валидатором как слишком большой файл. */
   lastOversizedCall = false;
+  /**
+   * Инструменты, которые в этом шаге отработали без ошибки. По ним раннер
+   * проверяет, что названное в микро-плане действие правда выполнено, а не
+   * описано текстом «готово».
+   */
+  succeededTools = new Set<string>();
+  /** Сколько раз поток ответа обрывался до финального события. */
+  streamInterrupts = 0;
 
   /** Счётчики мутаций: по ним понимаем, актуален ли предпросмотр/снимок. */
   mutationCount = 0;
@@ -75,6 +83,22 @@ export class StepState {
     this.commitCount += 1;
     this.hasProductiveAction = true;
     this.resetLoops();
+  }
+
+  /**
+   * Продуктивное действие, не меняющее файлы (публикация в GitHub, git_init):
+   * шаг двигается, но предпросмотр остаётся актуальным.
+   */
+  recordProductiveAction(): void {
+    this.hasAction = true;
+    this.hasProductiveAction = true;
+    this.lastToolFailed = false;
+    this.resetLoops();
+  }
+
+  /** Инструмент отработал без ошибки: его требование в шаге закрыто. */
+  recordToolSuccess(name: string): void {
+    this.succeededTools.add(name);
   }
 
   recordPreview(): void {
@@ -170,6 +194,7 @@ export class StepState {
   private resetLoops(): void {
     this.loopRecoveries = 0;
     this.repeatReadRounds = 0;
+    this.streamInterrupts = 0;
   }
 
   recordTruncation(): number {
@@ -181,6 +206,12 @@ export class StepState {
     this.truncationRetries = 0;
   }
 
+  /** Поток ответа оборвался до финального события: сколько раз уже просили продолжить. */
+  recordStreamInterrupt(): number {
+    this.streamInterrupts += 1;
+    return this.streamInterrupts;
+  }
+
   /** Переход к следующему шагу общего плана. Счётчики мутаций сохраняются. */
   resetStep(): void {
     this.hasAction = false;
@@ -189,5 +220,7 @@ export class StepState {
     this.actionRetries = 0;
     this.truncationRetries = 0;
     this.lastOversizedCall = false;
+    this.succeededTools.clear();
+    this.streamInterrupts = 0;
   }
 }

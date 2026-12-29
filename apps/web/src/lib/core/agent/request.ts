@@ -19,6 +19,11 @@ export interface AgentStreamResponse extends AgentChatResponse {
   streamed?: boolean;
   /** Поток оборван пользователем. */
   stopped?: boolean;
+  /**
+   * Соединение закрылось без финального события `done`: часть ответа и вызовов
+   * могла не дойти до клиента. Такой раунд нельзя считать завершённым шагом.
+   */
+  interrupted?: boolean;
 }
 
 const LOOP_KINDS: ReadonlySet<string> = new Set<LoopKind>([
@@ -90,6 +95,8 @@ async function readStream(
   let loopMessage: string | undefined;
   let truncated = false;
   let stopped = false;
+  /** Финальное событие `done`: без него поток оборвался на полуслове. */
+  let doneSeen = false;
 
   const handle = (event: string, data: string) => {
     if (event === 'reasoning') {
@@ -153,6 +160,7 @@ async function readStream(
     }
 
     if (event === 'done') {
+      doneSeen = true;
       const payload = parseJson<{
         aborted?: boolean;
         reasoningLimitHit?: boolean;
@@ -215,6 +223,7 @@ async function readStream(
     ...(usage ? { usage } : {}),
     ...(budget ? { budget } : {}),
     ...(compacted ? { compacted } : {}),
+    ...(!doneSeen && !stopped ? { interrupted: true } : {}),
     streamed: true,
     stopped,
   };

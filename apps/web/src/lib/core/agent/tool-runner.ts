@@ -10,6 +10,7 @@ import {
   type LoopKind,
 } from './loop-guard';
 import { truncationRecoveryMessage } from './action-guard';
+import { EXTERNAL_ACTION_TOOLS } from './step-requirements';
 import {
   formatToolArgsForLog,
   isFileTooLargeError,
@@ -533,6 +534,14 @@ export async function executeToolBatch({
       // файл можно было бы «читать» бесконечно и потолок не сработал бы.
       batchReadPaths.push(path);
       readCounts.set(path, (readCounts.get(path) ?? 0) + 1);
+    }
+
+    if (outcome.executed && !callFailed) {
+      // Инструмент отработал: его требование в шаге плана закрыто. Публикация в
+      // GitHub и git_init не меняют файлы, но это продуктивное действие — иначе
+      // шаг «выложи проект» закрывался бы текстом «готово» без репозитория.
+      state.recordToolSuccess(call.name);
+      if (EXTERNAL_ACTION_TOOLS.has(call.name)) state.recordProductiveAction();
     }
 
     state.recordToolOutcome(callFailed);

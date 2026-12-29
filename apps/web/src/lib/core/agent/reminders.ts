@@ -71,6 +71,29 @@ export function requiresProductiveAction(step: AgentPlanStepContext | undefined)
   return step?.type === 'debug' || step?.type === 'refactor';
 }
 
+/**
+ * Шаг назвал инструмент, которого не было. Модель видит и название, и микро-план:
+ * ей не нужно угадывать, что именно «готово», а что нет.
+ */
+export function buildMissingToolsReminder(
+  step: AgentPlanStepContext | undefined,
+  missing: readonly string[],
+): string {
+  const micro = step ? formatSubsteps(step) : '';
+
+  return [
+    `Ты не выполнил действие шага: не вызван ${missing.join(', ')}. Файлы, репозиторий и предпросмотр сами не появятся — «готово» без вызова инструмента не принимается.`,
+    ...(step ? stepMessage(step) : []),
+    ...(micro ? [`Микро-план: ${micro}.`] : []),
+    'Сейчас же вызови недостающий инструмент с корректными аргументами и только потом отвечай текстом. Не пересказывай общий план.',
+  ].join('\n');
+}
+
+/** Честная ошибка, когда модель так и не вызвала инструмент шага. */
+export function missingToolsErrorMessage(missing: readonly string[]): string {
+  return `Шаг не выполнен: не вызван ${missing.join(', ')}. Повторите запрос — без этого действия результата нет.`;
+}
+
 export function buildReadOnlyReminder(step: AgentPlanStepContext | undefined): string {
   const micro = step ? formatSubsteps(step) : '';
 

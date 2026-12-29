@@ -55,6 +55,37 @@ describe('StepState', () => {
     expect(state.mutationCount).toBe(1);
   });
 
+  it('помнит успешные инструменты шага и сбрасывает их на следующем шаге', () => {
+    const state = new StepState();
+    state.recordToolSuccess('github_push');
+    expect(state.succeededTools.has('github_push')).toBe(true);
+
+    state.resetStep();
+    expect(state.succeededTools.size).toBe(0);
+  });
+
+  it('публикация в GitHub продуктивна, но предпросмотр не считает устаревшим', () => {
+    const state = new StepState();
+    state.recordPreview();
+    state.recordProductiveAction();
+
+    expect(state.hasProductiveAction).toBe(true);
+    expect(state.previewIsCurrent()).toBe(true);
+  });
+
+  it('обрыв потока просит продолжить один раз и сбрасывается на действии', () => {
+    const state = new StepState();
+    expect(state.recordStreamInterrupt()).toBe(1);
+    expect(state.recordStreamInterrupt()).toBe(2);
+
+    state.recordCommit();
+    expect(state.streamInterrupts).toBe(0);
+
+    state.recordStreamInterrupt();
+    state.resetStep();
+    expect(state.streamInterrupts).toBe(0);
+  });
+
   it('ловит застой рассуждений и повтор после детекта петли', () => {
     const state = new StepState();
     const reason = 'Читаю App.tsx, затем правлю обработчик клика и проверяю сборку.';

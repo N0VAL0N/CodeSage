@@ -33,6 +33,7 @@ function createEngine(files: Record<string, string>): FakeEngine {
     runCommand: async () => ({ exitCode: 0, output: '' }),
     getPreviewHtml: async () => '<html></html>',
     gitCommit: async () => ({ exitCode: 0, output: 'коммит создан' }),
+    getAllFiles: () => Object.keys(store),
   };
 
   return { engine: engine as unknown as CodeSageEngine, store };
@@ -1752,6 +1753,227 @@ describe('валидация инструментов и закрытие шаг
     expect(result.produced?.[2].content).toBe('Файл создан.');
     // Служебных напоминаний в память хода не кладём.
     expect(result.produced?.some((message) => message.role === 'system')).toBe(false);
+  });
+});
+
+describe('шаг правда выполнен', () => {
+  it('не закрывает шаг публикации, если github_push так и не вызван', async () => {
+    const { engine } = createEngine({ 'src/App.tsx': 'код' });
+    const requests = mockChat([
+      {
+        type: 'tool_calls',
+        toolCalls: [{ id: 'r1', name: 'read_file', args: { path: 'src/App.tsx' } }],
+      },
+      { type: 'text', content: 'Готово: репозиторий создан, код отправлен.' },
+      { type: 'text', content: 'Готово: всё выложено.' },
+    ]);
+
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'выложи бота в репозиторий',
+      onChunk: () => {},
+      autonomous: true,
+      planSteps: [
+        {
+          id: 'step-1',
+          seq: 1,
+          total: 1,
+          title: 'Опубликовать бота',
+          instruction: 'Репозиторий и push в GitHub.',
+          type: 'read',
+          substeps: ['github_create_repo', 'github_push'],
+        },
+      ],
+    });
+
+    expect(requests).toHaveLength(3);
+    const reminder = requests[2].history.filter((message) => message.role === 'user').at(-1);
+    expect(reminder?.content).toContain('github_create_repo');
+    expect(reminder?.content).toContain('github_push');
+    expect(reminder?.content).toContain('не выполнил действие шага');
+    expect(result.incompleteStep).toBe(true);
+    expect(result.completedPlanSteps).toBeUndefined();
+    expect(result.text).toContain('github_push');
+  });
+
+  it('после настоящих github_create_repo и github_push шаг закрывается', async () => {
+    const { engine } = createEngine({ 'src/App.tsx': 'код' });
+    const modelReplies: unknown[] = [
+      {
+        type: 'tool_calls',
+        toolCalls: [
+          { id: 'g1', name: 'github_create_repo', args: { name: 'demo-bot' } },
+          { id: 'g2', name: 'github_push', args: { repo: 'me/demo-bot' } },
+        ],
+      },
+      { type: 'text', content: 'Репозиторий создан, код отправлен.' },
+    ];
+    const json = (payload: unknown) =>
+      new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        // Сеть GitHub — наша же: роуты отвечают JSON, как в браузере.
+        if (url.endsWith('/api/github/repos')) {
+          return json({
+            fullName: 'me/demo-bot',
+            url: 'https://github.com/me/demo-bot',
+            defaultBranch: 'main',
+            private: true,
+          });
+        }
+        if (url.endsWith('/api/github/push')) {
+          return json({
+            branch: 'main',
+            files: 1,
+            created: false,
+            commitUrl: 'https://github.com/me/demo-bot/commit/abc',
+          });
+        }
+
+        const next = modelReplies.shift();
+        if (!next) throw new Error('лишний запрос к модели');
+        return json(next);
+      }),
+    );
+
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'выложи бота в репозиторий',
+      onChunk: () => {},
+      autonomous: true,
+      planSteps: [
+        {
+          id: 'step-1',
+          seq: 1,
+          total: 1,
+          title: 'Опубликовать бота',
+          instruction: 'Репозиторий и push в GitHub.',
+          type: 'read',
+          substeps: ['github_create_repo', 'github_push'],
+        },
+      ],
+    });
+
+    expect(result.incompleteStep).toBeUndefined();
+    expect(result.completedPlanSteps).toEqual([
+      { id: 'step-1', result: 'Репозиторий создан, код отправлен.' },
+    ]);
+  });
+
+  it('не закрывает шаг, если названный create_file заменён разговором', async () => {
+    const { engine } = createEngine({ 'src/App.tsx': 'код' });
+    const requests = mockChat([
+      { type: 'text', content: 'Файл src/New.tsx создан.' },
+      { type: 'text', content: 'Готово, файл на месте.' },
+    ]);
+
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'создай New.tsx',
+      onChunk: () => {},
+      autonomous: true,
+      planSteps: [
+        {
+          id: 'step-1',
+          seq: 1,
+          total: 1,
+          title: 'Новый файл',
+          instruction: 'Создай src/New.tsx.',
+          type: 'read',
+          substeps: ['create_file src/New.tsx'],
+        },
+      ],
+    });
+
+    expect(requests).toHaveLength(2);
+    const reminder = requests[1].history.filter((message) => message.role === 'user').at(-1);
+    expect(reminder?.content).toContain('create_file');
+    expect(result.incompleteStep).toBe(true);
+  });
+});
+
+describe('обрыв SSE-потока', () => {
+  it('просит продолжить вместо закрытия шага', async () => {
+    const { engine } = createEngine({ 'src/App.tsx': 'код' });
+    const requests: ChatRequestBody[] = [];
+    let call = 0;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        requests.push(JSON.parse(String(init?.body)) as ChatRequestBody);
+        call += 1;
+
+        if (call === 1) {
+          // Поток оборвался: события `done` не пришло.
+          const body = ['event: message', 'data: {"text":"Начал делать"}', '', ''].join('\n');
+          return new Response(body, {
+            status: 200,
+            headers: { 'Content-Type': 'text/event-stream' },
+          });
+        }
+
+        return new Response(JSON.stringify({ type: 'text', content: 'Готово.' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }),
+    );
+
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'сделай',
+      onChunk: () => {},
+    });
+
+    expect(requests).toHaveLength(2);
+    const recovery = requests[1].history.filter((message) => message.role === 'user').at(-1);
+    expect(recovery?.content).toContain('Поток ответа оборвался');
+    expect(recovery?.content).toContain('Не пиши «готово»');
+    expect(result.text).toBe('Готово.');
+    expect(result.incompleteStep).toBeUndefined();
+  });
+
+  it('второй обрыв подряд — честная ошибка без закрытия шага', async () => {
+    const { engine } = createEngine({ 'src/App.tsx': 'код' });
+    const requests: ChatRequestBody[] = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        requests.push(JSON.parse(String(init?.body)) as ChatRequestBody);
+        const body = ['event: message', 'data: {"text":"Начал"}', '', ''].join('\n');
+        return new Response(body, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        });
+      }),
+    );
+
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'сделай',
+      onChunk: () => {},
+      autonomous: true,
+      planSteps: [
+        { id: 'step-1', seq: 1, total: 1, title: 'Сделать', instruction: 'Поправь App.' },
+      ],
+    });
+
+    expect(requests).toHaveLength(2);
+    expect(result.incompleteStep).toBe(true);
+    expect(result.completedPlanSteps).toBeUndefined();
+    expect(result.text).toContain('Поток ответа оборвался — шаг не выполнен');
   });
 });
 

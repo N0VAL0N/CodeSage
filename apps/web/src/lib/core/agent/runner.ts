@@ -37,10 +37,13 @@ import type { BudgetState } from './budget';
 import { requestAgent } from './request';
 import {
   MAX_ACTION_RETRIES,
+  MAX_STREAM_INTERRUPTS,
   MAX_TRUNCATION_RETRIES,
   OVER_THINK_NOTE,
   looksLikePlanOnly,
   reasoningExceedsLimit,
+  streamInterruptedError,
+  streamInterruptedRecoveryMessage,
   truncationRecoveryMessage,
 } from './action-guard';
 import {
@@ -61,13 +64,15 @@ import {
 import {
   buildActionReminder,
   buildFailureReminder,
+  buildMissingToolsReminder,
   buildReadOnlyReminder,
   formatSubsteps,
+  missingToolsErrorMessage,
   overviewStepLine,
-  requiresProductiveAction,
   stepMessage,
   type AgentPlanStepContext,
 } from './reminders';
+import { missingStepTools, stepNeedsProductiveWork } from './step-requirements';
 
 export type { AgentToolCall, AgentToolEvent } from './tool-events';
 export type { AgentPatchEvent, AppliedPatch } from './patches';
@@ -573,6 +578,23 @@ export async function runAgent({
       state.markAction();
     }
 
+    // «Готово» без выполненного действия шаг не закрывает: инструмент из
+    // микро-плана не вызван или последний вызов упал с ошибкой. Это последняя
+    // проверка перед закрытием шага — мимо неё отчёт «шаг выполнен» не пройдёт.
+    const closingStep =
+      autonomous && stepIndex < orderedSteps.length ? orderedSteps[stepIndex] : planStep;
+    const stillMissing = missingStepTools(closingStep, state.succeededTools, {
+      filePatched: state.mutationCount > 0,
+    });
+    if (stillMissing.length > 0) {
+      texts.push(missingToolsErrorMessage(stillMissing));
+      return { ...finalResult(), incompleteStep: true };
+    }
+    if (closingStep && state.lastToolFailed) {
+      texts.push('Ошибка: последний вызов инструмента завершился ошибкой — шаг не выполнен.');
+      return { ...finalResult(), incompleteStep: true };
+    }
+
     if (autonomous && stepIndex < orderedSteps.length) {
       const step = orderedSteps[stepIndex];
       if (step.id) {
@@ -721,6 +743,30 @@ export async function runAgent({
     }
     state.resetTruncation();
 
+    // Поток закрылся без финального события `done`: текст мог дойти не целиком,
+    // а вызовы инструментов — не дойти вовсе. Закрывать шаг по такому ответу
+    // нельзя: просим проверить сделанное и продолжить с того же места.
+    if (data.interrupted && !data.stopped && (data.toolCalls ?? []).length === 0) {
+      const attempt = state.recordStreamInterrupt();
+      notifyTool(
+        {
+          kind: 'tool',
+          name: 'stream_interrupted',
+          detail: `Поток ответа оборвался до конца (попытка ${attempt} из ${MAX_STREAM_INTERRUPTS + 1}).`,
+        },
+        onTool,
+        onChunk,
+      );
+
+      if (attempt > MAX_STREAM_INTERRUPTS) {
+        texts.push(streamInterruptedError());
+        return { ...finalResult(), incompleteStep: true };
+      }
+
+      messages.push({ role: 'user', content: streamInterruptedRecoveryMessage() });
+      continue;
+    }
+
     // Петля в стриме: не закрываем шаг и не сохраняем зацикленный ответ —
     // просим модель сделать конкретный шаг. Это recovery, а не «стоп навсегда».
     // Вызовы зацикленного раунда не исполняем: поток оборван детектором, а
@@ -752,9 +798,14 @@ export async function runAgent({
         autonomous && orderedSteps.length > 0
           ? orderedSteps[Math.min(stepIndex, orderedSteps.length - 1)]
           : planStep;
-      const enoughAction = requiresProductiveAction(currentStep)
-        ? state.hasProductiveAction
-        : state.hasAction;
+      // Шаг закрыт только когда названное в нём действие реально выполнено:
+      // «готово» без github_push или create_file — это не выполненный шаг.
+      const missingTools = missingStepTools(currentStep, state.succeededTools, {
+        filePatched: state.mutationCount > 0,
+      });
+      const enoughAction =
+        (stepNeedsProductiveWork(currentStep) ? state.hasProductiveAction : state.hasAction) &&
+        missingTools.length === 0;
       const readOnlyOnly = state.hasAction && !enoughAction;
       const parsed = parseAIResponse(content);
       const hasPatch = parsed.patches.length > 0;
@@ -804,11 +855,13 @@ export async function runAgent({
           texts.push(
             failureNeedsAction
               ? 'Ошибка: последний вызов инструмента завершился ошибкой — шаг не выполнен. Исправь ошибку и повтори действие.'
-              : overthought
-                ? `${OVER_THINK_NOTE}: рассуждение превысило лимит, инструмент для шага не вызван.`
-                : readOnlyOnly
-                  ? `${OVER_THINK_NOTE}: файлы прочитаны, но правок нет — шаг не выполнен.`
-                  : `${OVER_THINK_NOTE}: не удалось перейти к действию — модель описала план текстом, но не вызвала инструменты. Повторите запрос.`,
+              : missingTools.length > 0
+                ? missingToolsErrorMessage(missingTools)
+                : overthought
+                  ? `${OVER_THINK_NOTE}: рассуждение превысило лимит, инструмент для шага не вызван.`
+                  : readOnlyOnly
+                    ? `${OVER_THINK_NOTE}: файлы прочитаны, но правок нет — шаг не выполнен.`
+                    : `${OVER_THINK_NOTE}: не удалось перейти к действию — модель описала план текстом, но не вызвала инструменты. Повторите запрос.`,
           );
           return { ...finalResult(), incompleteStep: true };
         }
@@ -825,9 +878,11 @@ export async function runAgent({
           role: 'user',
           content: failureNeedsAction
             ? buildFailureReminder(currentStep)
-            : readOnlyOnly && !overthought
-              ? buildReadOnlyReminder(currentStep)
-              : buildActionReminder(currentStep, overthought),
+            : missingTools.length > 0
+              ? buildMissingToolsReminder(currentStep, missingTools)
+              : readOnlyOnly && !overthought
+                ? buildReadOnlyReminder(currentStep)
+                : buildActionReminder(currentStep, overthought),
         });
         continue;
       }

@@ -34,6 +34,26 @@ export function truncationRecoveryMessage(): string {
   return `Твой ответ оборвался по лимиту вывода. Твой вызов слишком большой. Разбей на части: create_file — первая часть до ${MAX_FILE_CHUNK_CHARS} символов, затем append_file — остальные части по порядку (или SEARCH/REPLACE-патчи для существующего файла). Не повторяй тот же большой вызов целиком.`;
 }
 
+/**
+ * Сколько раз обрыв SSE-потока просит продолжить, прежде чем шаг станет честно
+ * неполным. Один повтор даёт модели договорить; второй обрыв — это уже не
+ * «шаг выполнен», а сбой связи.
+ */
+export const MAX_STREAM_INTERRUPTS = 1;
+
+/**
+ * Поток ответа закрылся без финального события: часть текста и вызовов могла не
+ * дойти. Модель обязана проверить сделанное и продолжить, а не писать «готово».
+ */
+export function streamInterruptedRecoveryMessage(): string {
+  return 'Поток ответа оборвался до конца, часть действий могла не дойти до исполнения. Проверь, что уже сделано (read_file, git_status), и продолжи с того же места: вызови недостающий инструмент. Не пиши «готово», пока действие не выполнено.';
+}
+
+/** Честная ошибка после повторного обрыва потока. */
+export function streamInterruptedError(): string {
+  return 'Поток ответа оборвался — шаг не выполнен. Повторите запрос.';
+}
+
 export function reasoningExceedsLimit(reasoning: string | null | undefined): boolean {
   if (!reasoning) return false;
   if (reasoning.length > MAX_REASONING_CHARS) return true;
