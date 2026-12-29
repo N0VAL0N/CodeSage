@@ -9,6 +9,7 @@ import { HistoryPanel } from "@/components/project/HistoryPanel";
 import { MentorChat } from "@/components/project/MentorChat";
 import { PlanCanvas } from "@/components/project/PlanCanvas";
 import { PlanPanel } from "@/components/project/PlanPanel";
+import { SessionBanners } from "@/components/project/SessionBanners";
 import { SkeletonPanel } from "@/components/project/SkeletonPanel";
 import { UsageMeter } from "@/components/project/UsageMeter";
 import { BudgetMeter } from "@/components/project/BudgetMeter";
@@ -25,6 +26,7 @@ import { MinimalWorkspace } from "@/components/workspace/MinimalWorkspace";
 import { WorkspaceMenuBar } from "@/components/workspace/WorkspaceMenuBar";
 import { useAgentChat } from "@/hooks/use-agent-chat";
 import { useAssignmentMonitor } from "@/hooks/use-assignment-monitor";
+import { useAssignmentSubmission } from "@/hooks/use-assignment-submission";
 import { useIdeEngine, type BootstrapResult } from "@/hooks/use-ide-engine";
 import { useBrowserAgent } from "@/hooks/use-browser-agent";
 import { useMentorChat } from "@/hooks/use-mentor-chat";
@@ -35,7 +37,6 @@ import {
   saveContour,
   subscribeContour,
 } from "@/lib/client/agent-session";
-import { getAgentReportSnapshot } from "@/lib/client/agent-report";
 import { defaultChatTab, type ChatTab } from "@/lib/client/chat-tab";
 import { buildCommands, type Command } from "@/lib/client/commands";
 import { closeEditorTab, openEditorTab } from "@/lib/client/editor-tabs";
@@ -66,11 +67,7 @@ import {
   getServerProjectSource,
   subscribeProjectSource,
 } from "@/lib/client/project-source";
-import {
-  clearProjectSession,
-  saveProjectSession,
-  type ProjectSession,
-} from "@/lib/client/session-storage";
+import { clearProjectSession, type ProjectSession } from "@/lib/client/session-storage";
 import { resetLayout } from "@/lib/client/workspace-layout";
 import {
   getServerWorkspaceModeSnapshot,
@@ -78,7 +75,6 @@ import {
   saveWorkspaceMode,
   subscribeWorkspaceMode,
 } from "@/lib/client/workspace-mode";
-import type { HiddenTestResult } from "@/lib/classes/test-results";
 import { planProgressOf } from "@/lib/core/agent/planner";
 import { CONTOURS, isTutorOnlyContext, type ContourId } from "@/lib/core/profiles";
 import type { PlanStep } from "@/lib/core/types";
@@ -140,20 +136,8 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
   const [planOpen, setPlanOpen] = useState(false);
   // Запрос агенту показать предпросмотр: в минимализме открывает правую вкладку.
   const [previewRequest, setPreviewRequest] = useState(0);
-  // Принятая работа без права пересдачи блокирует кнопку до перезагрузки.
-  const [submitLocked, setSubmitLocked] = useState(false);
-  // Сдача задания: одна кнопка, но с честным статусом (ошибка/готово).
-  const [submitState, setSubmitState] = useState<{
-    busy: boolean;
-    message: string | null;
-    error: boolean;
-    tests: HiddenTestResult[];
-  }>({
-    busy: false,
-    message: null,
-    error: false,
-    tests: [],
-  });
+  // Сдача задания: снимок файлов и отчёт наставника живут в своём хуке.
+  const submission = useAssignmentSubmission({ session, ide, monitor: assignmentMonitor });
 
   // Контур — внешний стор: сохранённый выбор появляется после гидратации сам,
   // setState в эффекте здесь не нужен и запрещён правилами линтера.
@@ -417,84 +401,7 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
     void ide.exportZip(session.name);
   }, [ide, session.name]);
 
-  const submissionLocked = submitLocked || assignment?.locked === true;
-
-  // Сдача — снимок текущих файлов песочницы плюс отчёт: в режиме задания
-  // агента нет, поэтому в отчёт идёт работа наставника (его диалог, токены и
-  // уровень подсказки). Тесты исполняет сервер, клиент их не видит.
-  const handleSubmit = useCallback(async () => {
-    if (!assignment) return;
-
-    setSubmitState({ busy: true, message: null, error: false, tests: [] });
-
-    try {
-      const files = await Promise.all(
-        ide.files.map(async (path) => ({ path, content: await ide.readFile(path) })),
-      );
-      const report = getAgentReportSnapshot(session.sessionId);
-      const payload = {
-        plan: getWorkPlanSnapshot(session.sessionId),
-        requests: report.requests,
-        events: report.events,
-        usage: report.usage,
-        mentor: report.mentor,
-        antiCheat: assignmentMonitor.getSummary(),
-      };
-
-      const response = await fetch(`/api/assignments/${assignment.id}/submission`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ files, report: payload }),
-      });
-      const data = (await response.json()) as {
-        error?: string;
-        code?: string;
-        passed?: boolean;
-        status?: string;
-        tests?: HiddenTestResult[];
-      };
-
-      if (!response.ok) {
-        if (data.code === "locked") setSubmitLocked(true);
-        setSubmitState({
-          busy: false,
-          message: data.error ?? "Не удалось сдать работу: попробуйте ещё раз.",
-          error: true,
-          tests: Array.isArray(data.tests) ? data.tests : [],
-        });
-        return;
-      }
-
-      const tests = Array.isArray(data.tests) ? data.tests : [];
-      const passed = tests.filter((test) => test.status === "passed").length;
-      const locked = assignment.allowMultipleSubmissions === false;
-      if (locked) {
-        setSubmitLocked(true);
-        // Перезагрузка не должна снова включать кнопку: сервер всё равно
-        // ответит 409, но честнее показать блокировку сразу.
-        saveProjectSession({ ...session, assignment: { ...assignment, locked: true } });
-      }
-
-      setSubmitState({
-        busy: false,
-        message:
-          tests.length > 0
-            ? `Работа сдана: ${filesLabel(files.length)}, скрытые тесты ${passed}/${tests.length}.` +
-              (locked ? " Повторная сдача запрещена преподавателем." : "")
-            : `Работа сдана: ${filesLabel(files.length)}.` +
-              (locked ? " Повторная сдача запрещена преподавателем." : " Повторная сдача перезапишет решение."),
-        error: false,
-        tests,
-      });
-    } catch {
-      setSubmitState({
-        busy: false,
-        message: "Сеть недоступна: проверьте соединение.",
-        error: true,
-        tests: [],
-      });
-    }
-  }, [assignment, assignmentMonitor, ide, session]);
+  const { submitState, submissionLocked, submit: handleSubmit } = submission;
 
   const handleBuild = useCallback(() => {
     setCenterTab("preview");
@@ -641,63 +548,14 @@ export function ProjectSessionView({ session }: { session: ProjectSession }) {
 
   // Общие для обоих режимов баннеры: задание, результаты тестов и истёкшая сессия.
   const sessionBanners = (
-    <>
-      {assignment ? (
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/60 bg-muted/40 px-3 py-2">
-          <p className="min-w-0 text-xs leading-5">
-            Задание: <span className="font-medium">{assignment.title}</span> · {assignment.className} ·{" "}
-            {assignment.allowCreateFiles ? "новые файлы разрешены" : "только существующие файлы"}
-            {submissionLocked ? " · работа принята, пересдача запрещена" : ""}
-          </p>
-          <div className="flex min-w-0 items-center gap-3">
-            {submitState.message ? (
-              <span
-                role="status"
-                className={cn(
-                  "min-w-0 truncate text-[11px]",
-                  submitState.error ? "text-destructive" : "text-muted-foreground",
-                )}
-              >
-                {submitState.message}
-              </span>
-            ) : null}
-            <Button
-              size="sm"
-              onClick={() => void handleSubmit()}
-              disabled={submitState.busy || ide.files.length === 0 || submissionLocked}
-            >
-              {submissionLocked ? "Сдано" : submitState.busy ? "Сдаю…" : "Сдать задание"}
-            </Button>
-          </div>
-        </div>
-      ) : null}
-
-      {submitState.tests.length > 0 ? (
-        <ul className="mt-2 space-y-1 rounded-xl border border-border/60 px-3 py-2 text-[11px] leading-5">
-          {submitState.tests.map((test) => (
-            <li key={test.name} className="flex flex-wrap gap-2">
-              <span
-                className={cn(
-                  "font-medium",
-                  test.status === "passed" ? "text-foreground" : "text-destructive",
-                )}
-              >
-                {test.status === "passed" ? "✓" : "✕"} {test.name}
-              </span>
-              {test.message ? <span className="text-muted-foreground">{test.message}</span> : null}
-            </li>
-          ))}
-        </ul>
-      ) : null}
-
-      {expired ? (
-        <div className="mt-4 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm leading-6 text-destructive">
-          Сессия не найдена: сервер не смог восстановить проект из локального снапшота (его нет
-          в localStorage этого браузера). Загрузи проект заново — скелет соберётся из тех же
-          файлов.
-        </div>
-      ) : null}
-    </>
+    <SessionBanners
+      assignment={assignment}
+      submissionLocked={submissionLocked}
+      submitState={submitState}
+      canSubmit={ide.files.length > 0}
+      onSubmit={() => void handleSubmit()}
+      expired={expired}
+    />
   );
 
   return (
