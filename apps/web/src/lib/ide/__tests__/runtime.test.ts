@@ -27,6 +27,23 @@ describe('createPreviewHtml', () => {
     expect(html).toMatch(/body \{\}<\\+\/style><script>alert\(1\)<\/script>/);
     expect(html).not.toContain('body {}</style><script>');
   });
+
+  it('подсказывает браузеру CDN React, только если бандл на него ссылается', () => {
+    const withReact = createPreviewHtml(
+      'import { jsx } from "https://esm.sh/react@18.3.1/jsx-runtime";\nimport { createRoot } from "https://esm.sh/react-dom@18.3.1/client";',
+    );
+    expect(withReact).toContain('<link rel="preconnect" href="https://esm.sh" crossorigin />');
+    expect(withReact).toContain(
+      '<link rel="modulepreload" href="https://esm.sh/react@18.3.1" crossorigin />',
+    );
+    expect(withReact).toContain(
+      '<link rel="modulepreload" href="https://esm.sh/react-dom@18.3.1/client" crossorigin />',
+    );
+
+    const plain = createPreviewHtml('console.log(1);');
+    expect(plain).not.toContain('preconnect');
+    expect(plain).not.toContain('modulepreload');
+  });
 });
 
 describe('HTML/CSS/Python preview', () => {

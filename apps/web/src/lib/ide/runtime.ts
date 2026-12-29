@@ -11,6 +11,7 @@
  * `postMessage` родительского окна и сам по себе ничего не делает.
  */
 import { PREVIEW_BRIDGE_SCRIPT } from './browser/preview-script';
+import { PREVIEW_CDN, previewCdnUrl } from './preview-cdn';
 
 const PREVIEW_STYLES = `
       body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
@@ -86,16 +87,42 @@ function injectPreviewRuntime(html: string): string {
   return `${withHead}\n${scripts}`;
 }
 
+/**
+ * Подсказки браузеру о внешних модулях: соединение с CDN и предзагрузка React.
+ *
+ * Бандл импортирует React нативным ESM-импортом, и без подсказок браузер узнаёт
+ * об этом только после разбора модуля — соединение и загрузка идут уже после
+ * запуска предпросмотра. `preconnect` + `modulepreload` переносят эту работу на
+ * фазу разбора HTML. Ссылки добавляются только когда бандл действительно
+ * ссылается на CDN: обычный JS в них не нуждается.
+ */
+function previewCdnHints(compiledCode: string): string {
+  if (!compiledCode.includes(PREVIEW_CDN)) return '';
+
+  const hints = [`    <link rel="preconnect" href="${PREVIEW_CDN}" crossorigin />`];
+  const react = previewCdnUrl('react');
+  const reactDomClient = previewCdnUrl('react-dom', 'client');
+  if (compiledCode.includes(react)) {
+    hints.push(`    <link rel="modulepreload" href="${react}" crossorigin />`);
+  }
+  if (compiledCode.includes(reactDomClient)) {
+    hints.push(`    <link rel="modulepreload" href="${reactDomClient}" crossorigin />`);
+  }
+
+  return `\n${hints.join('\n')}`;
+}
+
 export function createPreviewHtml(compiledCode: string, css = ''): string {
   const styleBlock = css.trim().length > 0
     ? `\n    <style data-vfs>${escapeStyleText(css)}</style>`
     : '';
+  const cdnHints = previewCdnHints(compiledCode);
 
   return `<!DOCTYPE html>
 <html lang="ru">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />${cdnHints}
     <style>${PREVIEW_STYLES}
     </style>${styleBlock}
   </head>

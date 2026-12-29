@@ -3,6 +3,7 @@
 import * as esbuild from 'esbuild-wasm/lib/browser.js';
 
 import type { BuildResult } from './build-result';
+import { previewCdnUrl } from './preview-cdn';
 import { loaderFor, resolveVfsRequest, type VfsFileReader } from './resolve';
 
 let isInitialized = false;
@@ -103,21 +104,22 @@ export async function buildProject(
           name: 'vfs-resolver',
           setup(build) {
             // 1. React и react-dom не бандлим: помечаем внешними и отдаём esm.sh,
-            // iframe подтянет их нативным ESM-импортом.
+            // iframe подтянет их нативным ESM-импортом. Версия закреплена
+            // (`previewCdnUrl`): без редиректа браузер кэширует модули сам.
             build.onResolve({ filter: /^react$/ }, () => ({
-              path: 'https://esm.sh/react@18',
+              path: previewCdnUrl('react'),
               external: true,
             }));
             build.onResolve({ filter: /^react\/jsx-runtime$/ }, () => ({
-              path: 'https://esm.sh/react@18/jsx-runtime',
+              path: previewCdnUrl('react', 'jsx-runtime'),
               external: true,
             }));
             build.onResolve({ filter: /^react\/jsx-dev-runtime$/ }, () => ({
-              path: 'https://esm.sh/react@18/jsx-dev-runtime',
+              path: previewCdnUrl('react', 'jsx-dev-runtime'),
               external: true,
             }));
             build.onResolve({ filter: /^react-dom\/client$/ }, () => ({
-              path: 'https://esm.sh/react-dom@18/client',
+              path: previewCdnUrl('react-dom', 'client'),
               external: true,
             }));
             build.onResolve({ filter: /^https?:\/\// }, (args) => ({

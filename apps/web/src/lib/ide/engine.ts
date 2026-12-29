@@ -7,6 +7,7 @@ import {
   createStylePreviewHtml,
 } from './runtime';
 import { detectPreviewEntry, previewUnavailableMessage } from './preview-entry';
+import { PreviewCache, previewCacheKey } from './preview-cache';
 import {
   buildCallGraph,
   buildDependencyGraph,
@@ -62,6 +63,11 @@ export class CodeSageEngine {
   private previewOpener: (() => Promise<boolean>) | null = null;
   /** Последний собранный HTML: UI показывает его без повторной сборки. */
   private lastPreviewHtml: string | null = null;
+  /**
+   * Кэш предпросмотра по отпечатку файлов: пока исходники не менялись, сборка
+   * не запускается заново — ни агентом, ни кнопкой «пересобрать».
+   */
+  private previewCache = new PreviewCache();
 
   constructor(onStatusChange: (status: IdeStatus) => void) {
     this.onStatusChange = onStatusChange;
@@ -166,45 +172,55 @@ export class CodeSageEngine {
         throw new Error(previewUnavailableMessage(entry));
       }
 
-      const contents = () =>
-        Object.fromEntries(files.map((path) => [path, this.readFileSync(path) ?? '']));
+      // Файлы читаются один раз: из них же считается отпечаток для кэша.
+      const all = files.map((path) => ({ path, content: this.readFileSync(path) ?? '' }));
+      // В сборку идут только исходники, которые esbuild умеет читать: README и
+      // `.github` не должны сбрасывать кэш бандла. Остальным видам предпросмотра
+      // нужны все файлы (HTML инлайнит локальные ассеты).
+      const sources: WasmSourceFile[] =
+        entry.kind === 'bundle' ? bundleSources(all) : all;
+      const cacheKey = previewCacheKey({
+        kind: entry.kind,
+        entry: entry.path,
+        files: entry.kind === 'bundle' ? sources : all,
+      });
 
-      if (entry.kind === 'html') {
-        const html = contents();
-        const page = createHtmlPreviewHtml(entry.path, html[entry.path] ?? '', html);
-        this.updateStatus({ isRunning: true });
-        this.lastPreviewHtml = page;
-        return page;
+      const cached = this.previewCache.get(cacheKey);
+      if (cached) {
+        this.updateStatus({ isRunning: true, error: null });
+        this.lastPreviewHtml = cached;
+        return cached;
       }
 
-      if (entry.kind === 'style') {
-        const page = createStylePreviewHtml(this.readFileSync(entry.path) ?? '');
-        this.updateStatus({ isRunning: true });
-        this.lastPreviewHtml = page;
-        return page;
-      }
-
-      if (entry.kind === 'python') {
-        const page = createPythonPreviewHtml(this.readFileSync(entry.path) ?? '', entry.path);
-        this.updateStatus({ isRunning: true });
-        this.lastPreviewHtml = page;
-        return page;
-      }
-
-      // В воркер уходят только исходники, которые esbuild умеет читать: memfs
-      // и `.git` остаются в главном потоке.
-      const sources: WasmSourceFile[] = bundleSources(
-        files.map((path) => ({ path, content: this.readFileSync(path) ?? '' })),
-      );
-      const compiled = await this.compile(sources, entry.path);
-      const html = createPreviewHtml(compiled.js, compiled.css);
-      this.updateStatus({ isRunning: true });
-      this.lastPreviewHtml = html;
-      return html;
+      const page = await this.buildPreview(entry, all, sources);
+      this.previewCache.set(cacheKey, page);
+      this.updateStatus({ isRunning: true, error: null });
+      this.lastPreviewHtml = page;
+      return page;
     } catch (error: unknown) {
       this.updateStatus({ error: toMessage(error) });
       return null;
     }
+  }
+
+  /** Сборка конкретного вида предпросмотра: HTML, CSS, Python или бандл esbuild. */
+  private async buildPreview(
+    entry: NonNullable<ReturnType<typeof detectPreviewEntry>>,
+    all: readonly WasmSourceFile[],
+    sources: readonly WasmSourceFile[],
+  ): Promise<string> {
+    if (entry.kind === 'html') {
+      const html = Object.fromEntries(all.map((file) => [file.path, file.content]));
+      return createHtmlPreviewHtml(entry.path, html[entry.path] ?? '', html);
+    }
+
+    const entryContent = all.find((file) => file.path === entry.path)?.content ?? '';
+
+    if (entry.kind === 'style') return createStylePreviewHtml(entryContent);
+    if (entry.kind === 'python') return createPythonPreviewHtml(entryContent, entry.path);
+
+    const compiled = await this.compile([...sources], entry.path);
+    return createPreviewHtml(compiled.js, compiled.css);
   }
 
   /**
