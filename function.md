@@ -606,7 +606,7 @@ license_keys (key_code, kind, plan, seats, months, is_used, used_by_user_id) —
 
 ## 15. Тесты и гейт
 
-- Vitest: **108 файлов / 865 тестов** (`pnpm test` из корня или `cd apps/web && npm test`).
+- Vitest: **109 файлов / 894 теста** (`pnpm test` из корня или `cd apps/web && npm test`).
   Покрыты чистые слои: агент (runner, tool-runner, patches, action-guard, loop-guard, history,
   tool-args, tool-call-stream, project-rules), план и прогресс, форматы и парсер, маскер, диффы,
   IDE (compiler, graph, symbols, browser plan/run/snapshot, persistence, git-engine, zip/folder),

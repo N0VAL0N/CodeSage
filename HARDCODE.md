@@ -17,6 +17,7 @@
 | `apps/web/src/lib/core/agent/history.ts` | compact trigger 40 сообщений, keep recent 12, stub 40 символов; ContextPolicy `window = 48`, `maxChars = 8 000`, `reasoning_content ≤ 12 000` | константы модуля | Auto Compact, обрезка окна и reasoning в истории |
 | `apps/web/src/lib/core/agent/tool-args.ts` | `MIN_FILE_CONTENT_CHARS = 10`, `MAX_FILE_CHUNK_CHARS = 10 000` | константа модуля | заглушка отклоняется всегда; лимит 10 000 символов — только у `append_file` и `create_file` с `overwrite: true`; новый файл пишется одним `create_file` любого размера |
 | `apps/web/src/lib/ide/file-page.ts` | `FILE_PAGE_CHARS = 6 000` (меньше `maxChars = 8 000` у ContextPolicy, чтобы подпись не срезалась) | константа модуля | страница `read_file`/`cat`: «показано M из N; остальное — read_file с offset: …»; тот же срез в промпте модели |
+| `apps/web/src/lib/ide/file-outline.ts` | `OUTLINE_MAX_ENTRIES = 60`, `OUTLINE_MAX_CHARS = 2 000`, строка > 200 символов в оглавление не идёт | константы модуля | оглавление `read_file(outline: true)` и блоки `symbol` |
 | `apps/web/src/lib/core/agent/project-rules.ts` | `MAX_RULE_FILE_CHARS = 6 000`, `MAX_RULES_TOTAL_CHARS = 12 000`; файлы `AGENTS.md`, `HARDCODE.md`, `.codesage/rules.md` (только корень воркспейса) | константы модуля | размер блока «ПРАВИЛА ПРОЕКТА» в динамическом контексте (третье system-сообщение) |
 | `apps/web/src/lib/core/agent/loop-guard.ts` | suffix 80/100 символов, semantic 3 повтора (абзац ≥ 40), stagnation 4 хода / 0.85, проверка стрима каждые 50 символов, чтений файла ≤ 20, recovery ≤ 2 | константы модуля | детекторы петель и защита от бесконечных повторов |
 | `apps/web/src/lib/core/llm/client.ts` | `DEFAULT_AGENT_MAX_TOKENS = 8 000` | env `AGENT_MAX_TOKENS` | лимит вывода одного раунда агента; `finish_reason: length` считается обрывом, а не валидным tool_call |
@@ -58,7 +59,7 @@
 | `apps/web/src/lib/ide/persistence.ts` | `MAX_SNAPSHOT_CHARS = 1_500_000`, `MAX_FILE_CHARS = 400_000`; файлы проекта — `codesage:project:<id>` | снимок в localStorage |
 | `apps/web/src/hooks/use-ide-engine.ts` | `AUTO_PERSIST_DELAY_MS = 700` | дебаунс автосохранения файлов проекта |
 | `apps/web/src/lib/client/chat-storage.ts` | `MAX_STORED_CHAT_ITEMS = 100` | локальная история чата |
-| `apps/web/src/lib/ide/tools/search.ts` | 8 файлов, 4 строки/файл, 2 000 символов ответа | `search_code` |
+| `apps/web/src/lib/ide/tools/search.ts` | 8 файлов, 4 строки/файл, 2 000 символов ответа; `SEARCH_CONTEXT_LINES = 3` — строк вокруг совпадения для `context` | `search_code` |
 | `apps/web/src/lib/ide/index/symbols.ts` | `SYMBOL_FILES_LIMIT = 400`, `SYMBOL_RESULT_LIMIT = 20`, `SYMBOL_MAX_CHARS = 2_000` | индекс символов |
 | `apps/web/src/lib/ide/graph.ts` | `GRAPH_MAX_FILES = 80`, `GRAPH_MAX_EDGES = 240` | граф импортов/вызовов |
 | `apps/web/src/lib/client/project-files.ts` | 600 файлов, 160 КБ/файл, 4 МБ всего | импорт проекта (тесты и `.d.ts` тоже остаются в песочнице) |

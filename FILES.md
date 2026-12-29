@@ -370,11 +370,12 @@
 |---|---|
 | `core/agent/runner.ts` | `runAgent`: цикл раундов, батчи инструментов, патчи, шаги общего плана, `MAX_GRAPH_CONTEXT_CHARS` |
 | `core/agent/request.ts` | `requestAgent`: один POST `/api/agent/chat` со `stream: true`, чтение SSE до `done`, итог + `usage` |
-| `core/agent/tool-runner.ts` | guard'ы батча: `readPaths` (ключ `путь#offset`), `catPaths`, preview/snapshot без правок, `MAX_RUN_COMMITS`, `forgetFileReads`, `forgetCatPath` |
+| `core/agent/tool-runner.ts` | guard'ы батча: `readPaths` (ключ `readKey(path, readPageKey)`), `catPaths`, preview/snapshot без правок, `MAX_RUN_COMMITS`, `forgetFileReads`, `forgetCatPath` |
 | `core/agent/tool-args.ts` | разбор аргументов вызова: только полный JSON-объект, `MIN_FILE_CONTENT_CHARS`, `MAX_FILE_CHUNK_CHARS` (только `overwrite`/`append`), `oversizedFileMessage` |
 | `core/agent/tool-call-stream.ts` | `ToolCallAccumulator`: дельты tool_calls без парсинга, `finalize()` после `finish_reason` |
 | `core/agent/tool-events.ts` | `notifyTool` — проброс tool-событий наружу |
-| `core/agent/history.ts` | `ContextPolicy` (`trimMessage`, «обрезано: показано M из N»), `dedupeFileReads`, `needsThinkingFallback`, `MAX_MESSAGE_REASONING_CHARS` |
+| `core/agent/history.ts` | `ContextPolicy` (`trimMessage`, «обрезано: показано M из N»), `dedupeFileReads`, `needsThinkingFallback`, `appendHistoryTurn` (память хода с результатами инструментов), `MAX_MESSAGE_REASONING_CHARS` |
+| `core/agent/plan-events.ts` | `PLAN_STEP_DONE_EVENT`: событие «шаг общего плана выполнен» для живого канваса |
 | `core/agent/memory.ts` | `compressHistory` — сжатие истории диалога (`COMPACT_TRIGGER`) |
 | `core/agent/account-memory.ts` | долговременные факты аккаунта в KV (`ACCOUNT_MEMORY_PREFIX`, лимиты, формат блока) |
 | `core/agent/project-rules.ts` | правила проекта: `PROJECT_RULE_FILES`, `sanitizeProjectRules`, `injectProjectRules` (третье system-сообщение) |
@@ -451,7 +452,8 @@
 | `lib/ide/graph.ts` | граф импортов и вызовов, impact-анализ, `GRAPH_MAX_FILES/EDGES` |
 | `lib/ide/index/symbols.ts` | индекс символов по содержимому файла (`findSymbols`, кэш, `SYMBOL_FILES_LIMIT`) |
 | `lib/ide/shell.ts` | мини-терминал поверх VFS: `SHELL_COMMANDS`, `SHELL_CAPABILITIES`, `COMMAND_HINTS`, `catTarget`, `unsupportedShellSyntax` |
-| `lib/ide/file-page.ts` | страница файла (`FILE_PAGE_CHARS = 6 000`): `takeFilePage`, `filePageNote`, `isWholeFile`, `countTextLines` |
+| `lib/ide/file-page.ts` | страница файла (`FILE_PAGE_CHARS = 6 000`): `takeFilePage`, `filePageNote`, `isWholeFile`, `countTextLines`; чтение по строкам `takeLineRange`/`lineRangeNote`; ключи `readPageKey` (`offset`/`L10-40`/`outline`/`symbol:x`) и `readKey` |
+| `lib/ide/file-outline.ts` | оглавление файла без tree-sitter: `outlineFile`, `formatFileOutline`, `readSymbolFragment`, `symbolBlockEnd`, `OUTLINE_MAX_ENTRIES`/`OUTLINE_MAX_CHARS` |
 | `lib/ide/types.ts` | типы песочницы: файлы, результаты сборки, ошибки, события |
 | `lib/ide/zip-export.ts` | ZIP-выгрузка проекта (`fflate`), без `.env`/`.git`/`node_modules` |
 
