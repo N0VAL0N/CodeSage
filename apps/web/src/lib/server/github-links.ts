@@ -111,6 +111,17 @@ export async function saveGithubLink(userId: string, value: GithubLinkValue): Pr
   return row ? toLink(row) : { ...value, updatedAt: now.toISOString() };
 }
 
+/** Привязка конкретного проекта: одна привязка на проект, иначе `null`. */
+export async function findGithubLink(userId: string, sessionId: string): Promise<GithubLink | null> {
+  const [row] = await getDb()
+    .select()
+    .from(githubLinks)
+    .where(and(eq(githubLinks.userId, userId), eq(githubLinks.sessionId, sessionId)))
+    .limit(1);
+
+  return row ? toLink(row) : null;
+}
+
 /** Отвязывает проект от репозитория (сам репозиторий и файлы не трогает). */
 export async function deleteGithubLink(userId: string, sessionId: string): Promise<void> {
   await getDb()

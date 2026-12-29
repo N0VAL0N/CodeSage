@@ -20,6 +20,9 @@ import {
 } from '@/lib/core/agent/history';
 import { parseToolArguments } from '@/lib/core/agent/tool-args';
 import { injectProjectRules, sanitizeProjectRules } from '@/lib/core/agent/project-rules';
+import { injectGithubContext, type GithubContextInfo } from '@/lib/core/agent/github-context';
+import { findGithubLink } from '@/lib/server/github-links';
+import { getGithubStatus } from '@/lib/server/github';
 import { isFinalToolCallFinish } from '@/lib/core/agent/tool-call-stream';
 import { safeCheckRateLimit, getClientKey, isSameOrigin } from '@/lib/server/rate-limit';
 import { getSessionUser, GUEST_PLAN } from '@/lib/server/auth';
@@ -148,6 +151,40 @@ async function persistTurn(
     await syncTurnHistory(sessionId, [...request, ...produced]);
   } catch (error: unknown) {
     console.warn('[Agent] Не удалось сохранить историю в KV:', error);
+  }
+}
+
+/**
+ * GitHub в динамической части контекста: логин из KV и привязка проекта из
+ * `github_links`. Без подключения блок не добавляется, а ошибка KV/БД не должна
+ * ломать ответ — агент просто работает как раньше.
+ */
+async function loadGithubContext(
+  user: { id: string } | null,
+  sessionId: string | null,
+): Promise<GithubContextInfo> {
+  if (!user) return { login: null };
+
+  try {
+    const status = await getGithubStatus(user.id);
+    if (!status.connected || !status.login) return { login: null };
+
+    let repo: string | null = null;
+    let branch: string | null = null;
+    if (sessionId) {
+      try {
+        const link = await findGithubLink(user.id, sessionId);
+        repo = link?.repo ?? null;
+        branch = link?.branch ?? null;
+      } catch (error: unknown) {
+        console.warn('[Agent] Не удалось прочитать привязку GitHub:', error);
+      }
+    }
+
+    return { login: status.login, repo, branch };
+  } catch (error: unknown) {
+    console.warn('[Agent] Не удалось прочитать подключение GitHub:', error);
+    return { login: null };
   }
 }
 
@@ -350,6 +387,10 @@ export async function POST(req: Request) {
     // Правила проекта — динамическая часть: третье system-сообщение после
     // инструкции контура. Кэш-префикс (сообщение №1) остаётся нетронутым.
     const withRules = injectProjectRules(messages, sanitizeProjectRules(body.projectRules));
+    // GitHub — тоже динамика: логин из KV и привязка проекта из `github_links`.
+    // Агент знает свой `@login` с первого раунда и не спрашивает owner у
+    // пользователя (раньше придумывал чужой owner и получал 404).
+    const withGithub = injectGithubContext(withRules, await loadGithubContext(user, sessionId));
     const tools = filterTools(ideTools, profile);
     // Старая история без reasoning_content в thinking-режиме может дать 400:
     // на этот раунд честно выключаем thinking, а не роняем диалог.
@@ -378,7 +419,7 @@ export async function POST(req: Request) {
 
           try {
             const result = await askAgentStream(
-              withRules as OpenAI.Chat.ChatCompletionMessageParam[],
+              withGithub as OpenAI.Chat.ChatCompletionMessageParam[],
               tools,
               {
                 final: isFinal,
@@ -508,7 +549,7 @@ export async function POST(req: Request) {
 
     const response = await getDeepSeek().chat.completions.create({
       model: 'deepseek-flash',
-      messages: withRules as OpenAI.Chat.ChatCompletionMessageParam[],
+      messages: withGithub as OpenAI.Chat.ChatCompletionMessageParam[],
       tools,
       tool_choice: isFinal ? 'none' : 'auto',
       temperature: 0.1,
