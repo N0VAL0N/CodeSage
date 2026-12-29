@@ -54,6 +54,7 @@ import {
   type LoopKind,
 } from './loop-guard';
 import { StepState } from './step-state';
+import { PLAN_STEP_DONE_EVENT } from './plan-events';
 import { executeToolBatch, forgetCatPath, forgetFileReads, loopErrorText } from './tool-runner';
 import { buildFollowUpSuggestions, type FollowUpSuggestion } from './suggestions';
 import {
@@ -592,7 +593,21 @@ export async function runAgent({
 
     if (autonomous && stepIndex < orderedSteps.length) {
       const step = orderedSteps[stepIndex];
-      if (step.id) completedPlanSteps.push({ id: step.id, result: outcome.text || null });
+      if (step.id) {
+        completedPlanSteps.push({ id: step.id, result: outcome.text || null });
+        // Канвас отмечает шаг сразу, а не после конца прогона: видно, какой
+        // блок уже закрыт и какой выполняется сейчас.
+        notifyTool(
+          {
+            kind: 'tool',
+            name: PLAN_STEP_DONE_EVENT,
+            detail: `шаг ${step.seq} из ${step.total} выполнен: «${step.title}»`,
+            args: { stepId: step.id },
+          },
+          onTool,
+          onChunk,
+        );
+      }
       stepIndex += 1;
 
       if (stepIndex < orderedSteps.length) {

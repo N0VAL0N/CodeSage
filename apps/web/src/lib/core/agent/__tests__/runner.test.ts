@@ -6,6 +6,7 @@ import {
   type AgentToolEvent,
 } from '../runner';
 import { MAX_REASONING_CHARS } from '../action-guard';
+import { PLAN_STEP_DONE_EVENT } from '../plan-events';
 import { MAX_FILE_CHUNK_CHARS } from '../tool-args';
 import type { CodeSageEngine } from '../../../ide/engine';
 
@@ -928,6 +929,43 @@ describe('автономный режим', () => {
       { id: 'step-1', result: 'Шаг 1 готов.' },
       { id: 'step-2', result: 'Шаг 2 готов.' },
     ]);
+  });
+
+  it('отмечает выполненный шаг плана сразу, не дожидаясь конца прогона', async () => {
+    const { engine } = createEngine({ 'src/App.tsx': 'код' });
+    mockChat([
+      {
+        type: 'tool_calls',
+        toolCalls: [{ id: 'r1', name: 'read_file', args: { path: 'src/App.tsx' } }],
+      },
+      { type: 'text', content: 'Шаг 1 готов.' },
+      {
+        type: 'tool_calls',
+        toolCalls: [
+          {
+            id: 'r2',
+            name: 'create_file',
+            args: { path: 'src/New.tsx', content: 'export const value = 1;' },
+          },
+        ],
+      },
+      { type: 'text', content: 'Шаг 2 готов.' },
+    ]);
+
+    const events: AgentToolEvent[] = [];
+    await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'почини приложение',
+      onChunk: () => {},
+      onTool: (event) => events.push(event),
+      autonomous: true,
+      planSteps: steps,
+    });
+
+    const done = events.filter((event) => event.name === PLAN_STEP_DONE_EVENT);
+    expect(done.map((event) => event.args?.stepId)).toEqual(['step-1', 'step-2']);
+    expect(done[0].detail).toContain('шаг 1 из 2 выполнен');
   });
 
   it('не закрывает шаг, если модель описала план текстом без инструментов', async () => {

@@ -47,6 +47,7 @@ import { checkAssignmentRequest } from "@/lib/classes/assignment-logic";
 import type { SubmissionEventEntry } from "@/lib/classes/test-results";
 import type { BudgetState } from "@/lib/core/agent/budget";
 import { appendHistoryTurn, type AgentMessage } from "@/lib/core/agent/history";
+import { PLAN_STEP_DONE_EVENT } from "@/lib/core/agent/plan-events";
 import { PLAN_NODE_IDS, planDigest, planProgressOf } from "@/lib/core/agent/planner";
 import { formatToolArgsForLog } from "@/lib/core/agent/tool-args";
 import {
@@ -552,6 +553,13 @@ export function useAgentChat({
               advanceWorkPlan(sessionId, PLAN_NODE_IDS.research, true);
             } else if (event.name === "start_preview" || event.name === "git_commit") {
               advanceWorkPlan(sessionId, PLAN_NODE_IDS.fix, true);
+            }
+
+            // Общий план из KV: автономный прогон закрывает шаг сразу, поэтому
+            // канвас показывает выполненный этап, не дожидаясь конца прогона.
+            if (event.kind === "tool" && event.name === PLAN_STEP_DONE_EVENT) {
+              const stepId = typeof event.args?.stepId === "string" ? event.args.stepId : null;
+              if (stepId) void advanceAgentPlan(sessionId, stepId, null);
             }
           },
           history: historyRef.current,
