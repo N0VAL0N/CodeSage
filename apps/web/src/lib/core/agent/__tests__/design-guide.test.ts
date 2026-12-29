@@ -14,6 +14,22 @@ describe('VISUAL_DESIGN_GUIDE', () => {
     expect(VISUAL_DESIGN_GUIDE).toContain('prefers-color-scheme: dark');
   });
 
+  it('ограничивает рецепт визуальными задачами и не толкает агента в вёрстку', () => {
+    expect(VISUAL_DESIGN_GUIDE).toContain('ТОЛЬКО для визуальных задач');
+    expect(VISUAL_DESIGN_GUIDE).toContain('бот, API, сервер');
+    expect(VISUAL_DESIGN_GUIDE).toContain('не добавляй лендинг');
+  });
+
+  it('промпт разработки разрешает бэкенд и не держит код только в src/', () => {
+    const dev = buildSystemInstruction(getProfile('dev_solo'));
+    const teacher = buildSystemInstruction(getProfile('learn_with_teacher'));
+
+    expect(dev).toContain('Ты инженер проекта, а не генератор страниц');
+    expect(dev).toContain('bot.js, server.js, requirements.txt, .github/workflows/*.yml');
+    expect(dev).toContain('не делай вёрстку и лендинг');
+    expect(teacher).not.toContain('Ты инженер проекта');
+  });
+
   it('требует доступность и честные тексты без выдумок', () => {
     expect(VISUAL_DESIGN_GUIDE).toContain('семантические теги');
     expect(VISUAL_DESIGN_GUIDE).toContain('aria-label');

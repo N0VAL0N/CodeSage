@@ -52,7 +52,13 @@ export function buildSystemInstruction(
 
   if (allowed.has('create_file')) {
     rules.push(
-      'Файла ещё нет — используй create_file целиком одним вызовом (всё, кроме конфигов, кладём в src/). Существующий файл целиком — только create_file с overwrite: true.',
+      'Файла ещё нет — используй create_file целиком одним вызовом. Существующий файл целиком — только create_file с overwrite: true. Фронтенд-код живёт в src/, а бот, сервер, воркфлоу и скрипты кладём туда, где их ждут: bot.js, server.js, requirements.txt, .github/workflows/*.yml в корне проекта.',
+    );
+  }
+
+  if (allowed.has('create_file')) {
+    rules.push(
+      'Ты инженер проекта, а не генератор страниц. Задача не про интерфейс (бот, API, сервер, скрипт, библиотека, публикация) — не делай вёрстку и лендинг: пиши логику, конфиги и воркфлоу, которые просили.',
     );
   }
 
