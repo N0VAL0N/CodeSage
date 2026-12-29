@@ -723,7 +723,9 @@ export async function runAgent({
 
     // Петля в стриме: не закрываем шаг и не сохраняем зацикленный ответ —
     // просим модель сделать конкретный шаг. Это recovery, а не «стоп навсегда».
-    if (data.loopDetected && (data.toolCalls ?? []).length === 0) {
+    // Вызовы зацикленного раунда не исполняем: поток оборван детектором, а
+    // повтор того же вызова — это и есть петля, которую надо остановить.
+    if (data.loopDetected) {
       const kind = data.loopDetected;
       announceLoop(kind, data.loopMessage);
       state.markLoopReasoning(roundReasoning);
@@ -737,9 +739,7 @@ export async function runAgent({
       continue;
     }
 
-    const reasoningLoop = data.loopDetected
-      ? null
-      : observeReasoning(roundReasoning);
+    const reasoningLoop = observeReasoning(roundReasoning);
     if (reasoningLoop) {
       state.markLoopReasoning(roundReasoning);
       announceLoop(reasoningLoop);

@@ -51,7 +51,10 @@ export class StepState {
   /** Успешный патч/действие: шаг можно закрывать. */
   markAction(productive = true): void {
     this.hasAction = true;
-    if (productive) this.hasProductiveAction = true;
+    if (productive) {
+      this.hasProductiveAction = true;
+      this.resetLoops();
+    }
     this.lastToolFailed = false;
   }
 
@@ -65,17 +68,20 @@ export class StepState {
   recordProductiveMutation(): void {
     this.mutationCount += 1;
     this.hasProductiveAction = true;
+    this.resetLoops();
   }
 
   recordCommit(): void {
     this.commitCount += 1;
     this.hasProductiveAction = true;
+    this.resetLoops();
   }
 
   recordPreview(): void {
     this.previewCount += 1;
     this.lastPreviewMutation = this.mutationCount;
     this.hasProductiveAction = true;
+    this.resetLoops();
   }
 
   recordSnapshot(): void {
@@ -154,6 +160,16 @@ export class StepState {
   recordRepeatRead(): boolean {
     this.repeatReadRounds += 1;
     return this.repeatReadRounds > MAX_REPEAT_READ_ROUNDS;
+  }
+
+  /**
+   * Продуктивное действие снимает счётчики петель: модель делает шаг вперёд, а
+   * не крутится на месте. Без сброса долгий честный прогон останавливался бы на
+   * третьей случайной паузе-застое.
+   */
+  private resetLoops(): void {
+    this.loopRecoveries = 0;
+    this.repeatReadRounds = 0;
   }
 
   recordTruncation(): number {

@@ -696,10 +696,13 @@ describe('удаление файлов агентом', () => {
 
 describe('без лимита шагов', () => {
   it('проходит больше десяти раундов инструментов и заканчивает текстом', async () => {
-    const { engine } = createEngine({ 'src/App.tsx': 'код' });
+    const files = Object.fromEntries(
+      Array.from({ length: 12 }, (_, index) => [`src/File${index}.tsx`, `код ${index}`]),
+    );
+    const { engine } = createEngine(files);
     const toolRounds = Array.from({ length: 12 }, (_, index) => ({
       type: 'tool_calls',
-      toolCalls: [{ id: `r${index}`, name: 'read_file', args: { path: 'src/App.tsx' } }],
+      toolCalls: [{ id: `r${index}`, name: 'read_file', args: { path: `src/File${index}.tsx` } }],
     }));
     const requests = mockChat([...toolRounds, { type: 'text', content: 'Прочитал всё, правок нет.' }]);
 
@@ -1105,10 +1108,13 @@ describe('автономный режим', () => {
   });
 
   it('в автономном режиме нет лимита раундов инструментов', async () => {
-    const { engine } = createEngine({ 'src/App.tsx': 'код' });
+    const files = Object.fromEntries(
+      Array.from({ length: 35 }, (_, index) => [`src/File${index}.tsx`, `код ${index}`]),
+    );
+    const { engine } = createEngine(files);
     const toolRounds = Array.from({ length: 35 }, (_, index) => ({
       type: 'tool_calls',
-      toolCalls: [{ id: `r${index}`, name: 'read_file', args: { path: 'src/App.tsx' } }],
+      toolCalls: [{ id: `r${index}`, name: 'read_file', args: { path: `src/File${index}.tsx` } }],
     }));
     const requests = mockChat([...toolRounds, { type: 'text', content: 'Готово.' }]);
 
@@ -1582,6 +1588,91 @@ describe('валидация инструментов и закрытие шаг
     );
     expect(assistantCall?.reasoning_content).toBe('сначала прочитаю App');
     expect(result.reasoning).toContain('сначала прочитаю App');
+  });
+
+  it('бесконечное повторное чтение одного файла останавливает шаг', async () => {
+    const { engine } = createEngine({ 'src/App.tsx': 'большой код App' });
+    const read = (id: string) => ({
+      type: 'tool_calls',
+      toolCalls: [{ id, name: 'read_file', args: { path: 'src/App.tsx' } }],
+    });
+    const requests = mockChat([
+      read('r1'),
+      read('r2'),
+      read('r3'),
+      read('r4'),
+      read('r5'),
+      read('r6'),
+      { type: 'text', content: 'не должно дойти' },
+    ]);
+    const tools: AgentToolEvent[] = [];
+
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'посмотри App',
+      onChunk: () => {},
+      onTool: (event) => tools.push(event),
+    });
+
+    // Первый повтор — подсказка, дальше это петля чтения: recovery, а после
+    // лимита — честная остановка шага без новых платных раундов.
+    expect(requests).toHaveLength(6);
+    expect(tools.filter((event) => event.name === 'loop_detected').length).toBeGreaterThan(0);
+    expect(result.incompleteStep).toBe(true);
+    expect(result.text).toContain('loop_detected');
+  });
+
+  it('loop_detected с tool_calls не исполняет вызов и просит сделать следующий шаг', async () => {
+    const { engine, store } = createEngine({ 'src/App.tsx': 'код' });
+    const requests: ChatRequestBody[] = [];
+    let call = 0;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        requests.push(JSON.parse(String(init?.body)) as ChatRequestBody);
+        call += 1;
+        if (call === 1) {
+          const body = [
+            'event: loop_detected',
+            'data: {"kind":"thinking_loop","message":"Ты повторяешь одну и ту же мысль"}',
+            '',
+            'event: tool_calls',
+            `data: ${JSON.stringify({
+              toolCalls: [{ id: 't1', name: 'delete_file', args: { path: 'src/App.tsx' } }],
+            })}`,
+            '',
+            'event: done',
+            'data: {"aborted":false,"loopDetected":"thinking_loop"}',
+            '',
+            '',
+          ].join('\n');
+          return new Response(body, {
+            status: 200,
+            headers: { 'Content-Type': 'text/event-stream' },
+          });
+        }
+
+        return new Response(JSON.stringify({ type: 'text', content: 'Готово.' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }),
+    );
+
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'почини',
+      onChunk: () => {},
+    });
+
+    expect(requests).toHaveLength(2);
+    expect(requests[1].history.at(-1)?.content).toContain('одну и ту же мысль');
+    // Вызов зацикленного раунда не исполнен: файл на месте.
+    expect(store['src/App.tsx']).toBe('код');
+    expect(result.text).toBe('Готово.');
   });
 
   it('понимает SSE loop_detected и просит сделать следующий шаг', async () => {

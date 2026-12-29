@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { CodeSageEngine } from '../../../ide/engine';
 import { FILE_PAGE_CHARS } from '../../../ide/file-page';
 import { getProfile } from '../../profiles';
+import { MAX_FILE_READS_PER_PATH } from '../loop-guard';
 import type { AgentMessage } from '../history';
 import { StepState } from '../step-state';
 import {
@@ -309,6 +310,56 @@ describe('executeToolBatch', () => {
 
     expect(outcome.loopBlocked).toBe(false);
     expect(announceLoop).not.toHaveBeenCalled();
+  });
+
+  it('повтор прочитанного фрагмента сверх лимита становится петлёй и будит recovery', async () => {
+    const { engine } = createEngine({ 'src/App.tsx': 'код' });
+    const readPaths = new Set(['src/App.tsx']);
+    const state = new StepState();
+    const announceLoop = vi.fn();
+    const messages: AgentMessage[] = [];
+
+    const read = (id: string) =>
+      executeToolBatch(
+        batch({
+          engine,
+          state,
+          readPaths,
+          messages,
+          announceLoop,
+          toolCalls: [{ id, name: 'read_file', args: { path: 'src/App.tsx' } }],
+        }),
+      );
+
+    expect((await read('c1')).loopBlocked).toBe(false);
+    expect((await read('c2')).loopBlocked).toBe(false);
+    expect((await read('c3')).loopBlocked).toBe(true);
+    expect(announceLoop).toHaveBeenCalledWith('tool_call_loop', 'src/App.tsx');
+    expect(messages.at(-1)?.content).toContain('tool_call_loop');
+  });
+
+  it('потолок чтений файла блокирует вызов как петлю, а не просто отвечает текстом', async () => {
+    const { engine } = createEngine({ 'src/App.tsx': 'код' });
+    const state = new StepState();
+    const announceLoop = vi.fn();
+    const messages: AgentMessage[] = [];
+
+    const outcome = await executeToolBatch(
+      batch({
+        engine,
+        state,
+        readCounts: new Map([['src/App.tsx', MAX_FILE_READS_PER_PATH]]),
+        messages,
+        announceLoop,
+        toolCalls: [{ id: 'c1', name: 'read_file', args: { path: 'src/App.tsx' } }],
+      }),
+    );
+
+    // Без loopBlocked раннер не считал recovery и модель читала файл бесконечно.
+    expect(outcome.loopBlocked).toBe(true);
+    expect(state.lastToolFailed).toBe(true);
+    expect(announceLoop).toHaveBeenCalledWith('file_read_ceiling', 'src/App.tsx');
+    expect(messages.at(-1)?.content).toContain('file_read_ceiling');
   });
 
   it('дочитывает большой файл: страница с offset не считается повтором чтения', async () => {

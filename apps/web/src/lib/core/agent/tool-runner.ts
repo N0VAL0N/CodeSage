@@ -263,15 +263,27 @@ async function runSingleCall(prepared: PreparedCall, ctx: CallContext): Promise<
       ctx.announceLoop('tool_call_loop', call.name);
     }
   } else if (call.name === 'read_file' && path && ctx.readPaths.has(readTarget)) {
-    // Повторное чтение уже прочитанного файла — лишние токены и раунд.
-    result = `[read_file ${path}${readPage ? ` (${readPageLabel(readPage)})` : ''}: эта часть файла уже прочитана в этом запуске, актуальное содержимое выше. Другой фрагмент — read_file с start/end, outline: true или symbol.]`;
+    // Повторное чтение уже прочитанного фрагмента: первый раз — подсказка, дальше
+    // это уже петля чтения. Без счётчика модель бесконечно просила тот же файл:
+    // заметка возвращалась, раунд стоил денег, а шаг не двигался.
+    if (ctx.state.recordRepeatRead()) {
+      result = loopErrorText('tool_call_loop', `read_file ${readTarget} уже прочитан`);
+      callFailed = true;
+      loopBlocked = true;
+      ctx.announceLoop('tool_call_loop', path);
+    } else {
+      result = `[read_file ${path}${readPage ? ` (${readPageLabel(readPage)})` : ''}: эта часть файла уже прочитана в этом запуске, актуальное содержимое выше. Другой фрагмент — read_file с start/end, outline: true или symbol.]`;
+    }
   } else if (
     call.name === 'read_file' &&
     path &&
     (ctx.readCounts.get(path) ?? 0) >= MAX_FILE_READS_PER_PATH
   ) {
+    // Потолок чтений — тоже петля: без loopBlocked раннер не считал recovery и
+    // модель могла читать один файл бесконечно.
     result = loopErrorText('file_read_ceiling', path);
     callFailed = true;
+    loopBlocked = true;
     ctx.announceLoop('file_read_ceiling', path);
   } else if (
     call.name === 'read_file' &&
@@ -281,12 +293,21 @@ async function runSingleCall(prepared: PreparedCall, ctx: CallContext): Promise<
   ) {
     // Файл не менялся с прошлого чтения (возможно, в предыдущем запуске):
     // актуальная версия уже в истории, второй раз платить за те же токены незачем.
-    result = `[read_file ${path}: файл не менялся, актуальная версия уже в истории выше. Не читай его повторно.]`;
-    readFromHistory = true;
+    if (ctx.state.recordRepeatRead()) {
+      result = loopErrorText('tool_call_loop', `read_file ${path} уже в истории`);
+      callFailed = true;
+      loopBlocked = true;
+      ctx.announceLoop('tool_call_loop', path);
+    } else {
+      result = `[read_file ${path}: файл не менялся, актуальная версия уже в истории выше. Не читай его повторно.]`;
+      readFromHistory = true;
+    }
   } else if (catPath && ctx.catPaths.has(catPath)) {
     // Тот же `cat` того же файла: вывод уже обрезан и лежит в истории —
-    // вместо повторного текста даём смену тактики.
+    // вместо повторного текста даём смену тактики. Заблокированный вызов — не
+    // действие: шаг по нему закрывать нельзя.
     result = repeatedCatText(catPath);
+    callFailed = true;
     loopBlocked = true;
     ctx.announceLoop('tool_call_loop', catPath);
   } else if (call.name === 'git_commit' && ctx.state.commitCount >= MAX_RUN_COMMITS) {

@@ -430,7 +430,10 @@ export async function POST(req: Request) {
             }
             if (result.truncated) send('truncated', {});
 
-            if (result.toolCalls.length > 0) {
+            // Вызовы зацикленного раунда не отдаём и не сохраняем: раннер их не
+            // исполнит, а assistant(tool_calls) без результатов в KV сломал бы
+            // следующий запрос (DeepSeek ждёт tool-сообщение на каждый вызов).
+            if (result.toolCalls.length > 0 && !result.loopDetected) {
               const producedCalls = result.toolCalls.map((call) => ({
                 id: call.id,
                 type: 'function' as const,
