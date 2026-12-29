@@ -84,14 +84,15 @@ export interface AgentApprovalRequest {
   args: Record<string, unknown>;
 }
 
-export interface PatchEntry {
+/** Правка в очереди чата: дифф, исходный патч и статус применения. */
+interface PatchEntry {
   view: PatchView;
   patch: CodePatch;
   status: PatchStatus;
   error?: string;
 }
 
-export interface UseAgentChatOptions {
+interface UseAgentChatOptions {
   ide: IdeEngineApi;
   sessionId: string;
   skeletonText: string;

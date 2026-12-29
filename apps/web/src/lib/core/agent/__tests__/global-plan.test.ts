@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { agentPlanView, currentPlanStep } from '../global-plan';
+import { agentPlanView } from '../global-plan';
 import { planStepsFromGenerated, type PlanDocument } from '../../plan';
 
 function document(): PlanDocument {
@@ -28,7 +28,7 @@ describe('agentPlanView', () => {
     expect(view.currentStep?.title).toBe('Прочитать App');
     expect(view.progress).toMatchObject({ done: 0, total: 2, current: 1 });
     expect(view.updatedAt).toBe(123);
-    expect(currentPlanStep(view)?.id).toBe(view.steps[0].id);
+    expect(view.currentStep?.id).toBe(view.steps[0].id);
   });
 
   it('отдаёт общую цель плана для шапки канваса', () => {

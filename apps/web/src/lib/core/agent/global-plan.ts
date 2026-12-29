@@ -30,8 +30,3 @@ export function agentPlanView(doc: PlanDocument): AgentPlanView {
     updatedAt: doc.updatedAt,
   };
 }
-
-/** Текущий шаг без остального плана — для `runAgent({ planStep })`. */
-export function currentPlanStep(view: AgentPlanView | null): PlanStep | null {
-  return view?.currentStep ?? null;
-}
