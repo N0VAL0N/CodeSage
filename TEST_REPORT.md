@@ -636,3 +636,46 @@ npm run dev
   «долгих» теста раньше читали один и тот же файл по кругу — теперь разные файлы.
 - **Документы:** `story.md`, `FILES.md`, `HARDCODE.md` (`MAX_REPEAT_READ_ROUNDS`), `AGENTS.md`,
   `README.md`, `function.md`.
+
+## 29. Автоматический прогон 29.12.2026 — кэш предпросмотра, новые пункты плана, «шаг выполнен» по факту
+
+- **Гейт:** `check-types` — зелёный (`next typegen` + `tsc --noEmit`); `lint` — зелёный;
+  `test` — **114 файлов / 943 теста**; `build` — зелёный.
+- **Предпросмотр пересобирался на каждый вызов.** `CodeSageEngine.getPreviewHtml` заново
+  читал файлы, запускал esbuild-wasm и собирал HTML даже без правок. Теперь отпечаток файлов
+  считается `previewCacheKey` (`lib/ide/preview-cache.ts`), готовая страница живёт в LRU-кэше
+  `PreviewCache` (`PREVIEW_CACHE_LIMIT = 6`); для бандла в отпечаток идут только
+  `bundleSources`, поэтому правка README сборку не сбрасывает. Скорость рендера: React и
+  react-dom отдаются с закреплённой версией (`lib/ide/preview-cdn.ts`,
+  `PREVIEW_REACT_VERSION = 18.3.1`) — без редиректа esm.sh браузер кэширует модули сам, —
+  а `createPreviewHtml` добавляет `preconnect`/`modulepreload`, только если бандл ссылается
+  на CDN.
+- **Новое сообщение не давало нового пункта плана.** `/api/agent/plan` (`ensure`) всегда
+  возвращал сохранённый план, поэтому закрытый план (N из N) оставался мёртвым. Теперь при
+  исчерпанном плане (`isPlanExhausted`) и другой задаче (`samePlanTask`) `ensure` генерирует
+  план новой задачи и дописывает её этапы (`repository.appendGenerated`: нумерация
+  продолжается, `goal` — новая задача); тот же текст задачи модель не вызывает.
+- **«Шаг выполнен» без действия.** Новый чистый `core/agent/step-requirements.ts`
+  (`requiredToolsForStep`, `missingStepTools`, `stepNeedsProductiveWork`) сверяет инструменты,
+  названные в шаге, с `StepState.succeededTools` (успешный вызов пишет `tool-runner.ts`):
+  невызванное действие даёт `buildMissingToolsReminder`, затем `incompleteStep` и
+  `missingToolsErrorMessage`. `completeText` не закрывает шаг при невызванном инструменте и
+  после ошибки инструмента. Публикация в GitHub и `git_init` — продуктивное действие
+  (`recordProductiveAction`), но `mutationCount` не двигают. `github_set_secret` и
+  `browser_snapshot` обязательными не считаются: секрет может дать только пользователь.
+- **Обрыв SSE считался ответом.** Поток без финального `done` теперь помечается `interrupted`
+  в `request.ts`; раннер один раз (`MAX_STREAM_INTERRUPTS = 1`) просит проверить сделанное
+  (`stream_interrupted`), второй обрыв — `incompleteStep`.
+- **Промпт перекашивало в визуал.** Первая строка `VISUAL_DESIGN_GUIDE` — условие «дизайн
+  ТОЛЬКО для визуальных задач»; в `buildSystemInstruction` добавлены правило «Ты инженер
+  проекта, а не генератор страниц» и `create_file`-правило про места файлов;
+  `PLAN_SYSTEM_PROMPT` запрещает дизайн-шаги для не визуальных результатов. Промпт —
+  отдельный коммит (второй system-месседж `dev_solo`).
+- **Тесты:** новые `preview-cache.test.ts` (6), `engine-preview.test.ts` (3),
+  `step-requirements.test.ts` (8); `runtime.test.ts` +1 (подсказки CDN), `repository.test.ts`
+  +2 (`appendGenerated`), `global-plan.test.ts` +2 (`samePlanTask`), `step-state.test.ts` +3
+  (`succeededTools`, публикация продуктивна, обрыв потока), `runner.test.ts` +5 (шаг
+  публикации без `github_push`, шаг с настоящими `github_*`, `create_file` разговором, обрыв
+  потока и второй обрыв), `design-guide.test.ts` +2 (условие визуала и бэкенд в промпте).
+- **Документы:** `AGENTS.md`, `FILES.md`, `HARDCODE.md` (`PREVIEW_CACHE_LIMIT`,
+  `PREVIEW_REACT_VERSION`, `MAX_STREAM_INTERRUPTS`, `REQUIRED_STEP_TOOLS`), `story.md`.

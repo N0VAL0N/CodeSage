@@ -29,7 +29,8 @@
 | `apps/web/src/lib/core/agent/plan-generator.ts` | `MAX_GENERATED_STEPS = 3`, `MAX_SUBSTEPS = 5` | константы модуля | общий план 1–3 этапа, внутри этапа 2–5 микро-шагов |
 | `apps/web/src/lib/core/agent/runner.ts` | `MAX_GRAPH_CONTEXT_CHARS = 4 000` | константа модуля | граф в первом контексте |
 | `apps/web/src/lib/core/agent/tool-runner.ts` | `MAX_RUN_COMMITS = 2` | константа модуля | не больше 2 коммитов за запуск; guard'ы батча инструментов (readPaths, preview/snapshot, лимит чтений) |
-| `apps/web/src/lib/core/agent/action-guard.ts` | `MAX_REASONING_CHARS = 6 000`, `MAX_REASONING_LINES = 120`, `MAX_ACTION_RETRIES = 1`, `MAX_TRUNCATION_RETRIES = 1` | константы модуля | обрыв «философии» без tool_call; один повтор «сейчас же вызови инструмент»; один повтор после обрыва вывода |
+| `apps/web/src/lib/core/agent/action-guard.ts` | `MAX_REASONING_CHARS = 6 000`, `MAX_REASONING_LINES = 120`, `MAX_ACTION_RETRIES = 1`, `MAX_TRUNCATION_RETRIES = 1`, `MAX_STREAM_INTERRUPTS = 1` | константы модуля | обрыв «философии» без tool_call; один повтор «сейчас же вызови инструмент»; один повтор после обрыва вывода; один повтор после обрыва SSE (`stream_interrupted`) — второй обрыв уже не закрывает шаг |
+| `apps/web/src/lib/core/agent/step-requirements.ts` | `REQUIRED_STEP_TOOLS` (10 инструментов; без `github_set_secret` и `browser_snapshot`), `EXTERNAL_ACTION_TOOLS`, `FILE_MUTATION_TOOLS`, `PRODUCTIVE_STEP_TOOLS` | списки модуля | шаг плана закрывается только по отработавшим инструментам, названным в нём |
 | `apps/web/src/lib/client/editor-state.ts` | нет лимитов; активный файл в памяти вкладки | — | снимок для наставника |
 
 ## Rate limit (env + дефолт в минуту)
@@ -68,6 +69,8 @@
 | `apps/web/src/lib/client/workspace-layout.ts` | левая панель 224–420 px, правая 320–640 px, дефолт 288/400 | раскладка |
 | `apps/web/src/lib/client/project-templates.ts` | имя проекта ≤ 60 символов | шаблоны |
 | `apps/web/src/lib/ide/runtime.ts` | Pyodide 0.26.4 (CDN), `http://`/CDN ассеты не инлайнятся | Python-предпросмотр |
+| `apps/web/src/lib/ide/preview-cache.ts` | `PREVIEW_CACHE_LIMIT = 6` готовых страниц предпросмотра в памяти вкладки (LRU) | пересборка без правок не запускает esbuild заново |
+| `apps/web/src/lib/ide/preview-cdn.ts` | `PREVIEW_CDN = "https://esm.sh"`, `PREVIEW_REACT_VERSION = "18.3.1"` | закреплённая версия React: без редиректа браузер кэширует модули сам |
 | `apps/web/src/lib/github/repo.ts` | `MAX_PUSH_FILES = 400`, `MAX_PUSH_BYTES = 1_500_000`, `MAX_PUSH_PATH_CHARS = 240`, `MAX_REPO_NAME_CHARS = 100`, `MAX_REPO_DESCRIPTION_CHARS = 350`, PAT 20–255 символов | GitHub push/pull: лимиты на снимок, имя и описание репозитория |
 | `apps/web/src/lib/server/github.ts` | `BLOB_CHUNK = 8` файлов на пачку запросов, `MAX_MESSAGE_CHARS = 500`, `MAX_RUNS = 5` запусков Actions | Git Data API: blob → tree → commit → ref; сборки и артефакты |
 | `apps/web/src/lib/server/github-oauth.ts` | `GITHUB_OAUTH_SCOPES = "repo workflow"`, `GITHUB_OAUTH_STATE_TTL_SEC = 300`, длина `state` — 32 hex | Вход кнопкой через GitHub OAuth App |

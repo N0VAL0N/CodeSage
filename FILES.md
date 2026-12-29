@@ -120,7 +120,7 @@
 | Роут | Что делает |
 |---|---|
 | `api/agent/chat/route.ts` | главный LLM-роут: контекст и кэш-префикс, SSE (`message`, `reasoning`, `tool_calls`, `usage`, `budget`, `truncated`, `loop_detected`, `done`), фильтр инструментов, квота, `403 tutor_only` |
-| `api/agent/plan/route.ts` | общий план задачи: `ensure` генерирует один раз и кладёт в KV, `advance`/`reset` модель не зовут |
+| `api/agent/plan/route.ts` | общий план задачи: `ensure` один раз генерирует план и кладёт в KV, дописывает этапы новой задачи, когда прежние все закрыты (`isPlanExhausted` + `samePlanTask`), `advance`/`reset` модель не зовут |
 | `api/agent/browser/route.ts` | DOM-агент: `mode: plan` и `mode: report` (два платных раунда на сценарий) |
 | `api/agent/history/route.ts` | память диалога в KV: чтение и очистка истории |
 | `api/mentor/chat/route.ts` | SSE-стрим наставника: уровень подсказки по попыткам, план сессии, `assignmentId` (квота не тратится) |
@@ -372,8 +372,8 @@
 | Файл | Что внутри |
 |---|---|
 | `core/agent/runner.ts` | `runAgent`: цикл раундов, батчи инструментов, патчи, шаги общего плана, `MAX_GRAPH_CONTEXT_CHARS` |
-| `core/agent/request.ts` | `requestAgent`: один POST `/api/agent/chat` со `stream: true`, чтение SSE до `done`, итог + `usage` |
-| `core/agent/tool-runner.ts` | guard'ы батча: `readPaths` (ключ `readKey(path, readPageKey)`), `catPaths`, preview/snapshot без правок, `MAX_RUN_COMMITS`, `forgetFileReads`, `forgetCatPath`; повтор чтения, `file_read_ceiling` и повтор `cat` — `loopBlocked` (считаются recovery) |
+| `core/agent/request.ts` | `requestAgent`: один POST `/api/agent/chat` со `stream: true`, чтение SSE до `done`, итог + `usage`; поток без `done` помечается `interrupted` |
+| `core/agent/tool-runner.ts` | guard'ы батча: `readPaths` (ключ `readKey(path, readPageKey)`), `catPaths`, preview/snapshot без правок, `MAX_RUN_COMMITS`, `forgetFileReads`, `forgetCatPath`; повтор чтения, `file_read_ceiling` и повтор `cat` — `loopBlocked` (считаются recovery); успешный инструмент и публикация в GitHub отмечаются в `StepState` |
 | `core/agent/tool-args.ts` | разбор аргументов вызова: только полный JSON-объект, `MIN_FILE_CONTENT_CHARS`, `MAX_FILE_CHUNK_CHARS` (только `overwrite`/`append`), `oversizedFileMessage` |
 | `core/agent/tool-call-stream.ts` | `ToolCallAccumulator`: дельты tool_calls без парсинга, `finalize()` после `finish_reason` |
 | `core/agent/tool-events.ts` | `notifyTool` — проброс tool-событий наружу |
@@ -384,13 +384,14 @@
 | `core/agent/project-rules.ts` | правила проекта: `PROJECT_RULE_FILES`, `sanitizeProjectRules`, `injectProjectRules` (третье system-сообщение) |
 | `core/agent/github-context.ts` | GitHub в динамическом контексте: `GITHUB_CONTEXT_PREFIX`, `formatGithubContextBlock`, `injectGithubContext` (`@login` из KV и привязка проекта из `github_links`) |
 | `core/agent/loop-guard.ts` | детекторы петель (thinking/semantic/output), stagnation по Jaccard, tool-call loop, `MAX_FILE_READS_PER_PATH`, `MAX_REPEAT_READ_ROUNDS`, `MAX_LOOP_RECOVERIES`, тексты recovery |
-| `core/agent/action-guard.ts` | лимиты reasoning, `MAX_ACTION_RETRIES`, `MAX_TRUNCATION_RETRIES`, сообщения «сначала сделай» |
-| `core/agent/step-state.ts` | `StepState`: флаги шага, счётчики мутаций, коммитов, петель и повторов чтения (`observeReasoning`, `recordToolSignature`, `recordLoopRecovery`, `recordRepeatRead`) |
-| `core/agent/reminders.ts` | формулировки напоминаний и контекст шага плана для модели |
+| `core/agent/action-guard.ts` | лимиты reasoning, `MAX_ACTION_RETRIES`, `MAX_TRUNCATION_RETRIES`, `MAX_STREAM_INTERRUPTS`, сообщения «сначала сделай» и «поток оборвался» |
+| `core/agent/step-state.ts` | `StepState`: флаги шага, счётчики мутаций, коммитов, петель и повторов чтения (`observeReasoning`, `recordToolSignature`, `recordLoopRecovery`, `recordRepeatRead`), `succeededTools` и `streamInterrupts` |
+| `core/agent/step-requirements.ts` | «шаг правда выполнен»: `requiredToolsForStep`, `missingStepTools`, `stepNeedsProductiveWork`, `EXTERNAL_ACTION_TOOLS`, `PRODUCTIVE_STEP_TOOLS` |
+| `core/agent/reminders.ts` | формулировки напоминаний и контекст шага плана для модели (`buildMissingToolsReminder`, `missingToolsErrorMessage`) |
 | `core/agent/patches.ts` | применение правок: `applyOnePatch`, `applyPatches`, `consumeLivePatches` |
 | `core/agent/planner.ts` | локальный план запроса: `generateRealtimePlan`, `buildWorkPlan`, `planDigest`, `getNextStep` |
 | `core/agent/plan-generator.ts` | общий план: `PLAN_SYSTEM_PROMPT`, `MAX_GENERATED_STEPS`, `MAX_SUBSTEPS`, `parsePlanStepsContent`, `generateSmartPlan` |
-| `core/agent/global-plan.ts` | представление общего плана из KV: `agentPlanView` (`goal`, `steps`, `currentStep`, `progress`) |
+| `core/agent/global-plan.ts` | представление общего плана из KV: `agentPlanView` (`goal`, `steps`, `currentStep`, `progress`), `normalizePlanTask`/`samePlanTask` |
 | `core/agent/preflight.ts` | контракт «предполётной» сводки (`PreflightResult`): ошибки и самые тяжёлые файлы для планера |
 | `core/agent/budget.ts` | недельная квота: `billableTokens`, `DEFAULT_BUDGET_LIMITS`, `UNLIMITED_WEEKLY_TOKENS`, `TESTER_WEEKLY_TOKENS`, `BUDGET_WARNING_SHARE` |
 | `core/agent/design-guide.ts` | `VISUAL_DESIGN_GUIDE` — свод правил визуала для `create_file` |
@@ -433,7 +434,7 @@
 | `core/auth/session-token.ts` | `createSessionToken`, `hashSessionToken`, cookie сессии (`SESSION_COOKIE`, `SESSION_TTL_SEC`) |
 | `core/plan/index.ts` | публичный API плана: реэкспорты прогресса и репозитория |
 | `core/plan/progress.ts` | `levelFromXp`, `touchStreak`, `mergeProgress`-хелперы, `XP_PER_LEVEL`, `EMPTY_PROGRESS` |
-| `core/plan/repository.ts` | ключи KV плана, `hintLevelFor`, `planStepsFromUnit`, `AGENT_PLAN_KEY_PREFIX` |
+| `core/plan/repository.ts` | ключи KV плана, `hintLevelFor`, `planStepsFromUnit`, `AGENT_PLAN_KEY_PREFIX`, `isPlanExhausted`, `appendGenerated` (этапы новой задачи) |
 | `core/validation/validator.ts` | `validateCode` — проверка кода до/после правки |
 | `core/validation/result.ts` | `valid`, `invalid` — конструкторы результата проверки |
 | `core/__fixtures__/{clean-react,malicious,masked-project}` | фикстуры для тестов пайплайна и маскера (только `.gitkeep`) |
@@ -445,10 +446,12 @@
 | `lib/ide/engine.ts` | движок воркспейса: связывает VFS, компилятор, git, предпросмотр и анализ |
 | `lib/ide/vfs.ts` | `VirtualFileSystem` поверх `memfs`: чтение/запись/удаление/переименование, подписки |
 | `lib/ide/vfs-path.ts` | `normalizeVfsPath` — единственная нормализация путей VFS (её берут `vfs.ts` и `shell.ts`) |
-| `lib/ide/compiler.ts` | сборка через `esbuild-wasm` (browser-сборка), `BuildResult` |
+| `lib/ide/compiler.ts` | сборка через `esbuild-wasm` (browser-сборка), `BuildResult`; React/react-dom — внешние модули `previewCdnUrl` |
 | `lib/ide/build-result.ts` | контракт `BuildResult { js, css }` |
 | `lib/ide/preview-entry.ts` | `detectPreviewEntry`: JS/TS → esbuild, HTML → инлайн, CSS-only → образец, Python → Pyodide |
-| `lib/ide/runtime.ts` | среда предпросмотра: почти-Node рантайм для собранного кода |
+| `lib/ide/preview-cache.ts` | кэш предпросмотра: `previewCacheKey` (отпечаток файлов), `PreviewCache` (LRU, `PREVIEW_CACHE_LIMIT = 6`) |
+| `lib/ide/preview-cdn.ts` | CDN предпросмотра: `PREVIEW_CDN`, `PREVIEW_REACT_VERSION`, `previewCdnUrl` (закреплённая версия — браузер кэширует модули сам) |
+| `lib/ide/runtime.ts` | среда предпросмотра: почти-Node рантайм для собранного кода, HTML-обёртка с `preconnect`/`modulepreload` |
 | `lib/ide/resolve.ts` | резолв импортов внутри проекта для сборки |
 | `lib/ide/persistence.ts` | снимки проекта в localStorage (`codesage:project:<sessionId>`, дебаунс 700 мс) |
 | `lib/ide/folder-access.ts` | File System Access API: папка на диске, чтение и запись |
@@ -540,7 +543,7 @@
 | `content/tutor/hints.ts` | уровни подсказок 1–5, `FREE_ATTEMPTS` |
 | `packages/content/package.json`, `tsconfig.json` | пакет `@codesage/content` (исходники TS, без сборки) |
 
-## Тесты — 108 файлов Vitest (`__tests__`)
+## Тесты — 114 файлов Vitest (`__tests__`)
 
 Тест лежит рядом с модулем, который проверяет; `npm test` из `apps/web` (или `pnpm test` из корня).
 Полный список файлов по папкам (имя файла = тестируемый модуль, кроме отдельно названных):
@@ -550,7 +553,7 @@
 - `lib/classes/__tests__/` — `anti-cheat`, `assignment-logic`, `dashboard`, `logic`, `module-resolver`, `report-export`, `task-generation`, `test-results` (8)
 - `lib/client/__tests__/` — `agent-report`, `agent-settings`, `chat-events`, `chat-storage`, `chat-tab`, `commands`, `editor-core` (вкладки/настройки/язык вместе), `editor-diagnostics`, `generated-tasks`, `github-links`, `markdown`, `patch-apply`, `plural`, `project-files`, `project-templates`, `projects`, `skeleton-refresh`, `sse`, `usage`, `workspace-layout`, `workspace-mode` (21)
 - `lib/core/__tests__/` — `formats`, `paths`, `pipeline` (3)
-- `lib/core/agent/__tests__/` — `account-memory`, `action-guard`, `budget`, `design-guide`, `github-context`, `global-plan`, `history`, `loop-guard`, `patches`, `plan-generator`, `planner`, `project-rules`, `reminders`, `runner`, `step-state`, `suggestions`, `tool-args`, `tool-call-stream`, `tool-events`, `tool-runner`, `tutor-logic` (21)
+- `lib/core/agent/__tests__/` — `account-memory`, `action-guard`, `budget`, `design-guide`, `github-context`, `global-plan`, `history`, `loop-guard`, `patches`, `plan-generator`, `planner`, `project-rules`, `reminders`, `runner`, `step-requirements`, `step-state`, `suggestions`, `tool-args`, `tool-call-stream`, `tool-events`, `tool-runner`, `tutor-logic` (22)
 - `lib/client/__tests__/agent-turn.test.ts` — чистые части хода агента: шаг плана, очередь патчей, текст ответа, подробности события
 - `lib/core/auth/__tests__/` — `session-token`, `validation` (2)
 - `lib/core/context/__tests__/` — `builder` (1)
@@ -564,7 +567,7 @@
 - `lib/core/skeleton/__tests__/` — `extractor` (1)
 - `lib/core/validation/__tests__/` — `validator` (1)
 - `lib/github/__tests__/` — `repo` (1)
-- `lib/ide/__tests__/` — `engine-dom`, `folder-access`, `git-engine`, `graph`, `persistence`, `preview-entry`, `resolve`, `runtime`, `shell`, `zip-export` (10)
+- `lib/ide/__tests__/` — `engine-dom`, `engine-preview`, `folder-access`, `git-engine`, `graph`, `persistence`, `preview-cache`, `preview-entry`, `resolve`, `runtime`, `shell`, `zip-export` (12)
 - `lib/ide/browser/__tests__/` — `bridge`, `plan`, `run`, `snapshot` (4)
 - `lib/ide/index/__tests__/` — `symbols` (1)
 - `lib/ide/tools/__tests__/` — `executor`, `search`, `terminal` (3)
