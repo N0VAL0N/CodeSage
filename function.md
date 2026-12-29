@@ -179,10 +179,10 @@ runAgent({ task, files, profile, settings, planSteps, onTool, onPatch, onChunk, 
 | `tool-args.ts` | только полный JSON-объект; `placeholder`/контент < 10 символов; ≤ 10 000 символов (`MAX_FILE_CHUNK_CHARS`) — только `append_file` и `create_file` с `overwrite: true`, новый файл пишется целиком одним вызовом |
 | `file-page.ts` | страница файла для `read_file` и `cat` (`FILE_PAGE_CHARS = 6 000`): «показано M из N; остальное — read_file с offset: …» — молчаливого среза в истории больше нет |
 | `tool-call-stream.ts` | дельты копятся без парсинга, `finalize()` после `finish_reason`: `tool_calls` — единственный валидный финал с вызовами, `length` → `truncated`, `stop` с недособранными — `incomplete` |
-| `tool-runner.ts` | guard'ы батча: `readPaths` (не читать файл дважды за запуск; страницы различаются ключом `путь#offset`), `catPaths` (повторный `cat` даёт подсказку `read_file` с offset), preview/snapshot без правок, ≤ 2 коммита, file read ceiling |
+| `tool-runner.ts` | guard'ы батча: `readPaths` (не читать файл дважды за запуск; страницы различаются ключом `путь#offset`), `catPaths` (повторный `cat` даёт подсказку `read_file` с offset), preview/snapshot без правок, ≤ 2 коммита, file read ceiling; повтор фрагмента (`MAX_REPEAT_READ_ROUNDS`), потолок чтений и повтор `cat` — `loopBlocked` (растёт счётчик recovery) |
 | `action-guard.ts` | лимит reasoning (`MAX_REASONING_CHARS/LINES`), один повтор действия (`MAX_ACTION_RETRIES`), один повтор после обрыва (`MAX_TRUNCATION_RETRIES`) |
-| `loop-guard.ts` | thinking/semantic/output петли по стриму (`loop_detected`), stagnation по Jaccard, tool-call loop по отпечатку «имя+args», recovery вместо «стоп навсегда» (`MAX_LOOP_RECOVERIES`) |
-| `step-state.ts` | флаги шага (`hasAction`, `hasProductiveAction`, `lastToolFailed`), счётчики мутаций, коммитов и повторов — один класс вместо россыпи `let` |
+| `loop-guard.ts` | thinking/semantic/output петли по стриму (`loop_detected`), stagnation по Jaccard, tool-call loop по отпечатку «имя+args», recovery вместо «стоп навсегда» (`MAX_LOOP_RECOVERIES`); `loop_detected` с `tool_calls` разбирается так же — вызовы зацикленного раунда не исполняются |
+| `step-state.ts` | флаги шага (`hasAction`, `hasProductiveAction`, `lastToolFailed`), счётчики мутаций, коммитов, петель и повторов чтения (`observeReasoning`, `recordToolSignature`, `recordLoopRecovery`, `recordRepeatRead`); продуктивное действие сбрасывает счётчики петель — один класс вместо россыпи `let` |
 | `reminders.ts` | формулировки напоминаний и контекст шага плана |
 
 ### 5.4 Патчи `SEARCH/REPLACE` и живое применение
@@ -606,7 +606,7 @@ license_keys (key_code, kind, plan, seats, months, is_used, used_by_user_id) —
 
 ## 15. Тесты и гейт
 
-- Vitest: **109 файлов / 894 теста** (`pnpm test` из корня или `cd apps/web && npm test`).
+- Vitest: **111 файлов / 911 тестов** (`pnpm test` из корня или `cd apps/web && npm test`).
   Покрыты чистые слои: агент (runner, tool-runner, patches, action-guard, loop-guard, history,
   tool-args, tool-call-stream, project-rules), план и прогресс, форматы и парсер, маскер, диффы,
   IDE (compiler, graph, symbols, browser plan/run/snapshot, persistence, git-engine, zip/folder),

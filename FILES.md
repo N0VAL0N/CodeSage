@@ -206,6 +206,7 @@
 |---|---|
 | `components/project/ProjectWorkspace.tsx` | вход в воркспейс: активная сессия → `ProjectSessionView`, иначе `ProjectImport` |
 | `components/project/ProjectSessionView.tsx` | уровень сессии: держит `useAgentChat`, переключает полный и минималистичный режимы |
+| `components/project/SessionBanners.tsx` | баннеры над воркспейсом: задание класса с кнопкой сдачи, результаты скрытых тестов, истёкшая сессия |
 | `components/project/ProjectImport.tsx` | импорт папки/файлов (drag&drop), демо-проект, кнопка «Создать с нуля» |
 | `components/project/NewProjectScreen.tsx` | отдельный маршрут `/project/new`: импорт, шаблоны, демо |
 | `components/project/ProjectCreateDialog.tsx` | модалка «Создать с нуля»: список `PROJECT_TEMPLATES` |
@@ -246,7 +247,8 @@
 | Файл | Что внутри |
 |---|---|
 | `hooks/use-ide-engine.ts` | движок воркспейса для React: VFS, git, предпросмотр, автосохранение, `syncEngine`, `autoCheckpoint` |
-| `hooks/use-agent-chat.ts` | чат агента: стрим, инструменты, патчи, подтверждения, шаги плана, история в localStorage |
+| `hooks/use-agent-chat.ts` | чат агента: стрим, инструменты, патчи, подтверждения, шаги плана, история в localStorage; чистые правила хода — в `lib/client/agent-turn.ts` |
+| `hooks/use-assignment-submission.ts` | сдача задания класса: снимок файлов, отчёт наставника, анти-чит, блокировка пересдачи |
 | `hooks/use-mentor-chat.ts` | чат наставника: SSE, токены, `appendMentorTurn` в отчёт сдачи |
 | `hooks/use-browser-agent.ts` | запуск DOM-агента: план → `runBrowserPlan` → отчёт |
 | `hooks/use-plan.ts` | общий план из KV: загрузка, `advance`, `reset` |
@@ -323,6 +325,7 @@
 | `lib/client/agent-session.ts` | контур (`loadContour`/`saveContour`) и удалённая история диалога (`/api/agent/history`) |
 | `lib/client/agent-settings.ts` | настройки агента в localStorage: `autoApproveEdits/Commands/Tools`, `autonomous`, `PUBLISH_TOOLS` |
 | `lib/client/work-plan.ts` | локальный план текущего запроса: шаги, ветки, `getWorkPlanDigest` |
+| `lib/client/agent-turn.ts` | чистые части хода агента: `toPlanStepContext`, `currentPlanStepContext`, `remainingPlanSteps`, `proposedPatches`, `finalAgentText`, `toolEventDetail`, `DEFAULT_PATCH_FILE`, `MUTATING_TOOL_NAMES` |
 | `lib/client/chat-storage.ts` | история чата в localStorage (`codesage:chat:<kind>:<sessionId>`) |
 | `lib/client/chat-events.ts` | `groupChatEvents` — группировка событий чата для ленты |
 | `lib/client/chat-tab.ts` | активная вкладка чата «Наставник / Агент» |
@@ -370,7 +373,7 @@
 |---|---|
 | `core/agent/runner.ts` | `runAgent`: цикл раундов, батчи инструментов, патчи, шаги общего плана, `MAX_GRAPH_CONTEXT_CHARS` |
 | `core/agent/request.ts` | `requestAgent`: один POST `/api/agent/chat` со `stream: true`, чтение SSE до `done`, итог + `usage` |
-| `core/agent/tool-runner.ts` | guard'ы батча: `readPaths` (ключ `readKey(path, readPageKey)`), `catPaths`, preview/snapshot без правок, `MAX_RUN_COMMITS`, `forgetFileReads`, `forgetCatPath` |
+| `core/agent/tool-runner.ts` | guard'ы батча: `readPaths` (ключ `readKey(path, readPageKey)`), `catPaths`, preview/snapshot без правок, `MAX_RUN_COMMITS`, `forgetFileReads`, `forgetCatPath`; повтор чтения, `file_read_ceiling` и повтор `cat` — `loopBlocked` (считаются recovery) |
 | `core/agent/tool-args.ts` | разбор аргументов вызова: только полный JSON-объект, `MIN_FILE_CONTENT_CHARS`, `MAX_FILE_CHUNK_CHARS` (только `overwrite`/`append`), `oversizedFileMessage` |
 | `core/agent/tool-call-stream.ts` | `ToolCallAccumulator`: дельты tool_calls без парсинга, `finalize()` после `finish_reason` |
 | `core/agent/tool-events.ts` | `notifyTool` — проброс tool-событий наружу |
@@ -379,14 +382,15 @@
 | `core/agent/memory.ts` | `compressHistory` — сжатие истории диалога (`COMPACT_TRIGGER`) |
 | `core/agent/account-memory.ts` | долговременные факты аккаунта в KV (`ACCOUNT_MEMORY_PREFIX`, лимиты, формат блока) |
 | `core/agent/project-rules.ts` | правила проекта: `PROJECT_RULE_FILES`, `sanitizeProjectRules`, `injectProjectRules` (третье system-сообщение) |
-| `core/agent/loop-guard.ts` | детекторы петель (thinking/semantic/output), stagnation по Jaccard, tool-call loop, `MAX_LOOP_RECOVERIES`, тексты recovery |
+| `core/agent/github-context.ts` | GitHub в динамическом контексте: `GITHUB_CONTEXT_PREFIX`, `formatGithubContextBlock`, `injectGithubContext` (`@login` из KV и привязка проекта из `github_links`) |
+| `core/agent/loop-guard.ts` | детекторы петель (thinking/semantic/output), stagnation по Jaccard, tool-call loop, `MAX_FILE_READS_PER_PATH`, `MAX_REPEAT_READ_ROUNDS`, `MAX_LOOP_RECOVERIES`, тексты recovery |
 | `core/agent/action-guard.ts` | лимиты reasoning, `MAX_ACTION_RETRIES`, `MAX_TRUNCATION_RETRIES`, сообщения «сначала сделай» |
-| `core/agent/step-state.ts` | `StepState`: флаги шага, счётчики мутаций, коммитов, повторов |
+| `core/agent/step-state.ts` | `StepState`: флаги шага, счётчики мутаций, коммитов, петель и повторов чтения (`observeReasoning`, `recordToolSignature`, `recordLoopRecovery`, `recordRepeatRead`) |
 | `core/agent/reminders.ts` | формулировки напоминаний и контекст шага плана для модели |
 | `core/agent/patches.ts` | применение правок: `applyOnePatch`, `applyPatches`, `consumeLivePatches` |
 | `core/agent/planner.ts` | локальный план запроса: `generateRealtimePlan`, `buildWorkPlan`, `planDigest`, `getNextStep` |
 | `core/agent/plan-generator.ts` | общий план: `PLAN_SYSTEM_PROMPT`, `MAX_GENERATED_STEPS`, `MAX_SUBSTEPS`, `parsePlanStepsContent`, `generateSmartPlan` |
-| `core/agent/global-plan.ts` | представление общего плана из KV: `agentPlanView`, `currentPlanStep` |
+| `core/agent/global-plan.ts` | представление общего плана из KV: `agentPlanView` (`goal`, `steps`, `currentStep`, `progress`) |
 | `core/agent/preflight.ts` | контракт «предполётной» сводки (`PreflightResult`): ошибки и самые тяжёлые файлы для планера |
 | `core/agent/budget.ts` | недельная квота: `billableTokens`, `DEFAULT_BUDGET_LIMITS`, `UNLIMITED_WEEKLY_TOKENS`, `TESTER_WEEKLY_TOKENS`, `BUDGET_WARNING_SHARE` |
 | `core/agent/design-guide.ts` | `VISUAL_DESIGN_GUIDE` — свод правил визуала для `create_file` |
@@ -512,7 +516,7 @@
 | `lib/server/github.ts` | GitHub-мост: токен в KV, `getGithubStatus`, `connectGithub`, `disconnectGithub`, push/pull, repos, Pages, runs, artifact; ветка читается `GET /git/ref/heads/…`, обновляется `PATCH /git/refs/heads/…` (пути не объединять — на `ref` GitHub отвечает 404) |
 | `lib/server/github-oauth.ts` | OAuth App: `state`-cookie, обмен `code` → токен, scope `workflow` |
 | `lib/server/github-secret.ts` | `setGithubSecret`, `sealSecretValue` (libsodium `crypto_box_seal`), валидация имени и значения |
-| `lib/server/github-links.ts` | привязки «проект → `owner/repo` + ветка» в таблице `github_links` (`MAX_LINKS`) |
+| `lib/server/github-links.ts` | привязки «проект → `owner/repo` + ветка» в таблице `github_links` (`MAX_LINKS`), `findGithubLink` для контекста агента |
 
 ## src/db, src/types, утилиты
 
@@ -546,7 +550,8 @@
 - `lib/classes/__tests__/` — `anti-cheat`, `assignment-logic`, `dashboard`, `logic`, `module-resolver`, `report-export`, `task-generation`, `test-results` (8)
 - `lib/client/__tests__/` — `agent-report`, `agent-settings`, `chat-events`, `chat-storage`, `chat-tab`, `commands`, `editor-core` (вкладки/настройки/язык вместе), `editor-diagnostics`, `generated-tasks`, `github-links`, `markdown`, `patch-apply`, `plural`, `project-files`, `project-templates`, `projects`, `skeleton-refresh`, `sse`, `usage`, `workspace-layout`, `workspace-mode` (21)
 - `lib/core/__tests__/` — `formats`, `paths`, `pipeline` (3)
-- `lib/core/agent/__tests__/` — `account-memory`, `action-guard`, `budget`, `design-guide`, `global-plan`, `history`, `loop-guard`, `patches`, `plan-generator`, `planner`, `project-rules`, `reminders`, `runner`, `step-state`, `suggestions`, `tool-args`, `tool-call-stream`, `tool-events`, `tool-runner`, `tutor-logic` (20)
+- `lib/core/agent/__tests__/` — `account-memory`, `action-guard`, `budget`, `design-guide`, `github-context`, `global-plan`, `history`, `loop-guard`, `patches`, `plan-generator`, `planner`, `project-rules`, `reminders`, `runner`, `step-state`, `suggestions`, `tool-args`, `tool-call-stream`, `tool-events`, `tool-runner`, `tutor-logic` (21)
+- `lib/client/__tests__/agent-turn.test.ts` — чистые части хода агента: шаг плана, очередь патчей, текст ответа, подробности события
 - `lib/core/auth/__tests__/` — `session-token`, `validation` (2)
 - `lib/core/context/__tests__/` — `builder` (1)
 - `lib/core/diff/__tests__/` — `diff` (парсер + аппликатор), `stream`, `view` (3)

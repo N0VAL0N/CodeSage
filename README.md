@@ -186,7 +186,7 @@ pnpm dev                                   # http://localhost:3000 (turbo → @c
 |---|---|
 | `pnpm dev` / `pnpm build` / `pnpm lint` / `pnpm test` / `pnpm check-types` | корень: `turbo run …` по воркспейсам (`apps/web`, `packages/content`) |
 | `pnpm --filter @codesage/web run start` | прод-запуск Next.js после сборки (wasm синхронизируется в `dev`/`build` и `postinstall`) |
-| `pnpm --filter @codesage/web test` / `… run test:watch` | Vitest: сейчас **109 файлов / 894 теста** |
+| `pnpm --filter @codesage/web test` / `… run test:watch` | Vitest: сейчас **111 файлов / 911 тестов** |
 | `pnpm --filter @codesage/web run licenses:check` | аудит лицензий по установленным `node_modules` (коммерческая совместимость) |
 | `pnpm --filter @codesage/web run test:cache` | проверка кэш-префиксов промптов |
 | `pnpm --filter @codesage/web run db:push` / `… db:studio` | миграции и студия Drizzle (читают `apps/web/.env.local`) |

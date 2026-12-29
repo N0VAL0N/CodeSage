@@ -4,8 +4,8 @@
 > **Не вставляйте сюда секреты:** `DEEPSEEK_API_KEY`, `DATABASE_URL`, токены Redis, пароли, cookies и git PAT. Если секрет всё же попал в текст — замените его на `<redacted>`.
 > Для скриншотов и логов добавьте ссылки на файлы или вставьте текст в блоки ниже.
 >
-> Актуальный автоматический гейт (29.12.2026): `check-types`, `lint`, `test` — **109 файлов / 894 теста**,
-> `build` — зелёный (см. §25–§27), тот же набор плюс `licenses:check` идёт в GitHub Actions
+> Актуальный автоматический гейт (29.12.2026): `check-types`, `lint`, `test` — **111 файлов / 911 тестов**,
+> `build` — зелёный (см. §25–§28), тот же набор плюс `licenses:check` идёт в GitHub Actions
 > (`.github/workflows/ci.yml`). Ручная проверка ниже — исторический снимок на `2103f81`
 > (13.12.2026); после неё продукт заметно изменился (см. `story.md`), поэтому перед релизом нужен
 > новый ручной прогон: тема лендинга, тарифы в профиле, генератор задач и практика, статусы сдач,
@@ -600,3 +600,39 @@ npm run dev
   `history.test.ts` +4 (`appendHistoryTurn`, разные срезы по строкам),
   `runner.test.ts` +2 (`produced` и событие `plan_step_done`).
 - **Документы:** `story.md`, `AGENTS.md`, `FILES.md`, `README.md`, `function.md`.
+
+## 28. Автоматический прогон 29.12.2026 — петли останавливаются, публикация первым шагом, `@login` в контексте
+
+- **Гейт:** `check-types` — зелёный (`next typegen` + `tsc --noEmit`); `lint` — зелёный;
+  `test` — **111 файлов / 911 тестов**; `build` — зелёный.
+- **`loop_detected` не останавливал шаг.** Три причины: зацикленный раунд с `tool_calls`
+  детектор игнорировал; `file_read_ceiling` и повтор прочитанного фрагмента отвечали текстом,
+  но не помечались `loopBlocked`, поэтому счётчик recovery не рос; повтор `read_file`
+  возвращал заметку бесконечно. Теперь `loop_detected` разбирается всегда (вызовы
+  зацикленного раунда не исполняются; `/api/agent/chat` не сохраняет и не отдаёт их),
+  повтор фрагмента сверх `MAX_REPEAT_READ_ROUNDS = 2` и потолок чтений — `loopBlocked`,
+  повтор `cat` — `callFailed` (не действие). Счётчики петель переехали в `StepState`
+  (`observeReasoning`, `recordToolSignature`, `recordLoopRecovery`, `recordRepeatRead`) и
+  обнуляются на продуктивном действии.
+- **Публикация первым шагом.** `PLAN_SYSTEM_PROMPT` для бота/мини-приложения/сайта ставит
+  первым этапом `github_create_repo → github_push → github_enable_pages → github_check_build`;
+  правило `buildSystemInstruction` добавляет «404 на адресе страницы — включи Pages сам».
+  Промпт — отдельный коммит (второй system-месседж `dev_solo`).
+- **`@login` в динамическом контексте.** Новый `core/agent/github-context.ts`
+  (`GITHUB_CONTEXT_PREFIX`, `formatGithubContextBlock`, `injectGithubContext`) вставляет блок
+  `[GITHUB]` после ведущих system-сообщений: логин из KV (`getGithubStatus`) и привязка
+  проекта из `github_links` (новый `findGithubLink`). Кэш-префикс и инструкция контура целы.
+- **Распил.** `lib/client/agent-turn.ts` — чистые части хода (`toPlanStepContext`,
+  `currentPlanStepContext`, `remainingPlanSteps`, `proposedPatches`, `finalAgentText`,
+  `toolEventDetail`); `hooks/use-assignment-submission.ts` — сдача задания;
+  `components/project/SessionBanners.tsx` — баннеры воркспейса. Убраны мёртвые экспорты
+  (`PatchEntry`, `UseAgentChatOptions`, `currentPlanStep`).
+- **Тесты:** `step-state.test.ts` +3 (застой/повтор reason, отпечаток вызовов, лимиты
+  recovery и повтора чтения), `tool-runner.test.ts` +2 (повтор фрагмента → петля, потолок
+  чтений → `loopBlocked`), `runner.test.ts` +2 (бесконечное повторное чтение →
+  `incompleteStep`; `loop_detected` с `tool_calls` не исполняет вызов), новый
+  `github-context.test.ts` (4), новый `lib/client/__tests__/agent-turn.test.ts` (5),
+  `plan-generator.test.ts` +1, `profiles.test.ts` +2 проверки порядка публикации. Три
+  «долгих» теста раньше читали один и тот же файл по кругу — теперь разные файлы.
+- **Документы:** `story.md`, `FILES.md`, `HARDCODE.md` (`MAX_REPEAT_READ_ROUNDS`), `AGENTS.md`,
+  `README.md`, `function.md`.
