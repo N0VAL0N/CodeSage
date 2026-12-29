@@ -171,6 +171,9 @@ describe('системный промпт контура', () => {
     expect(dev).toContain('сразу вызывай github_create_repo с именем из названия проекта');
     expect(dev).toContain('не спрашивай имя');
     expect(dev).toContain('песочница — источник истины');
+    // Порядок публикации: репозиторий и Pages заводятся до первой сборки.
+    expect(dev).toContain('github_create_repo → github_push → github_enable_pages → github_check_build');
+    expect(dev).toContain('адрес страницы отдаёт 404');
 
     expect(teacher).not.toContain('Публикация в GitHub');
     expect(teacher).not.toContain('github_push');

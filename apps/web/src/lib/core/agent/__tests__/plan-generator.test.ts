@@ -30,6 +30,13 @@ describe('планировщик агента', () => {
     expect(PLAN_SYSTEM_PROMPT).toContain(`до ${MAX_SUBSTEPS} микро-шагов`);
   });
 
+  it('ставит публикацию первым этапом для бота, мини-приложения и сайта', () => {
+    expect(PLAN_SYSTEM_PROMPT).toContain('первым этапом ставь публикацию');
+    expect(PLAN_SYSTEM_PROMPT).toContain('github_create_repo');
+    expect(PLAN_SYSTEM_PROMPT).toContain('github_enable_pages');
+    expect(PLAN_SYSTEM_PROMPT).toContain('ссылка на страницу отдаёт 404');
+  });
+
   it('обрезает план до трёх этапов даже если модель вернула больше', () => {
     const raw = JSON.stringify(Array.from({ length: 8 }, (_, index) => step(index + 1)));
 
