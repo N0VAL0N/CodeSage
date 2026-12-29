@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import {
   DEFAULT_CONTEXT_POLICY,
+  MAX_HISTORY_MESSAGES,
   MAX_MESSAGE_REASONING_CHARS,
+  appendHistoryTurn,
   applyContextPolicy,
   buildCompacted,
   compactLocally,
@@ -136,6 +138,39 @@ describe('dedupeFileReads', () => {
 
     expect(String(result[2].content)).toContain('актуальная версия ниже');
     expect(result[4].content).toBe(page1);
+  });
+
+  it('разные срезы по строкам одного файла не считаются повтором', () => {
+    const linesCall = (id: string, start: number, end: number): AgentMessage => ({
+      role: 'assistant',
+      content: null,
+      tool_calls: [
+        {
+          id,
+          type: 'function',
+          function: {
+            name: 'read_file',
+            arguments: JSON.stringify({ path: 'src/Big.tsx', start, end }),
+          },
+        },
+      ],
+    });
+    const messages: AgentMessage[] = [
+      PREFIX,
+      linesCall('l1', 1, 20),
+      toolResult('l1', 'x'.repeat(120)),
+      linesCall('l2', 21, 40),
+      toolResult('l2', 'y'.repeat(120)),
+      linesCall('l3', 1, 20),
+      toolResult('l3', 'z'.repeat(120)),
+    ];
+
+    const result = dedupeFileReads(messages);
+
+    // Первый срез устарел (его прочитали заново), второй и третий — разные фрагменты.
+    expect(String(result[2].content)).toContain('актуальная версия ниже');
+    expect(result[4].content).toBe('y'.repeat(120));
+    expect(result[6].content).toBe('z'.repeat(120));
   });
 });
 
@@ -477,6 +512,81 @@ describe('needsThinkingFallback', () => {
     expect(
       needsThinkingFallback([{ ...messages[1], reasoning_content: 'думаю' }, ...messages.slice(0, 1)]),
     ).toBe(false);
+  });
+});
+
+describe('appendHistoryTurn', () => {
+  it('кладёт в память весь ход: вызовы инструментов и их результаты', () => {
+    const produced: AgentMessage[] = [
+      {
+        role: 'assistant',
+        content: null,
+        tool_calls: [
+          {
+            id: 'c1',
+            type: 'function',
+            function: { name: 'create_file', arguments: '{"path":"src/App.tsx","content":"..."}' },
+          },
+        ],
+      },
+      { role: 'tool', tool_call_id: 'c1', content: 'Успех: файл src/App.tsx создан.' },
+      { role: 'assistant', content: 'Готово.' },
+    ];
+
+    const history = appendHistoryTurn([], 'создай App', produced, { text: 'Готово.' });
+
+    expect(history).toHaveLength(4);
+    expect(history[0]).toEqual({ role: 'user', content: 'создай App' });
+    expect(history[2]).toEqual({ role: 'tool', tool_call_id: 'c1', content: 'Успех: файл src/App.tsx создан.' });
+    expect(history[3].content).toBe('Готово.');
+  });
+
+  it('без produced пишет прежнюю пару «вопрос — итоговый текст»', () => {
+    const history = appendHistoryTurn([], 'привет', undefined, { text: 'Ответ', reasoning: 'думал' });
+
+    expect(history).toEqual([
+      { role: 'user', content: 'привет' },
+      { role: 'assistant', content: 'Ответ', reasoning_content: 'думал' },
+    ]);
+  });
+
+  it('обрезка не оставляет ведущих tool-сообщений и вызовов без результатов', () => {
+    const produced: AgentMessage[] = [
+      {
+        role: 'assistant',
+        content: null,
+        tool_calls: [
+          {
+            id: 'c1',
+            type: 'function',
+            function: { name: 'read_file', arguments: '{"path":"src/App.tsx"}' },
+          },
+        ],
+      },
+      { role: 'tool', tool_call_id: 'c1', content: 'код' },
+      { role: 'assistant', content: 'итог' },
+    ];
+
+    const full = appendHistoryTurn([], 'запрос', produced, { text: 'итог' });
+    expect(full).toHaveLength(4);
+    expect(full[2].role).toBe('tool');
+
+    // Окно в 2 сообщения не может начинаться с tool или с вызова без результата.
+    const tail = appendHistoryTurn([], 'запрос', produced, { text: 'итог' }, 2);
+    expect(tail).toEqual([{ role: 'assistant', content: 'итог' }]);
+  });
+
+  it('длинная история режется до MAX_HISTORY_MESSAGES, хвост остаётся свежим', () => {
+    const long: AgentMessage[] = Array.from({ length: MAX_HISTORY_MESSAGES }, (_, index) => ({
+      role: 'assistant' as const,
+      content: `ход ${index}`,
+    }));
+
+    const trimmed = appendHistoryTurn(long, 'запрос', undefined, { text: 'ответ' });
+
+    expect(trimmed).toHaveLength(MAX_HISTORY_MESSAGES);
+    expect(trimmed[trimmed.length - 1].content).toBe('ответ');
+    expect(trimmed.some((message) => message.content === 'ход 0')).toBe(false);
   });
 });
 

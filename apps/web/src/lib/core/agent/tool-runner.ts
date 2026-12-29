@@ -1,5 +1,5 @@
 import type { CodeSageEngine } from '../../ide/engine';
-import { FILE_PAGE_CHARS } from '../../ide/file-page';
+import { FILE_PAGE_CHARS, readKey, readPageKey } from '../../ide/file-page';
 import { catTarget } from '../../ide/shell';
 import { normalizeVfsPath } from '../../ide/vfs-path';
 import { executeIdeTool, type ToolScope } from '../../ide/tools/executor';
@@ -26,13 +26,12 @@ import { notifyTool, type AgentToolCall, type AgentToolEvent } from './tool-even
 export const MAX_RUN_COMMITS = 2;
 
 /**
- * Ключ чтения в `readPaths`: полное чтение — путь, страница — путь со
- * смещением. Иначе вторая страница большого файла считалась бы повтором и
- * модель не смогла бы дочитать файл до конца.
+ * Ключ чтения в `readPaths`: полное чтение — путь, фрагмент — путь со
+ * страницей (`readPageKey` в `lib/ide/file-page.ts`). Иначе вторая страница
+ * большого файла считалась бы повтором, а `start: 10` — тем же куском, что
+ * `offset: 10`. Реэкспорт: по этому имени ключ ищут тесты и guard'ы.
  */
-export function readKey(path: string, offset = 0): string {
-  return offset > 0 ? `${path}#${offset}` : path;
-}
+export { readKey };
 
 /** Запись или патч файла сбрасывает все прочитанные страницы этого пути. */
 export function forgetFileReads(readPaths: Set<string>, path: string): void {
@@ -51,11 +50,12 @@ export function forgetCatPath(catPaths: Set<string>, path: string): void {
   catPaths.delete(normalizeVfsPath(path));
 }
 
-/** Смещение страницы из аргументов `read_file` (0 — чтение с начала файла). */
-function pageOffsetOf(args: Record<string, unknown>): number {
-  const raw = args.offset;
-  const value = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw) : 0;
-  return Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+/** Подпись страницы чтения для сообщения модели: offset, строки, оглавление, символ. */
+function readPageLabel(page: string): string {
+  if (page === 'outline') return 'оглавление';
+  if (page.startsWith('symbol:')) return `символ ${page.slice('symbol:'.length)}`;
+  if (page.startsWith('L')) return `строки ${page.slice(1).replace('-', '–').replace(/-$/, '+')}`;
+  return `offset ${page}`;
 }
 
 /** Файл, который показывает `cat`, если вызов — это `cat`; иначе null. */
@@ -219,8 +219,9 @@ function currentFileContent(engine: CodeSageEngine, path: string): string {
 async function runSingleCall(prepared: PreparedCall, ctx: CallContext): Promise<CallOutcome> {
   const { call, preflightError, denied } = prepared;
   const path = typeof call.args.path === 'string' ? call.args.path.trim() : '';
-  // Страницы одного файла читаются независимо: ключ учитывает offset.
-  const readPage = call.name === 'read_file' ? pageOffsetOf(call.args) : 0;
+  // Страницы одного файла читаются независимо: ключ учитывает и offset, и
+  // строки, и оглавление, и имя символа (`readPageKey`).
+  const readPage = call.name === 'read_file' ? readPageKey(call.args) : '';
   const readTarget = readKey(path, readPage);
   const catPath = catPathOf(call);
   const base = {
@@ -263,7 +264,7 @@ async function runSingleCall(prepared: PreparedCall, ctx: CallContext): Promise<
     }
   } else if (call.name === 'read_file' && path && ctx.readPaths.has(readTarget)) {
     // Повторное чтение уже прочитанного файла — лишние токены и раунд.
-    result = `[read_file ${path}${readPage > 0 ? ` (offset ${readPage})` : ''}: эта часть файла уже прочитана в этом запуске, актуальное содержимое выше. Продолжение — с другого offset.]`;
+    result = `[read_file ${path}${readPage ? ` (${readPageLabel(readPage)})` : ''}: эта часть файла уже прочитана в этом запуске, актуальное содержимое выше. Другой фрагмент — read_file с start/end, outline: true или symbol.]`;
   } else if (
     call.name === 'read_file' &&
     path &&
@@ -275,7 +276,7 @@ async function runSingleCall(prepared: PreparedCall, ctx: CallContext): Promise<
   } else if (
     call.name === 'read_file' &&
     path &&
-    readPage === 0 &&
+    readPage === '' &&
     hasFreshFileRead(ctx.messages, path, currentFileContent(ctx.engine, path))
   ) {
     // Файл не менялся с прошлого чтения (возможно, в предыдущем запуске):
@@ -451,7 +452,7 @@ export async function executeToolBatch({
 
     if (outcome.executed) {
       if (call.name === 'read_file' && path && !callFailed) {
-        batchReadPaths.push(readKey(path, pageOffsetOf(call.args)));
+        batchReadPaths.push(readKey(path, readPageKey(call.args)));
         readCounts.set(path, (readCounts.get(path) ?? 0) + 1);
       }
 

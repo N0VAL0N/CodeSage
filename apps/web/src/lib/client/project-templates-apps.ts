@@ -356,6 +356,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
+        with:
+          # Pages может быть ещё не включён (github_enable_pages не вызван):
+          # без enablement: true configure-pages падает «Get Pages site failed»
+          # и деплой мини-приложения не доходит до публикации.
+          enablement: true
       - uses: actions/upload-pages-artifact@v3
         with:
           path: .

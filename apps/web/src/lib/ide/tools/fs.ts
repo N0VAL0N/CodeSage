@@ -6,11 +6,27 @@ export const fsTools = [
     function: {
       name: "read_file",
       description:
-        `Читает файл. За вызов возвращается до ${FILE_PAGE_CHARS} символов: в конце ответа написано, сколько показано из скольки и какой offset у остатка — продолжение читай этим же read_file с offset. Файл меньше лимита приходит целиком. Искать по проекту — search_code.`,
+        `Читает файл. За вызов возвращается до ${FILE_PAGE_CHARS} символов с подписью «показаны строки … из …». Способы: start/end — строки start..end (номера строк от 1); symbol: "имя" — объявление функции или класса целиком; outline: true — оглавление файла (объявления и строки, без тела); offset/limit — срез по символам. Не читай файл целиком, если нужен один фрагмент: возьми outline, symbol или start/end. Искать по проекту — search_code (можно с context).`,
       parameters: {
         type: "object",
         properties: {
           path: { type: "string", description: "Путь к файлу (например, src/App.tsx)" },
+          start: {
+            type: "number",
+            description: "Первая строка фрагмента (от 1). Вместе с end читает только эти строки.",
+          },
+          end: {
+            type: "number",
+            description: "Последняя строка фрагмента (включительно). Без end — до конца файла в пределах лимита.",
+          },
+          symbol: {
+            type: "string",
+            description: "Имя функции/класса: вернёт только его объявление (ищется по оглавлению файла).",
+          },
+          outline: {
+            type: "boolean",
+            description: "true — вернуть оглавление файла (объявления с номерами строк) вместо текста.",
+          },
           offset: {
             type: "number",
             description:

@@ -66,4 +66,34 @@ describe('searchCode', () => {
     expect(result.split('src/file').length - 1).toBeLessThanOrEqual(8);
     expect(result).toContain('обрезан');
   });
+
+  it('context показывает строки вокруг совпадения и помечает его', () => {
+    const files = {
+      'src/cart.ts': [
+        'export function total(items: number[]) {',
+        '  const clean = items.filter(Boolean);',
+        '  return clean.reduce((sum, item) => sum + item, 0);',
+        '}',
+      ].join('\n'),
+    };
+
+    const result = searchCode('reduce', source(files), 1);
+
+    expect(result).toContain('» L3: return clean.reduce');
+    expect(result).toContain('  L2: const clean = items.filter(Boolean);');
+    expect(result).toContain('  L4: }');
+    expect(result).not.toContain('L1:');
+  });
+
+  it('context сверх лимита обрезается до SEARCH_CONTEXT_LINES', () => {
+    const lines = Array.from({ length: 20 }, (_, index) => `line ${index + 1}`);
+    lines[9] = 'needle here';
+
+    const result = searchCode('needle', source({ 'src/big.ts': lines.join('\n') }), 99);
+
+    expect(result).toContain('L7:');
+    expect(result).not.toContain('L6:');
+    expect(result).toContain('L13:');
+    expect(result).not.toContain('L14:');
+  });
 });

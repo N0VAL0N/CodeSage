@@ -7,6 +7,8 @@
  *    иначе сжатие сдвинет байты префикса и кэш обнулится.
  */
 
+import { readKey, readPageKey } from '../../ide/file-page';
+
 export type ChatRole = 'system' | 'user' | 'assistant' | 'tool';
 
 export interface ToolCall {
@@ -148,20 +150,19 @@ export function needsThinkingFallback(messages: readonly AgentMessage[]): boolea
 interface ToolMeta {
   name: string;
   path: string | null;
-  /** Смещение страницы у `read_file`: разные страницы одного файла нужны обе. */
-  page: number;
+  /** Страница `read_file` (offset, start/end, outline, symbol): разные фрагменты нужны все. */
+  page: string;
 }
 
-function toolArgsFor(args: string): { path: string | null; page: number } {
+function toolArgsFor(args: string): { path: string | null; page: string } {
   try {
     const parsed: unknown = JSON.parse(args || '{}');
-    if (typeof parsed !== 'object' || parsed === null) return { path: null, page: 0 };
-    const record = parsed as { path?: unknown; offset?: unknown };
+    if (typeof parsed !== 'object' || parsed === null) return { path: null, page: '' };
+    const record = parsed as Record<string, unknown>;
     const path = typeof record.path === 'string' && record.path.length > 0 ? record.path : null;
-    const offset = typeof record.offset === 'number' ? record.offset : Number(record.offset);
-    return { path, page: Number.isFinite(offset) && offset > 0 ? offset : 0 };
+    return { path, page: readPageKey(record) };
   } catch {
-    return { path: null, page: 0 };
+    return { path: null, page: '' };
   }
 }
 
@@ -179,13 +180,13 @@ function collectToolMeta(messages: readonly AgentMessage[]): Map<string, ToolMet
 }
 
 function stubFor(meta: ToolMeta): string {
-  const target = meta.path ? ` ${meta.path}${meta.page > 0 ? ` (offset ${meta.page})` : ''}` : '';
+  const target = meta.path ? ` ${meta.path}${meta.page ? ` (${meta.page})` : ''}` : '';
   return `[${meta.name}${target}: результат уже был выше, актуальная версия ниже]`;
 }
 
 /** Ключ чтения: последняя страница каждого файла и каждая страница — отдельно. */
 function readKeyFor(meta: ToolMeta): string | null {
-  return meta.path ? `${meta.path}#${meta.page}` : null;
+  return meta.path ? readKey(meta.path, meta.page) : null;
 }
 
 /**
@@ -230,7 +231,7 @@ export function dedupeFileReads(messages: readonly AgentMessage[]): AgentMessage
       message.content.length > SHORT_RESULT &&
       lastContentIndex.get(message.content) !== index
     ) {
-      return { ...message, content: stubFor(info ?? { name: 'tool', path: null, page: 0 }) };
+      return { ...message, content: stubFor(info ?? { name: 'tool', path: null, page: '' }) };
     }
 
     return message;
@@ -488,4 +489,49 @@ export function pruneOrphanToolMessages(messages: readonly AgentMessage[]): Agen
   }
 
   return result;
+}
+
+/**
+ * Дописывает ход диалога в короткую память клиента.
+ *
+ * Раньше клиент клал в историю только «текст пользователя + итоговый текст», и
+ * следующий запрос не видел ни вызовов инструментов, ни их результатов: агент
+ * «забывал» файлы, которые сам создал две секунды назад, и читал проект заново
+ * (в KV при этом лежал полный ход — отсюда расхождение после перезагрузки).
+ * Теперь в историю идёт весь `produced` прогона, а обрезка до
+ * `MAX_HISTORY_MESSAGES` не оставляет ведущих `tool`-сообщений и
+ * `assistant(tool_calls)` без результатов — иначе DeepSeek ответит 400.
+ */
+export function appendHistoryTurn(
+  history: readonly AgentMessage[],
+  userText: string,
+  produced: readonly AgentMessage[] | undefined,
+  fallback: { text: string; reasoning?: string },
+  maxMessages: number = MAX_HISTORY_MESSAGES,
+): AgentMessage[] {
+  const turn: AgentMessage[] = [{ role: 'user', content: userText }];
+
+  if (produced && produced.length > 0) {
+    turn.push(...produced);
+  } else {
+    turn.push({
+      role: 'assistant',
+      content: fallback.text,
+      ...(fallback.reasoning ? { reasoning_content: fallback.reasoning } : {}),
+    });
+  }
+
+  const merged = [...history, ...turn];
+  if (merged.length <= maxMessages) return merged;
+
+  let start = merged.length - maxMessages;
+  while (
+    start < merged.length &&
+    (merged[start].role === 'tool' ||
+      (merged[start].role === 'assistant' && (merged[start].tool_calls?.length ?? 0) > 0))
+  ) {
+    start += 1;
+  }
+
+  return merged.slice(start);
 }

@@ -112,3 +112,118 @@ export function filePageNote(path: string, page: FilePage): string {
 
   return `\n\n[${path}: показано ${page.shown} из ${page.total} символов (строки ${page.firstLine}–${page.lastLine} из ${page.totalLines}); ${tail}]`;
 }
+
+/**
+ * Ключ страницы чтения для guard'ов (`readPaths`, дедупликация истории).
+ *
+ * Модель называет место фрагмента по-разному: смещением символов (`offset`),
+ * номерами строк (`start`/`end`), оглавлением (`outline`) или именем символа
+ * (`symbol`). Разные фрагменты одного файла должны иметь разные ключи, иначе
+ * вторая страница считалась бы повтором первой, а `start: 10` — тем же
+ * фрагментом, что `offset: 10`. Пустая строка — чтение файла с начала.
+ */
+export function readPageKey(args: Record<string, unknown>): string {
+  if (args.outline === true) return 'outline';
+
+  const symbol = typeof args.symbol === 'string' ? args.symbol.trim() : '';
+  if (symbol.length > 0) return `symbol:${symbol.toLowerCase()}`;
+
+  const offset = positiveInt(args.offset, 0);
+  if (offset > 0) return String(offset);
+
+  const start = positiveInt(args.start, 0);
+  const end = positiveInt(args.end, 0);
+  if (start > 1 || end > 0) return `L${Math.max(1, start)}-${end > 0 ? end : ''}`;
+
+  return '';
+}
+
+/** Ключ пути в `readPaths`: страница дописывается к пути через `#`. */
+export function readKey(path: string, page = ''): string {
+  return page ? `${path}#${page}` : path;
+}
+
+export interface LineRange {
+  /** Первая показанная строка (1-based). */
+  start: number;
+  /** Последняя показанная строка (1-based). */
+  end: number;
+  /** Текст показанных строк (без подписи). */
+  text: string;
+  /** Сколько символов реально показано. */
+  shown: number;
+  /** Всего строк в файле. */
+  totalLines: number;
+  /** Строка продолжения или null, если дальше ничего нет. */
+  next: number | null;
+  /** Запрошенный `start` оказался за концом файла. */
+  pastEnd: boolean;
+}
+
+/**
+ * Срез файла по номерам строк: так модель думает о файле, когда видит
+ * «строки 12–30» в подсказке `search_code` или оглавлении. Размер всё равно
+ * ограничен `FILE_PAGE_CHARS` — иначе сообщение истории молча срежется.
+ * Строка целиком в лимит не влезает — она отдаётся одна (обрезанной быть не
+ * должна: по обрезанной строке нельзя вернуть патч).
+ */
+export function takeLineRange(content: string, start: unknown, end: unknown): LineRange {
+  const totalLines = countTextLines(content);
+  const lines = content.split('\n').slice(0, totalLines);
+  const first = Math.max(1, positiveInt(start, 1) || 1);
+  const requestedEnd = positiveInt(end, 0);
+  const last = requestedEnd > 0 ? Math.max(first, Math.min(requestedEnd, totalLines)) : totalLines;
+
+  if (totalLines === 0 || first > totalLines) {
+    return {
+      start: first,
+      end: first,
+      text: '',
+      shown: 0,
+      totalLines,
+      next: null,
+      pastEnd: true,
+    };
+  }
+
+  const shownLines: string[] = [];
+  let shown = 0;
+  let cursor = first;
+  for (; cursor <= last; cursor += 1) {
+    const line = lines[cursor - 1] ?? '';
+    const extra = line.length + (shownLines.length > 0 ? 1 : 0);
+    if (shownLines.length > 0 && shown + extra > FILE_PAGE_CHARS) break;
+    shownLines.push(line);
+    shown += extra;
+  }
+
+  const endLine = cursor - 1;
+  return {
+    start: first,
+    end: endLine,
+    text: shownLines.join('\n'),
+    shown,
+    totalLines,
+    next: endLine < totalLines ? endLine + 1 : null,
+    pastEnd: false,
+  };
+}
+
+/** Подпись к срезу по строкам: границы, остаток и с чего продолжать. */
+export function lineRangeNote(path: string, range: LineRange): string {
+  if (range.pastEnd) {
+    return `\n\n[${path}: строк всего ${range.totalLines}, start ${range.start} — за концом файла]`;
+  }
+
+  const whole = range.start === 1 && range.end === range.totalLines;
+  if (whole) {
+    return `\n\n[${path}: строк ${range.totalLines}, символов ${range.shown} — файл показан целиком]`;
+  }
+
+  const tail =
+    range.next === null
+      ? 'это конец файла'
+      : `продолжение — read_file с start: ${range.next}`;
+
+  return `\n\n[${path}: показаны строки ${range.start}–${range.end} из ${range.totalLines} (символов ${range.shown}); ${tail}]`;
+}

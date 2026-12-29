@@ -33,6 +33,23 @@ function createEngine(files: Record<string, string>): FakeEngine {
   return { engine: engine as unknown as CodeSageEngine, store };
 }
 
+/** Файл с объявлениями: по нему проверяются outline, symbol и чтение по строкам. */
+const CART = [
+  "import { useState } from 'react';",
+  '',
+  'export function calculateTotal(items: number[]): number {',
+  '  return items.reduce((sum, item) => sum + item, 0);',
+  '}',
+  '',
+  'export class Cart {',
+  '  add(item: number) {',
+  '    return item;',
+  '  }',
+  '}',
+  '',
+  'export const EMPTY_CART = 0;',
+].join('\n');
+
 describe('create_file', () => {
   it('без path не исполняется и объясняет модели, что повторить', async () => {
     const { engine, store } = createEngine({ 'src/App.tsx': 'код' });
@@ -403,6 +420,55 @@ describe('read_file', () => {
     );
 
     expect(result).toContain('за концом файла');
+  });
+
+  it('start/end читает строки, а не символы, и подписывает границы', async () => {
+    const { engine } = createEngine({ 'src/App.tsx': CART });
+
+    const result = await executeIdeTool(
+      'read_file',
+      { path: 'src/App.tsx', start: 3, end: 5 },
+      engine,
+    );
+
+    expect(result.startsWith('export function calculateTotal')).toBe(true);
+    expect(result).toContain('показаны строки 3–5 из 13');
+    expect(result).toContain('продолжение — read_file с start: 6');
+    expect(result).not.toContain('export class Cart');
+  });
+
+  it('outline отдаёт объявления с номерами строк без тела файла', async () => {
+    const { engine } = createEngine({ 'src/App.tsx': CART });
+
+    const result = await executeIdeTool('read_file', { path: 'src/App.tsx', outline: true }, engine);
+
+    expect(result).toContain('3: функция calculateTotal');
+    expect(result).toContain('7: класс Cart');
+    expect(result).not.toContain('items.reduce');
+  });
+
+  it('symbol отдаёт только объявление функции', async () => {
+    const { engine } = createEngine({ 'src/App.tsx': CART });
+
+    const result = await executeIdeTool(
+      'read_file',
+      { path: 'src/App.tsx', symbol: 'calculateTotal' },
+      engine,
+    );
+
+    expect(result.startsWith('export function calculateTotal')).toBe(true);
+    expect(result).toContain('return items.reduce');
+    expect(result).not.toContain('export class Cart');
+    expect(result).toContain('показаны строки 3–5 из 13');
+  });
+
+  it('неизвестный symbol подсказывает оглавление, а не молчит', async () => {
+    const { engine } = createEngine({ 'src/App.tsx': CART });
+
+    const result = await executeIdeTool('read_file', { path: 'src/App.tsx', symbol: 'nope' }, engine);
+
+    expect(result).toContain('не найден в оглавлении');
+    expect(result).toContain('outline: true');
   });
 });
 

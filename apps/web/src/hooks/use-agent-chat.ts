@@ -46,7 +46,7 @@ import {
 import { checkAssignmentRequest } from "@/lib/classes/assignment-logic";
 import type { SubmissionEventEntry } from "@/lib/classes/test-results";
 import type { BudgetState } from "@/lib/core/agent/budget";
-import type { AgentMessage } from "@/lib/core/agent/history";
+import { appendHistoryTurn, type AgentMessage } from "@/lib/core/agent/history";
 import { PLAN_NODE_IDS, planDigest, planProgressOf } from "@/lib/core/agent/planner";
 import { formatToolArgsForLog } from "@/lib/core/agent/tool-args";
 import {
@@ -605,15 +605,12 @@ export function useAgentChat({
         }
 
         // Ход диалога — в короткую память: следующий запрос увидит предыдущие.
-        historyRef.current = [
-          ...historyRef.current,
-          { role: "user", content: text },
-          {
-            role: "assistant",
-            content: result.text,
-            ...(result.reasoning ? { reasoning_content: result.reasoning } : {}),
-          },
-        ];
+        // В историю идёт весь `produced` прогона (вызовы инструментов и их
+        // результаты), иначе агент не помнит файлы, которые сам же и записал.
+        historyRef.current = appendHistoryTurn(historyRef.current, text, result.produced, {
+          text: result.text,
+          ...(result.reasoning ? { reasoning: result.reasoning } : {}),
+        });
         setMemoryCount(historyRef.current.length);
         // Остаток квоты — из последнего ответа сервера (может отсутствовать без KV).
         if (result.budget) setBudget(result.budget);

@@ -1591,5 +1591,38 @@ describe('валидация инструментов и закрытие шаг
     expect(recovery?.content).toContain('зациклился');
     expect(result.text).toBe('Готово.');
   });
+
+  it('возвращает произведённые сообщения хода, чтобы следующий запрос помнил файлы', async () => {
+    const { engine, store } = createEngine({});
+    mockChat([
+      {
+        type: 'tool_calls',
+        toolCalls: [
+          {
+            id: 'c1',
+            name: 'create_file',
+            args: { path: 'src/Notes.tsx', content: 'export const Notes = () => <div>ok</div>;' },
+          },
+        ],
+      },
+      { type: 'text', content: 'Файл создан.' },
+    ]);
+
+    const result = await runAgent({
+      engine,
+      payload: PAYLOAD,
+      userMessage: 'создай Notes',
+      onChunk: () => {},
+    });
+
+    expect(store['src/Notes.tsx']).toContain('Notes');
+    expect(result.produced?.map((message) => message.role)).toEqual(['assistant', 'tool', 'assistant']);
+    expect(result.produced?.[0].tool_calls?.[0].id).toBe('c1');
+    expect(result.produced?.[1].tool_call_id).toBe('c1');
+    expect(result.produced?.[1].content).toContain('Успех: файл src/Notes.tsx создан');
+    expect(result.produced?.[2].content).toBe('Файл создан.');
+    // Служебных напоминаний в память хода не кладём.
+    expect(result.produced?.some((message) => message.role === 'system')).toBe(false);
+  });
 });
 

@@ -804,9 +804,14 @@ export async function createGithubRepo(
   });
 
   if (created.status === 422) {
+    // Занятое имя — не «неизвестно что делать»: у аккаунта уже может быть этот
+    // репозиторий, тогда нужен push, а если имя занято чужим — подойдёт name-2.
+    const suggestion = `${name}-2`;
     throw new GithubError(
       "conflict",
-      `Репозиторий «${name}» не создан: имя уже занято или недопустимо (${created.message || "422"}).`,
+      `Репозиторий «${name}» не создан: имя уже занято или недопустимо (${created.message || "422"}). ` +
+        `Если репозиторий уже твой — не создавай новый, вызывай github_push с repo: <логин>/${name}. ` +
+        `Иначе возьми другое имя, например «${suggestion}», и повтори github_create_repo.`,
     );
   }
   if (created.status !== 201) throw fail("создание репозитория", created);

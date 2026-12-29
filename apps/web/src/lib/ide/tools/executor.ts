@@ -16,7 +16,8 @@ import { filesLabel } from '@/lib/client/plural';
 import { rememberProjectGithubLink } from '@/lib/client/github-links';
 import { isPushablePath } from '@/lib/github/repo';
 import { isDeviceMode } from '../browser/protocol';
-import { FILE_PAGE_CHARS, filePageNote, isWholeFile, takeFilePage } from '../file-page';
+import { FILE_PAGE_CHARS, filePageNote, isWholeFile, lineRangeNote, takeFilePage, takeLineRange } from '../file-page';
+import { formatFileOutline, missingSymbolMessage, readSymbolFragment } from '../file-outline';
 import { executeGraphTool } from './graph';
 import { executeSearchTool } from './search';
 import { looksLikePatch } from './file-guards';
@@ -100,6 +101,25 @@ export async function executeIdeTool(
 
         const content = await engine.readFile(path);
         if (content === null) return `Файл ${path} не найден.`;
+
+        // Оглавление: объявления и строки, без тела — один дешёвый вызов вместо
+        // чтения файла целиком.
+        if (args.outline === true) return formatFileOutline(path, content);
+
+        // Фрагмент по имени символа: ровно объявление функции/класса.
+        const symbolName = asText(args.symbol).trim();
+        if (symbolName.length > 0) {
+          const fragment = readSymbolFragment(path, content, symbolName);
+          if (!fragment) return missingSymbolMessage(path, symbolName);
+          return `${fragment.range.text}${lineRangeNote(path, fragment.range)}`;
+        }
+
+        // Срез по номерам строк — так модель думает о файле, когда видит «строки
+        // 12–30» в search_code или оглавлении.
+        if (numberOf(args.start) !== undefined || numberOf(args.end) !== undefined) {
+          const range = takeLineRange(content, numberOf(args.start), numberOf(args.end));
+          return `${range.text}${lineRangeNote(path, range)}`;
+        }
 
         const offset = numberOf(args.offset);
         const limit = numberOf(args.limit);
@@ -246,7 +266,7 @@ export async function executeIdeTool(
       case "search_code": {
         const query = asText(args.query);
         if (!query) return 'Ошибка: не указан query.';
-        return executeSearchTool({ query }, engine);
+        return executeSearchTool({ query, context: args.context }, engine);
       }
 
       case "find_symbol": {

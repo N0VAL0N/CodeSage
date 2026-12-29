@@ -135,6 +135,13 @@ export interface AgentRunResult {
   incompleteStep?: boolean;
   /** Кнопки следующего шага: пользователь выбирает явно, что добавить. */
   suggestions?: FollowUpSuggestion[];
+  /**
+   * Сообщения хода, созданные этим запуском: вызовы инструментов, их
+   * результаты и ответы модели. Клиент дописывает их в короткую память, чтобы
+   * следующий запрос помнил, что агент уже прочитал и записал, а не начинал
+   * проект заново. Служебные напоминания (recovery) сюда не входят.
+   */
+  produced?: AgentMessage[];
 }
 
 export interface AgentRunnerOptions {
@@ -412,6 +419,9 @@ export async function runAgent({
   const collectedPatches: CodePatch[] = [];
   const texts: string[] = [];
   const reasonings: string[] = [];
+  // Диалог этого запуска для памяти клиента: только настоящие сообщения модели
+  // и результаты инструментов, без служебных напоминаний.
+  const produced: AgentMessage[] = [];
   // Живое применение: только когда контур разрешает правки и включён режим apply.
   const liveApply = patchMode === 'apply' && profile.fileAccess !== 'suggest';
 
@@ -528,6 +538,7 @@ export async function runAgent({
       ...(reasonings.length > 0 ? { reasoning: reasonings.join('\n') } : {}),
       ...(completedPlanSteps.length > 0 ? { completedPlanSteps } : {}),
       ...(suggestions.length > 0 ? { suggestions } : {}),
+      ...(produced.length > 0 ? { produced: [...produced] } : {}),
     };
   };
 
@@ -568,6 +579,11 @@ export async function runAgent({
     );
 
     texts.push(outcome.text);
+    produced.push({
+      role: 'assistant',
+      content: content || outcome.text,
+      ...(reasoning ? { reasoning_content: reasoning } : {}),
+    });
     collectedApplied.push(...outcome.applied);
     collectedPatches.push(...outcome.patches);
     if (outcome.applied.length > 0 || outcome.patches.length > 0) {
@@ -875,7 +891,7 @@ export async function runAgent({
 
     // Модель должна увидеть свой же вызов, иначе второй запрос будет невалидным.
     // reasoning_content возвращаем обратно: DeepSeek в thinking-режиме этого ждёт.
-    messages.push({
+    const assistantCall: AgentMessage = {
       role: 'assistant',
       content: null,
       tool_calls: toolCalls.map((call) => ({
@@ -884,7 +900,10 @@ export async function runAgent({
         function: { name: call.name, arguments: JSON.stringify(call.args) },
       })),
       ...(roundReasoning ? { reasoning_content: roundReasoning } : {}),
-    });
+    };
+    messages.push(assistantCall);
+    produced.push(assistantCall);
+    const beforeBatch = messages.length;
 
     const batch = await executeToolBatch({
       profile,
@@ -905,6 +924,9 @@ export async function runAgent({
       announceLoop,
     });
     if (batch.stopped) return stoppedResult('', roundLive);
+    // Результаты инструментов батча — в память хода: следующий запрос увидит,
+    // что уже прочитано и записано, и не пойдёт читать проект заново.
+    produced.push(...messages.slice(beforeBatch));
     const loopBlockedAny = batch.loopBlocked;
     const oversizedLoopRecovery = batch.oversizedLoopRecovery;
 
