@@ -30,3 +30,21 @@ export function agentPlanView(doc: PlanDocument): AgentPlanView {
     updatedAt: doc.updatedAt,
   };
 }
+
+/**
+ * Нормализация задачи для сравнения с целью плана: регистр и лишние пробелы не
+ * должны превращать ту же задачу в новую — иначе повторный запрос того же
+ * текста стоил бы новой генерации плана.
+ */
+export function normalizePlanTask(task: string): string {
+  return task.replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+/** Та же ли это задача, что уже описана целью плана. */
+export function samePlanTask(
+  left: string | null | undefined,
+  right: string | null | undefined,
+): boolean {
+  if (!left || !right) return false;
+  return normalizePlanTask(left) === normalizePlanTask(right);
+}

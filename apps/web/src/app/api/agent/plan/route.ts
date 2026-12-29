@@ -1,11 +1,11 @@
 import { NextResponse } from 'next/server';
 
 import { billableTokens, budgetResetSeconds, isBudgetExhausted } from '@/lib/core/agent/budget';
-import { agentPlanView } from '@/lib/core/agent/global-plan';
+import { agentPlanView, samePlanTask } from '@/lib/core/agent/global-plan';
 import { generateSmartPlan } from '@/lib/core/agent/plan-generator';
 import { checkAssignmentRequest } from '@/lib/classes/assignment-logic';
 import { TUTOR_ONLY_MESSAGE, isTutorOnlyContext } from '@/lib/core/profiles';
-import type { PlanDocument } from '@/lib/core/plan';
+import { isPlanExhausted, type PlanDocument } from '@/lib/core/plan';
 import { getSessionUser, GUEST_PLAN } from '@/lib/server/auth';
 import { AssignmentError, loadAssignmentForAgent } from '@/lib/server/assignments';
 import { isValidSessionId } from '@/lib/server/chat-store';
@@ -185,20 +185,26 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'action: ensure | advance | reset' }, { status: 400 });
   }
 
+  const task = typeof body.task === 'string' ? body.task.trim().slice(0, MAX_TASK_CHARS) : '';
+
   // 1. План уже есть — модель не зовём вообще.
+  // Исключение: все шаги плана закрыты, а пользователь написал новую задачу.
+  // Тогда этапы новой задачи дописываются к плану, иначе канвас навсегда
+  // замирал на «выполнено N из N» и новое сообщение не давало нового пункта.
+  let existing: PlanDocument | null = null;
   try {
-    const existing = await repository.getPlan(sessionId);
-    if (existing) {
-      const response: AgentPlanResponse = { plan: agentPlanView(existing), created: false };
-      return NextResponse.json(response);
-    }
+    existing = await repository.getPlan(sessionId);
   } catch (error: unknown) {
     console.warn('[Agent Plan] KV недоступен, план не прочитать:', error);
   }
 
-  const task = typeof body.task === 'string' ? body.task.trim().slice(0, MAX_TASK_CHARS) : '';
+  if (existing && (!isPlanExhausted(existing) || samePlanTask(existing.goal, task))) {
+    const response: AgentPlanResponse = { plan: agentPlanView(existing), created: false };
+    return NextResponse.json(response);
+  }
+
   if (!task) {
-    return NextResponse.json({ error: 'task обязателен для первого плана' }, { status: 400 });
+    return NextResponse.json({ error: 'task обязателен: по нему строится план' }, { status: 400 });
   }
 
   const project =
@@ -270,8 +276,17 @@ export async function POST(req: Request) {
   try {
     // Гонка двух первых запросов: второй не перезаписывает уже сохранённый план.
     const raced = await repository.getPlan(sessionId);
-    doc = raced ?? (await repository.startFromGenerated(sessionId, generated.steps, { goal: task }));
-    created = !raced;
+    if (raced && (!isPlanExhausted(raced) || samePlanTask(raced.goal, task))) {
+      doc = raced;
+      created = false;
+    } else if (raced) {
+      doc =
+        (await repository.appendGenerated(sessionId, generated.steps, { goal: task })) ?? raced;
+      created = true;
+    } else {
+      doc = await repository.startFromGenerated(sessionId, generated.steps, { goal: task });
+      created = true;
+    }
   } catch (error: unknown) {
     console.error('[Agent Plan] Не удалось сохранить план в KV:', error);
     return NextResponse.json({ error: 'KV недоступен: план не сохранён' }, { status: 503 });

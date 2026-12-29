@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { agentPlanView } from '../global-plan';
+import { agentPlanView, normalizePlanTask, samePlanTask } from '../global-plan';
 import { planStepsFromGenerated, type PlanDocument } from '../../plan';
 
 function document(): PlanDocument {
@@ -44,5 +44,19 @@ describe('agentPlanView', () => {
     const view = agentPlanView(doc);
     expect(view.currentStep).toBeNull();
     expect(view.progress).toMatchObject({ done: 2, total: 2 });
+  });
+});
+
+describe('сравнение задачи с целью плана', () => {
+  it('не считает новую задачу той же самой из-за регистра и пробелов', () => {
+    expect(normalizePlanTask('  Сделай   ЛЕНДИНГ  ')).toBe('сделай лендинг');
+    expect(samePlanTask('Сделай лендинг', ' сделай   лендинг ')).toBe(true);
+    expect(samePlanTask('Сделай лендинг', 'Добавь тёмную тему')).toBe(false);
+  });
+
+  it('пустая цель или пустая задача — это не совпадение', () => {
+    expect(samePlanTask(null, 'задача')).toBe(false);
+    expect(samePlanTask('задача', '')).toBe(false);
+    expect(samePlanTask(undefined, undefined)).toBe(false);
   });
 });

@@ -8,6 +8,7 @@ import {
   agentPlanKey,
   createPlanRepository,
   hintLevelFor,
+  isPlanExhausted,
   nextStepOf,
   planKey,
   planProgress,
@@ -85,6 +86,47 @@ describe('PlanRepository', () => {
       sessionId,
     );
     expect(restored?.steps[0].title).toBe('Прочитать App');
+  });
+
+  it('дописывает этапы новой задачи, сохраняя закрытые шаги и нумерацию', async () => {
+    const agent = createPlanRepository(storage, Date.now, AGENT_PLAN_KEY_PREFIX);
+    const first = await agent.startFromGenerated(
+      sessionId,
+      [{ seq: 1, title: 'Сделать лендинг', instruction: 'Собери страницу', type: 'refactor' }],
+      { goal: 'Сделать лендинг' },
+    );
+    await agent.updateStep(sessionId, first.steps[0].id, { status: 'done' });
+    expect(isPlanExhausted((await agent.getPlan(sessionId))!)).toBe(true);
+
+    const extended = await agent.appendGenerated(
+      sessionId,
+      [
+        { seq: 1, title: 'Добавить тёмную тему', instruction: 'Поправь styles.css', type: 'refactor' },
+        { seq: 2, title: 'Проверить сборку', instruction: 'start_preview', type: 'read' },
+      ],
+      { goal: 'Добавить тёмную тему' },
+    );
+
+    expect(extended?.steps.map((step) => step.seq)).toEqual([1, 2, 3]);
+    expect(extended?.steps[0].status).toBe('done');
+    expect(extended?.steps.slice(1).map((step) => step.title)).toEqual([
+      'Добавить тёмную тему',
+      'Проверить сборку',
+    ]);
+    expect(extended?.steps.slice(1).every((step) => step.status === 'pending')).toBe(true);
+    expect(extended?.goal).toBe('Добавить тёмную тему');
+    expect(isPlanExhausted(extended!)).toBe(false);
+    // Текущий шаг снова есть: канвас получает новый пункт плана.
+    expect(nextStepOf(extended!)?.title).toBe('Добавить тёмную тему');
+  });
+
+  it('не дописывает этапы, если плана ещё нет', async () => {
+    const agent = createPlanRepository(storage, Date.now, AGENT_PLAN_KEY_PREFIX);
+    await expect(
+      agent.appendGenerated(sessionId, [
+        { seq: 1, title: 'Что-то', instruction: 'Сделай', type: 'read' },
+      ]),
+    ).resolves.toBeNull();
   });
 
   it('переживает холодный старт: новый инстанс видит тот же план', async () => {

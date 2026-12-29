@@ -113,6 +113,15 @@ export interface PlanRepository {
     steps: readonly GeneratedPlanStep[],
     options?: StartPlanOptions,
   ): Promise<PlanDocument>;
+  /**
+   * Дописывает к существующему плану этапы новой задачи. Прежние шаги остаются
+   * как история, нумерация продолжается — канвас снова получает текущий шаг.
+   */
+  appendGenerated(
+    sessionId: string,
+    steps: readonly GeneratedPlanStep[],
+    options?: StartPlanOptions,
+  ): Promise<PlanDocument | null>;
   applyDoneSeqs(sessionId: string, seqs: readonly number[]): Promise<PlanDocument | null>;
   updateStep(sessionId: string, stepId: string, patch: StepPatch): Promise<StepOutcome | null>;
   recordAttempt(sessionId: string, stepId: string): Promise<AttemptOutcome | null>;
@@ -182,6 +191,14 @@ export function planStepsFromGenerated(steps: readonly GeneratedPlanStep[]): Pla
 
 export function nextStepOf(doc: PlanDocument): PlanStep | null {
   return doc.steps.find((step) => step.status === 'pending' || step.status === 'active') ?? null;
+}
+
+/**
+ * Все шаги плана закрыты. Для агентского плана это значит, что следующая задача
+ * пользователя должна добавить в план новые этапы, а не переиспользовать старые.
+ */
+export function isPlanExhausted(doc: PlanDocument): boolean {
+  return doc.steps.length > 0 && doc.steps.every((step) => step.status === 'done');
 }
 
 export function planProgress(doc: PlanDocument): PlanProgress {
@@ -317,6 +334,22 @@ export function createPlanRepository(
         trackId,
         options.goal ?? null,
       );
+
+      return save(doc);
+    },
+
+    async appendGenerated(sessionId, steps, options = {}) {
+      const doc = await getPlan(sessionId);
+      if (!doc) return null;
+
+      const lastSeq = doc.steps.reduce((max, step) => Math.max(max, step.seq), 0);
+      const appended = planStepsFromGenerated(steps).map((step, index) => ({
+        ...step,
+        seq: lastSeq + index + 1,
+      }));
+      doc.steps = [...doc.steps, ...appended];
+      doc.source = 'llm';
+      if (options.goal !== undefined) doc.goal = options.goal;
 
       return save(doc);
     },
