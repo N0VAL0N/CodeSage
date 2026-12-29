@@ -14,6 +14,15 @@ import {
 } from "@/lib/client/agent-settings";
 import { appendAgentTurn } from "@/lib/client/agent-report";
 import {
+  DEFAULT_PATCH_FILE,
+  MUTATING_TOOL_NAMES,
+  currentPlanStepContext,
+  finalAgentText,
+  proposedPatches,
+  remainingPlanSteps,
+  toolEventDetail,
+} from "@/lib/client/agent-turn";
+import {
   advanceAgentPlan,
   ensureAgentPlan,
   getAgentPlanSnapshot,
@@ -49,7 +58,6 @@ import type { BudgetState } from "@/lib/core/agent/budget";
 import { appendHistoryTurn, type AgentMessage } from "@/lib/core/agent/history";
 import { PLAN_STEP_DONE_EVENT } from "@/lib/core/agent/plan-events";
 import { PLAN_NODE_IDS, planDigest, planProgressOf } from "@/lib/core/agent/planner";
-import { formatToolArgsForLog } from "@/lib/core/agent/tool-args";
 import {
   runAgent,
   type AgentToolCall,
@@ -67,18 +75,8 @@ import {
 } from "@/lib/core/profiles";
 import type { CodePatch, PlanStep } from "@/lib/core/types";
 
-/** Патч без пути в ответе модели применяется к точке входа — как и в runAgent. */
-const DEFAULT_PATCH_FILE = "src/App.tsx";
+/** Сколько записей расхода хранить в панели «Токены». */
 const USAGE_LOG_LIMIT = 12;
-
-/** Инструменты, после которых файлы или git могли измениться вне редактора. */
-const MUTATING_TOOL_NAMES: ReadonlySet<string> = new Set([
-  "create_file",
-  "delete_file",
-  "run_terminal_command",
-  "git_init",
-  "git_commit",
-]);
 
 export interface AgentApprovalRequest {
   id: string;
@@ -409,20 +407,8 @@ export function useAgentChat({
           },
           controller.signal,
         )) ?? globalPlan;
-        const currentPlanStep = taskPlan?.currentStep ?? null;
-        const remainingPlanSteps = taskPlan
-          ? taskPlan.steps
-              .filter((item) => item.status !== "done")
-              .map((item) => ({
-                id: item.id,
-                seq: item.seq,
-                total: taskPlan.steps.length,
-                title: item.title,
-                instruction: item.instruction,
-                type: item.type,
-                ...(item.substeps && item.substeps.length > 0 ? { substeps: item.substeps } : {}),
-              }))
-          : [];
+        const currentPlanStep = currentPlanStepContext(taskPlan);
+        const remainingSteps = remainingPlanSteps(taskPlan);
 
         // «Стоп» во время генерации плана: платный прогон агента уже не нужен.
         if (controller.signal.aborted) {
@@ -499,13 +485,7 @@ export function useAgentChat({
             if (event.ok) advanceWorkPlan(sessionId, PLAN_NODE_IDS.fix, true);
           },
           onTool: (event: AgentToolEvent) => {
-            // В логе видно не только «Ошибка: не указан path», но и что именно
-            // прислала модель: path/args или сырой битый JSON.
-            const argsNote =
-              event.kind === "tool" && (event.args || event.rawArgs)
-                ? `Аргументы: ${formatToolArgsForLog(event.args, event.rawArgs)}`
-                : "";
-            const detail = [event.detail, argsNote].filter(Boolean).join("\n");
+            const detail = toolEventDetail(event);
 
             turnEventsRef.current.push({
               name: event.kind === "tool" ? event.name : `patch:${event.name}`,
@@ -565,22 +545,8 @@ export function useAgentChat({
           history: historyRef.current,
           // Хеш плана — метаданные: план на сервере не пересказывается, кэш цел.
           planHash: planDigest(workPlan),
-          ...(currentPlanStep && taskPlan
-            ? {
-                planStep: {
-                  id: currentPlanStep.id,
-                  seq: currentPlanStep.seq,
-                  total: taskPlan.steps.length,
-                  title: currentPlanStep.title,
-                  instruction: currentPlanStep.instruction,
-                  type: currentPlanStep.type,
-                  ...(currentPlanStep.substeps && currentPlanStep.substeps.length > 0
-                    ? { substeps: currentPlanStep.substeps }
-                    : {}),
-                },
-              }
-            : {}),
-          ...(remainingPlanSteps.length > 0 ? { planSteps: remainingPlanSteps } : {}),
+          ...(currentPlanStep ? { planStep: currentPlanStep } : {}),
+          ...(remainingSteps.length > 0 ? { planSteps: remainingSteps } : {}),
           autonomous: settings.autonomous,
           approveTool: (call) => {
             // Автономный режим не спрашивает подтверждений — иначе скрытый
@@ -637,30 +603,14 @@ export function useAgentChat({
 
         // Патчи, уже пришедшие потоковыми событиями, не дублируем: в очередь
         // попадают только те, что ждут решения человека (режим propose).
-        const remainingLive = new Map<string, number>();
-        for (const key of livePatchKeysRef.current) {
-          remainingLive.set(key, (remainingLive.get(key) ?? 0) + 1);
-        }
-
-        const views = toPatchViews(result.patches, DEFAULT_PATCH_FILE);
-        const proposed: PatchEntry[] = [];
-        result.patches.forEach((patch, index) => {
-          const key = patchKey(patch, DEFAULT_PATCH_FILE);
-          const left = remainingLive.get(key) ?? 0;
-          if (left > 0) {
-            remainingLive.set(key, left - 1);
-            return;
-          }
-
-          const view = views[index];
-          if (view) {
-            proposed.push({
-              view: { ...view, id: `${view.filePath}#${(patchSeqRef.current += 1)}` },
-              patch,
-              status: "pending",
-            });
-          }
-        });
+        const proposed: PatchEntry[] = proposedPatches(
+          result.patches,
+          livePatchKeysRef.current,
+        ).map(({ view, patch }) => ({
+          view: { ...view, id: `${view.filePath}#${(patchSeqRef.current += 1)}` },
+          patch,
+          status: "pending" as const,
+        }));
 
         if (proposed.length > 0) {
           setPatches((previous) => [...previous, ...proposed]);
@@ -684,7 +634,7 @@ export function useAgentChat({
         // клиент не может «нарисовать» прогресс, которого нет в хранилище.
         // Автономный прогон сам сообщает, какие шаги успел пройти.
         const advanced = await advanceCompletedSteps(result.completedPlanSteps);
-        if (!advanced && currentPlanStep && !result.incompleteStep) {
+        if (!advanced && currentPlanStep?.id && !result.incompleteStep) {
           void advanceAgentPlan(
             sessionId,
             currentPlanStep.id,
@@ -692,13 +642,11 @@ export function useAgentChat({
           );
         }
 
-        const finalText =
-          result.text ||
-          (proposed.length > 0
-            ? "Правки готовы — проверьте диффы ниже."
-            : result.incompleteStep
-              ? "Шаг не выполнен: исправьте ошибку и повторите запрос."
-              : "Задача выполнена.");
+        const finalText = finalAgentText({
+          text: result.text,
+          proposedCount: proposed.length,
+          incompleteStep: Boolean(result.incompleteStep),
+        });
 
         // result.text уже очищен от патч-блоков: итоговый ответ не смешивается
         // со служебными SEARCH/REPLACE-фрагментами.
