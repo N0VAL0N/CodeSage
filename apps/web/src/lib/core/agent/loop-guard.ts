@@ -32,6 +32,12 @@ const LOOP_STAGNATION_SIMILARITY = 0.85;
 export const LOOP_STREAM_CHECK_INTERVAL = 50;
 /** Сколько раз можно прочитать один файл за запуск (после сброса кэша чтений). */
 export const MAX_FILE_READS_PER_PATH = 20;
+/**
+ * Сколько раз подряд повтор уже прочитанного фрагмента остаётся подсказкой.
+ * Первый повтор — «актуальное содержимое выше», дальше это уже петля чтения:
+ * модель обязана перейти к другому фрагменту или к действию.
+ */
+export const MAX_REPEAT_READ_ROUNDS = 2;
 /** Сколько recovery-сообщений даём до честной остановки шага. */
 export const MAX_LOOP_RECOVERIES = 2;
 

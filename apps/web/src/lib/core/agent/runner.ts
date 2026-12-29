@@ -44,10 +44,6 @@ import {
   truncationRecoveryMessage,
 } from './action-guard';
 import {
-  LOOP_STAGNATION_TURNS,
-  MAX_LOOP_RECOVERIES,
-  detectStagnation,
-  isReDerivedReasoning,
   loopEventName,
   loopRecoveryMessage,
   toolCallSignature,
@@ -363,14 +359,9 @@ export async function runAgent({
   // Сколько раз читали каждый файл за запуск: отдельный потолок на случай
   // сброса readPaths после сжатия истории.
   const readCounts = new Map<string, number>();
-  // Флаги шага, счётчики мутаций и повторов — в одном месте (`step-state.ts`).
+  // Флаги шага, счётчики мутаций, коммитов, петель и повторов — в одном месте
+  // (`step-state.ts`): у `runAgent` не осталось «размазанных» `let`.
   const state = new StepState();
-  // Петли и застой: сколько recovery уже выдали и что думала модель.
-  let loopRecoveries = 0;
-  let reasoningHistory: string[] = [];
-  let lastLoopReasoning = '';
-  let previousToolSignature = '';
-  let repeatedToolRounds = 0;
   const notePatch = (event: AgentPatchEvent) => {
     if (event.ok) {
       forgetFileReads(readPaths, event.filePath);
@@ -396,17 +387,8 @@ export async function runAgent({
    * Копит reasoning по ходам и ищет застой/повтор после детекта. Возвращает вид
    * петли, если модель повторяется; решение о recovery принимает цикл раундов.
    */
-  const observeReasoning = (reasoning: string | undefined): LoopKind | null => {
-    const clean = reasoning?.trim() ?? '';
-    if (!clean) return null;
-
-    const rederived = Boolean(lastLoopReasoning) && isReDerivedReasoning(lastLoopReasoning, clean);
-    const stagnant = detectStagnation([...reasoningHistory, clean]);
-    reasoningHistory = [...reasoningHistory, clean].slice(-LOOP_STAGNATION_TURNS * 2);
-    if (rederived) return 're_derived_reasoning';
-    if (stagnant) return 'stagnation';
-    return null;
-  };
+  const observeReasoning = (reasoning: string | undefined): LoopKind | null =>
+    state.observeReasoning(reasoning);
   const orderedSteps: AgentPlanStepContext[] = autonomous
     ? planSteps && planSteps.length > 0
       ? planSteps
@@ -744,10 +726,9 @@ export async function runAgent({
     if (data.loopDetected && (data.toolCalls ?? []).length === 0) {
       const kind = data.loopDetected;
       announceLoop(kind, data.loopMessage);
-      lastLoopReasoning = roundReasoning;
-      loopRecoveries += 1;
+      state.markLoopReasoning(roundReasoning);
 
-      if (loopRecoveries > MAX_LOOP_RECOVERIES) {
+      if (state.recordLoopRecovery()) {
         texts.push(loopErrorText(kind, 'recovery исчерпан'));
         return { ...finalResult(), incompleteStep: true };
       }
@@ -760,7 +741,7 @@ export async function runAgent({
       ? null
       : observeReasoning(roundReasoning);
     if (reasoningLoop) {
-      lastLoopReasoning = roundReasoning;
+      state.markLoopReasoning(roundReasoning);
       announceLoop(reasoningLoop);
     }
 
@@ -780,8 +761,7 @@ export async function runAgent({
 
       // Застой/повтор рассуждения без результата: recovery вместо закрытия шага.
       if (reasoningLoop && !enoughAction && !hasPatch) {
-        loopRecoveries += 1;
-        if (loopRecoveries > MAX_LOOP_RECOVERIES) {
+        if (state.recordLoopRecovery()) {
           texts.push(loopErrorText(reasoningLoop));
           return { ...finalResult(), incompleteStep: true };
         }
@@ -792,7 +772,7 @@ export async function runAgent({
             ...(roundReasoning ? { reasoning_content: roundReasoning } : {}),
           });
         }
-        reasoningHistory = roundReasoning ? [roundReasoning] : [];
+        state.rememberReasoning(roundReasoning);
         messages.push({ role: 'user', content: loopRecoveryMessage(reasoningLoop) });
         continue;
       }
@@ -896,13 +876,7 @@ export async function runAgent({
 
     // Повтор одинаковой последовательности вызовов ловим по отпечатку
     // «имя + нормализованные аргументы».
-    const signature = toolCallSignature(toolCalls);
-    if (signature === previousToolSignature) repeatedToolRounds += 1;
-    else {
-      repeatedToolRounds = 0;
-      previousToolSignature = signature;
-    }
-    const sequenceRepeated = repeatedToolRounds >= 1;
+    const sequenceRepeated = state.recordToolSignature(toolCallSignature(toolCalls));
 
     // Модель должна увидеть свой же вызов, иначе второй запрос будет невалидным.
     // reasoning_content возвращаем обратно: DeepSeek в thinking-режиме этого ждёт.
@@ -947,12 +921,11 @@ export async function runAgent({
 
     // Recovery после повторов: не «стоп навсегда», а требование следующего шага.
     if (loopBlockedAny) {
-      loopRecoveries += 1;
-      if (loopRecoveries > MAX_LOOP_RECOVERIES) {
+      if (state.recordLoopRecovery()) {
         texts.push(oversizedLoopRecovery ? truncationRecoveryMessage() : loopErrorText('tool_call_loop'));
         return { ...finalResult(), incompleteStep: true };
       }
-      reasoningHistory = roundReasoning ? [roundReasoning] : reasoningHistory;
+      state.rememberReasoning(roundReasoning, true);
       messages.push({
         role: 'user',
         content: oversizedLoopRecovery
@@ -960,12 +933,11 @@ export async function runAgent({
           : loopRecoveryMessage('tool_call_loop'),
       });
     } else if (reasoningLoop) {
-      loopRecoveries += 1;
-      if (loopRecoveries > MAX_LOOP_RECOVERIES) {
+      if (state.recordLoopRecovery()) {
         texts.push(loopErrorText(reasoningLoop));
         return { ...finalResult(), incompleteStep: true };
       }
-      reasoningHistory = roundReasoning ? [roundReasoning] : [];
+      state.rememberReasoning(roundReasoning);
       messages.push({ role: 'user', content: loopRecoveryMessage(reasoningLoop) });
     }
 

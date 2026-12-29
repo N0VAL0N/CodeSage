@@ -1,3 +1,12 @@
+import {
+  LOOP_STAGNATION_TURNS,
+  MAX_LOOP_RECOVERIES,
+  MAX_REPEAT_READ_ROUNDS,
+  detectStagnation,
+  isReDerivedReasoning,
+  type LoopKind,
+} from './loop-guard';
+
 /**
  * Состояние шага агента: что уже сделано, можно ли закрывать шаг и когда
  * останавливать повторы.
@@ -29,6 +38,15 @@ export class StepState {
   lastPreviewMutation = -1;
   snapshotCount = 0;
   lastSnapshotMutation = -1;
+
+  /** Петли и застой: сколько recovery выдали, что думала модель, что вызывала. */
+  loopRecoveries = 0;
+  reasoningHistory: string[] = [];
+  lastLoopReasoning = '';
+  previousToolSignature = '';
+  repeatedToolRounds = 0;
+  /** Сколько раз подряд модель просит уже прочитанный фрагмент. */
+  repeatReadRounds = 0;
 
   /** Успешный патч/действие: шаг можно закрывать. */
   markAction(productive = true): void {
@@ -85,6 +103,57 @@ export class StepState {
 
   incrementActionRetries(): void {
     this.actionRetries += 1;
+  }
+
+  /**
+   * Копит reasoning по ходам и ищет застой/повтор после детекта. Возвращает вид
+   * петли, если модель повторяется; решение о recovery принимает раннер.
+   */
+  observeReasoning(reasoning: string | undefined): LoopKind | null {
+    const clean = reasoning?.trim() ?? '';
+    if (!clean) return null;
+
+    const rederived =
+      Boolean(this.lastLoopReasoning) && isReDerivedReasoning(this.lastLoopReasoning, clean);
+    const stagnant = detectStagnation([...this.reasoningHistory, clean]);
+    this.reasoningHistory = [...this.reasoningHistory, clean].slice(-LOOP_STAGNATION_TURNS * 2);
+    if (rederived) return 're_derived_reasoning';
+    if (stagnant) return 'stagnation';
+    return null;
+  }
+
+  /** После recovery история рассуждений начинается заново с этого хода. */
+  rememberReasoning(reasoning: string | undefined, keepHistory = false): void {
+    if (!reasoning && keepHistory) return;
+    this.reasoningHistory = reasoning ? [reasoning] : [];
+  }
+
+  /** Ход, на котором сработал детектор петли: его reasoning считаем «прежним». */
+  markLoopReasoning(reasoning: string): void {
+    this.lastLoopReasoning = reasoning;
+  }
+
+  /** Отпечаток вызовов: true — этот набор уже приходил в прошлом раунде. */
+  recordToolSignature(signature: string): boolean {
+    if (signature === this.previousToolSignature) {
+      this.repeatedToolRounds += 1;
+    } else {
+      this.repeatedToolRounds = 0;
+      this.previousToolSignature = signature;
+    }
+    return this.repeatedToolRounds >= 1;
+  }
+
+  /** Считает recovery после петли: true — лимит исчерпан, шаг пора остановить. */
+  recordLoopRecovery(): boolean {
+    this.loopRecoveries += 1;
+    return this.loopRecoveries > MAX_LOOP_RECOVERIES;
+  }
+
+  /** Повтор уже прочитанного фрагмента: true — это уже петля, а не подсказка. */
+  recordRepeatRead(): boolean {
+    this.repeatReadRounds += 1;
+    return this.repeatReadRounds > MAX_REPEAT_READ_ROUNDS;
   }
 
   recordTruncation(): number {
