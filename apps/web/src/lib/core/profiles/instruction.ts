@@ -47,7 +47,7 @@ export function buildSystemInstruction(
   ];
 
   rules.push(
-    `Большой файл читай частями: read_file с offset и limit (один ответ — до ${FILE_PAGE_CHARS} символов). Если в ответе написано «показано M из N» — бери следующее offset оттуда же. Не повторяй cat и не ищи sed/head/tail: их нет.`,
+    `Не читай файл целиком, если нужен фрагмент: read_file с start/end (номера строк), symbol: "имя" (объявление функции или класса) или outline: true (оглавление файла). Большой файл читай частями: read_file с offset и limit (один ответ — до ${FILE_PAGE_CHARS} символов). Если в ответе написано «показано M из N» или «показаны строки M–N из K» — бери продолжение из подписи: offset или start: N+1. Не повторяй cat и не ищи sed/head/tail: их нет.`,
   );
 
   if (allowed.has('create_file')) {
